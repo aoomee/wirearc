@@ -26,7 +26,9 @@ func generateMinimalInstallScript(installID, panelURL string, enableBBR bool) st
 	return fmt.Sprintf(`#!/usr/bin/env bash
 # WireArc Agent 安装脚本 (新版极简模式)
 # 由面板动态生成，用户无需手动修改
-# 可选参数：--report-url <URL>  指定备用回调地址（如 Tunnel 隧道地址）
+# 可选参数：
+#   --report-url <URL>       指定备用回调地址（如 Tunnel 隧道地址）
+#   --enroll-token <TOKEN>   安装完成后自动兑换 64 位独立身份凭据（需 HTTPS 面板地址）
 
 set -euo pipefail
 
@@ -133,13 +135,18 @@ check_root() {
     fi
 }
 
-# 解析命令行参数（兼容 bash -c "script" --report-url URL 调用方式，$0 也可能携带参数）
+# 解析命令行参数（兼容 bash -c "script" -- --report-url URL --enroll-token TOKEN 调用方式）
 set -- "$0" "$@"
 REPORT_URL=""
+ENROLL_TOKEN="${WIREARC_ENROLLMENT_TOKEN:-}"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --report-url)
-            REPORT_URL="$2"
+            REPORT_URL="${2:-}"
+            shift 2
+            ;;
+        --enroll-token)
+            ENROLL_TOKEN="${2:-}"
             shift 2
             ;;
         *)
@@ -470,6 +477,18 @@ EOF
     info "配置文件已写入: ${CONFIG_DIR}/config.json"
     if [ -n "$REPORT_URL" ]; then
         info "使用自定义回调地址: $REPORT_URL"
+    fi
+
+    # 4.5 如携带一次性绑定令牌，自动兑换永久独立身份凭据（仅通过环境变量传入，不落日志）
+    if [ -n "$ENROLL_TOKEN" ]; then
+        info "正在自动绑定节点独立身份凭据..."
+        if WIREARC_ENROLLMENT_TOKEN="$ENROLL_TOKEN" "$AGENT_BIN" enroll --config "${CONFIG_DIR}/config.json"; then
+            info "✅ 节点独立身份凭据绑定成功 ✓"
+        else
+            warn "⚠️ 自动绑定节点独立凭据失败（请确认面板使用可信 HTTPS 地址且令牌未过期）；普通监控仍可用，WG 控制需在面板重新绑定"
+        fi
+        unset ENROLL_TOKEN
+        unset WIREARC_ENROLLMENT_TOKEN
     fi
 
     # 5. 注册系统服务（根据 init 系统自动选择）

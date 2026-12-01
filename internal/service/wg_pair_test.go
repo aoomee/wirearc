@@ -262,30 +262,67 @@ func TestWGPairHappyPathAndSubscriptions(t *testing.T) {
 	}
 }
 
-func TestWGPairDirectAgentWithoutEnrollment(t *testing.T) {
+func TestWGPairRequiresDualBoundCredentialsAndUpgradesUnboundSafely(t *testing.T) {
+	// 1. Neither bound -> rejected.
 	c, f := newWGTest(t)
 	if err := c.db.Where("1 = 1").Delete(&database.AgentIdentity{}).Error; err != nil {
 		t.Fatal(err)
 	}
-	p := createWG(t, c)
-	wgSteps(t, c, p.ID, 8)
-	row := wgStored(t, c, p.ID)
-	if row.Status != "active" || row.AppliedRevision != 1 || len(f.calls) != 10 {
-		t.Fatalf("direct Agent pair failed to activate: %+v calls=%v", wgDTO(row), f.calls)
+	if _, err := c.save(context.Background(), WGPairPush{UUID: "entry", PeerUUID: "landing", EntryPort: 8443, Revision: 1, Enabled: true}); err == nil {
+		t.Fatal("expected unbound pair creation to fail")
 	}
-	if links := c.subscriptionLinks(1); len(links) != 1 || !strings.Contains(links[0], "198.51.100.1:8443") {
-		t.Fatalf("unexpected subscription links: %v", links)
+
+	// 2. Only one side bound (A bound, B unbound) -> rejected.
+	if err := c.db.Create(&database.AgentIdentity{NodeUUID: "entry", InstallID: "aaaaaaaaaaaa", Bound: true, SecretHash: strings.Repeat("a", 64)}).Error; err != nil {
+		t.Fatal(err)
 	}
-	oldDB := database.DB
-	database.DB = c.db
-	t.Cleanup(func() { database.DB = oldDB })
-	summaries := ListWGPairNodeSummaries()
-	if summaries["entry"].Role != "entry" || summaries["entry"].PeerName != "Landing" || summaries["entry"].Status != "active" {
-		t.Fatalf("missing entry summary: %+v", summaries["entry"])
+	if _, err := c.save(context.Background(), WGPairPush{UUID: "entry", PeerUUID: "landing", EntryPort: 8443, Revision: 1, Enabled: true}); err == nil {
+		t.Fatal("expected single-side-bound pair creation to fail")
 	}
-	if summaries["landing"].Role != "landing" || summaries["landing"].PeerName != "Entry" || summaries["landing"].Status != "active" {
-		t.Fatalf("missing landing summary: %+v", summaries["landing"])
+
+	// 3. Simulate an existing pre-upgrade unbound active pair: upgrade must stop
+	// lease renewal, withdraw subscriptions, and require rebind + admin confirmation.
+	c2, f2 := newWGTest(t)
+	p := createWG(t, c2)
+	wgSteps(t, c2, p.ID, 8)
+	if len(c2.subscriptionLinks(1)) != 1 {
+		t.Fatal("expected active bound pair in subscriptions")
 	}
+	// Remove B's AgentIdentity to simulate legacy unbound state after upgrade.
+	if err := c2.db.Where("node_uuid = ?", "landing").Delete(&database.AgentIdentity{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(c2.subscriptionLinks(1)) != 0 || len(c2.subscriptionLinks(0)) != 0 {
+		t.Fatal("unbound pair must be withdrawn from subscriptions immediately")
+	}
+	beforeCalls := len(f2.calls)
+	wgSteps(t, c2, p.ID, 1)
+	row := wgStored(t, c2, p.ID)
+	if row.Status != "cleanup_pending" || row.AutoRecover {
+		t.Fatalf("expected unbound pair to stop renewal and enter cleanup without auto-recover, got %+v", wgDTO(row))
+	}
+	if len(f2.calls) != beforeCalls {
+		t.Fatalf("must not issue renewal commands to unbound pair: %v", f2.calls[beforeCalls:])
+	}
+
+	// Rebind B with a new secret, finish cleanup, and confirm explicit admin retry recovers.
+	if err := c2.db.Create(&database.AgentIdentity{NodeUUID: "landing", InstallID: "bbbbbbbbbbbb", Bound: true, SecretHash: strings.Repeat("c", 64)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	wgSteps(t, c2, p.ID, 3)
+	row = wgStored(t, c2, p.ID)
+	if row.Status != "disabled" || row.Phase != "blocked" {
+		t.Fatalf("expected disabled/blocked after cleanup, got %+v", wgDTO(row))
+	}
+	if _, err := c2.save(context.Background(), WGPairPush{UUID: "entry", PeerUUID: "landing", EntryPort: 8443, Revision: row.DesiredRevision + 1, Enabled: true, RetryBlocked: true}); err != nil {
+		t.Fatalf("admin RetryBlocked after rebinding failed: %v", err)
+	}
+	wgSteps(t, c2, p.ID, 8)
+	row = wgStored(t, c2, p.ID)
+	if row.Status != "active" || len(c2.subscriptionLinks(1)) != 1 {
+		t.Fatalf("expected active pair after admin confirmation, got %+v", wgDTO(row))
+	}
+	_ = f
 }
 func TestWGPairFailureAtEveryStageAndCleanup(t *testing.T) {
 	stages := []string{"aaaaaaaaaaaa:wg-v2-guard", "aaaaaaaaaaaa:wg-prepare", "bbbbbbbbbbbb:wg-prepare", "bbbbbbbbbbbb:wg-configure", "aaaaaaaaaaaa:wg-configure", "aaaaaaaaaaaa:wg-verify", "bbbbbbbbbbbb:wg-verify", "aaaaaaaaaaaa:wg-v2-route"}
@@ -955,6 +992,9 @@ func TestSaveWGPairSQLiteSingleConnNoDeadlock(t *testing.T) {
 		if err := db.Create(&n).Error; err != nil {
 			t.Fatal(err)
 		}
+		if err := db.Create(&database.AgentIdentity{NodeUUID: n.UUID, InstallID: n.InstallID, Bound: true, SecretHash: strings.Repeat(n.InstallID[:1], 64)}).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	hub := GetTrafficHub()
@@ -969,8 +1009,8 @@ func TestSaveWGPairSQLiteSingleConnNoDeadlock(t *testing.T) {
 	}
 	hub.agentConns["aaaaaaaaaa01"] = connA
 	hub.agentConns["bbbbbbbbbb02"] = connB
-	hub.agentSessions[connA] = agentSession{installID: "aaaaaaaaaa01", wg: true, wgV2: true}
-	hub.agentSessions[connB] = agentSession{installID: "bbbbbbbbbb02", wg: true, wgV2: true}
+	hub.agentSessions[connA] = agentSession{installID: "aaaaaaaaaa01", secretHash: strings.Repeat("a", 64), authenticated: true, wg: true, wgV2: true}
+	hub.agentSessions[connB] = agentSession{installID: "bbbbbbbbbb02", secretHash: strings.Repeat("b", 64), authenticated: true, wg: true, wgV2: true}
 	hub.agentMu.Unlock()
 	t.Cleanup(func() {
 		hub.agentMu.Lock()

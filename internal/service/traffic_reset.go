@@ -328,11 +328,12 @@ func resetNodeTrafficCycle(node *database.NodePool, mode string, resetDay int, i
 	if err := database.DB.Model(&database.NodePool{}).
 		Where("uuid = ?", node.UUID).
 		Updates(map[string]interface{}{
-			"traffic_up":                int64(0),
-			"traffic_down":              int64(0),
-			"traffic_update_at":         now,
-			"traffic_threshold_reached": false,
-			"traffic_reset_at":          now,
+			"traffic_up":                       int64(0),
+			"traffic_down":                     int64(0),
+			"traffic_update_at":                now,
+			"traffic_threshold_reached":        false,
+			"traffic_threshold_action_pending": false,
+			"traffic_reset_at":                 now,
 		}).Error; err != nil {
 		return err
 	}
@@ -342,6 +343,7 @@ func resetNodeTrafficCycle(node *database.NodePool, mode string, resetDay int, i
 	trafficThresholdMu.Lock()
 	if cfg, ok := trafficThresholdCache[node.InstallID]; ok && cfg != nil {
 		cfg.Reached = false
+		cfg.ActionPending = false
 	}
 	trafficThresholdMu.Unlock()
 

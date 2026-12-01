@@ -64,6 +64,7 @@ type WGPairDTO struct {
 	EntryWGPort     int    `json:"entry_wg_port"`
 	PeerWGPort      int    `json:"peer_wg_port"`
 	RestoreDirect   bool   `json:"restore_direct"`
+	AutoRecover     bool   `json:"auto_recover,omitempty"`
 	ID              string `json:"id"`
 	UUID            string `json:"uuid"`
 	PeerUUID        string `json:"peer_uuid"`
@@ -90,7 +91,7 @@ type WGPairOptionsDTO struct {
 }
 
 func wgDTO(p database.WGPair) WGPairDTO {
-	out := WGPairDTO{ID: p.ID, UUID: p.EntryUUID, PeerUUID: p.PeerUUID, EntryPort: p.EntryPort, Revision: p.DesiredRevision, AppliedRevision: p.AppliedRevision, Enabled: p.Enabled, Status: p.Status, Phase: p.Phase, RetryCount: p.RetryCount, Error: p.Error, TopologyVersion: p.TopologyVersion, EntryWGPort: p.EntryWGPort, PeerWGPort: p.PeerWGPort, RestoreDirect: p.RestoreDirect}
+	out := WGPairDTO{ID: p.ID, UUID: p.EntryUUID, PeerUUID: p.PeerUUID, EntryPort: p.EntryPort, Revision: p.DesiredRevision, AppliedRevision: p.AppliedRevision, Enabled: p.Enabled, Status: p.Status, Phase: p.Phase, RetryCount: p.RetryCount, Error: p.Error, TopologyVersion: p.TopologyVersion, EntryWGPort: p.EntryWGPort, PeerWGPort: p.PeerWGPort, RestoreDirect: p.RestoreDirect, AutoRecover: p.AutoRecover}
 	if p.TopologyVersion == 2 {
 		out.SourceProtocol = "reality"
 		out.TargetProtocol = "ss"
@@ -192,20 +193,16 @@ func (c *wgPairCoordinator) identityState(db *gorm.DB, n database.NodePool, onli
 	}
 	var i database.AgentIdentity
 	err := db.Where("node_uuid = ? AND install_id = ?", n.UUID, n.InstallID).First(&i).Error
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return "", err
-	}
-	if err == nil && i.Bound {
-		if i.SecretHash == "" {
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", ErrWGUnavailable
 		}
-		return wgHash(i.SecretHash), nil
+		return "", err
 	}
-	// Direct Agent mode: bind pair dependency fingerprint to node UUID + InstallID without manual enrollment.
-	if n.UUID == "" || n.InstallID == "" {
+	if !i.Bound || i.SecretHash == "" {
 		return "", ErrWGUnavailable
 	}
-	return wgHash("direct:" + n.UUID + ":" + n.InstallID), nil
+	return wgHash(i.SecretHash), nil
 }
 
 // WGPairNodeSummary 用于首页节点卡片展示当前 WG 配对角色与状态
@@ -357,7 +354,15 @@ func (c *wgPairCoordinator) save(ctx context.Context, r WGPairPush) (WGPairDTO, 
 				if p.Status != "disabled" || p.Phase != "blocked" || p.Enabled || p.RestoreDirect {
 					return ErrWGConflict
 				}
-				if !c.validStateWithDB(tx, p, false) {
+				var owners int64
+				if tx.Model(&database.WGPairNode{}).Where("pair_id = ? AND node_uuid IN ?", p.ID, []string{p.EntryUUID, p.PeerUUID}).Count(&owners).Error != nil || owners != 2 {
+					return ErrWGConflict
+				}
+				a, b, _, _, link, port, depErr := c.dependencyState(tx, p.EntryUUID, p.PeerUUID, false)
+				source, entryPort, srcErr := wgReality(a)
+				// Allow explicit admin retry to adopt freshly bound/rotated agent
+				// identities while still requiring identical nodes, IPs, ports, and links.
+				if depErr != nil || srcErr != nil || entryPort != p.EntryPort || wgHash(source) != p.LinkHash || a.InstallID != p.EntryInstallID || b.InstallID != p.PeerInstallID || a.IPV4 != p.EntryIP || b.IPV4 != p.PeerIP || wgHash(link) != p.TargetLinkHash || port != p.TargetPort {
 					return ErrWGConflict
 				}
 			} else if r.Enabled && (p.Status != "disabled" || !p.RestoreDirect) {
@@ -366,6 +371,7 @@ func (c *wgPairCoordinator) save(ctx context.Context, r WGPairPush) (WGPairDTO, 
 			if !r.Enabled {
 				p.Enabled = false
 				p.RestoreDirect = true
+				p.AutoRecover = false
 				p.DesiredRevision = r.Revision
 				if p.Status != "disabled" || p.TopologyVersion == 2 {
 					p.Status = "cleanup_pending"
@@ -422,6 +428,7 @@ func (c *wgPairCoordinator) save(ctx context.Context, r WGPairPush) (WGPairDTO, 
 		p.EntryPort = entryPort
 		p.TopologyVersion = 2
 		p.RestoreDirect = false
+		p.AutoRecover = false
 		p.TargetPort = port
 		p.RealityLink = source
 		p.LinkHash = wgHash(source)
@@ -683,7 +690,7 @@ func (c *wgPairCoordinator) command(ctx context.Context, p database.WGPair, entr
 }
 
 const (
-	wgStepTimeout           = 30 * time.Second
+	wgStepTimeout           = 20 * time.Second
 	wgRecoveryWindow        = 90 * time.Second
 	wgHealthInterval        = 15 * time.Second
 	wgHealthRetryDelay      = 3 * time.Second
@@ -691,8 +698,25 @@ const (
 	wgActiveGraceBudget     = 75 * time.Second
 	wgSubscriptionFreshness = 60 * time.Second
 	wgActiveFailureLimit    = 6
+	wgAutoRecoverBaseDelay  = 15 * time.Second
+	wgAutoRecoverMaxDelay   = 2 * time.Minute
 	wgWorkerCount           = 8
 )
+
+func wgAutoRecoverBackoff(retryCount uint) time.Duration {
+	if retryCount <= 1 {
+		return wgAutoRecoverBaseDelay
+	}
+	shift := retryCount - 1
+	if shift > 3 {
+		shift = 3
+	}
+	d := wgAutoRecoverBaseDelay << shift
+	if d > wgAutoRecoverMaxDelay {
+		return wgAutoRecoverMaxDelay
+	}
+	return d
+}
 
 func wgRetryBackoff(retryCount uint) time.Duration {
 	if retryCount <= 1 {
@@ -717,6 +741,7 @@ func failWG(p *database.WGPair) {
 		p.Phase = "block_a"
 	}
 	p.RestoreDirect = false
+	p.AutoRecover = false
 	p.Error = "WireGuard operation or dependency failed; cleanup required"
 	p.NextRetryAt = time.Time{}
 	p.RecoveryDeadline = time.Time{}
@@ -772,8 +797,14 @@ func (c *wgPairCoordinator) advanceCleanup(ctx context.Context, p *database.WGPa
 	p.RealityLink = ""
 	if p.TopologyVersion == 2 && !p.RestoreDirect {
 		p.Phase = "blocked"
-		p.Error = "REALITY 已阻断，可重试原隧道或手动恢复直连"
+		if p.AutoRecover {
+			p.NextRetryAt = c.now().Add(wgAutoRecoverBaseDelay)
+			p.Error = "REALITY 已因瞬时中断自动阻断，双端恢复在线后将自动重连（也可手动重试或恢复直连）"
+		} else {
+			p.Error = "REALITY 已阻断，可重试原隧道或手动恢复直连"
+		}
 	} else {
+		p.AutoRecover = false
 		p.Error = ""
 	}
 }
@@ -876,6 +907,9 @@ func (c *wgPairCoordinator) healthFailure(p *database.WGPair, err error) {
 		)
 	}
 	failWG(p)
+	if transient && c.validState(*p, false) {
+		p.AutoRecover = true
+	}
 }
 
 // checkActive verifies the landing first and renews A only after its dependencies
@@ -893,6 +927,16 @@ func (c *wgPairCoordinator) checkActive(ctx context.Context, p database.WGPair) 
 		return fmt.Errorf("landing ss digest drift: %w", ErrWGUnavailable)
 	}
 	landing, err := c.command(ctx, p, false, "wg-verify")
+	if err != nil {
+		// If the landing handshake aged past 3m during idle UDP loss, actively
+		// trigger a non-renewing entry wg-verify (bound TCP dial to B) to initiate
+		// a fresh WireGuard handshake, then re-verify landing before ever renewing A.
+		if errors.Is(err, errWGTransient) {
+			if _, entryErr := c.command(ctx, p, true, "wg-verify"); entryErr == nil {
+				landing, err = c.command(ctx, p, false, "wg-verify")
+			}
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("landing wg-verify failed (%s): %w", time.Since(started).Round(time.Millisecond), err)
 	}
@@ -1002,7 +1046,51 @@ func (c *wgPairCoordinator) step(parent context.Context, id string) error {
 		wgNodeMu.Unlock()
 		return err
 	}
-	if before.Status == "disabled" || c.now().Before(before.NextRetryAt) {
+	if before.Status == "disabled" {
+		if !(before.TopologyVersion == 2 && before.Phase == "blocked" && before.AutoRecover && !before.RestoreDirect) || c.now().Before(before.NextRetryAt) {
+			wgNodeMu.Unlock()
+			return nil
+		}
+		next := before
+		if !c.validState(next, false) {
+			next.AutoRecover = false
+			next.NextRetryAt = time.Time{}
+			next.Error = "REALITY 已阻断，可重试原隧道或手动恢复直连"
+		} else if !c.valid(next) {
+			next.RetryCount++
+			next.NextRetryAt = c.now().Add(wgAutoRecoverBackoff(next.RetryCount))
+		} else {
+			// Both bound agents are online and dependencies match: safely re-provision
+			// while keeping Entry A guarded (never reopening direct routing).
+			next.DesiredRevision++
+			next.Enabled = true
+			next.Status = "pending"
+			next.Phase = "guard_a"
+			next.AutoRecover = false
+			next.Error = ""
+			next.RetryCount = 0
+			next.NextRetryAt = time.Time{}
+			next.HealthCheckedAt = time.Time{}
+			next.RecoveryDeadline = time.Time{}
+			next.EntryPublicKey = ""
+			next.PeerPublicKey = ""
+			next.RealityDigest = ""
+			next.SSDigest = ""
+			if logger.Log != nil {
+				logger.Log.Info("WG 隧道检测到瞬时阻断后双端已恢复在线，自动重新拉起原隧道",
+					"pair_id", next.ID,
+					"revision", next.DesiredRevision,
+				)
+			}
+		}
+		err := db.WithContext(parent).Save(&next).Error
+		if err == nil && next.Status == "pending" {
+			delete(c.confirmed, id)
+		}
+		wgNodeMu.Unlock()
+		return err
+	}
+	if c.now().Before(before.NextRetryAt) {
 		wgNodeMu.Unlock()
 		return nil
 	}
@@ -1028,6 +1116,7 @@ func (c *wgPairCoordinator) step(parent context.Context, id string) error {
 			skipRemote = true
 		} else if next.Status == "recovering" && (next.RecoveryDeadline.IsZero() || !c.now().Before(next.RecoveryDeadline)) {
 			failWG(&next)
+			next.AutoRecover = true
 			skipRemote = true
 		} else if !c.valid(next) {
 			if next.Status == "recovering" {
@@ -1086,7 +1175,17 @@ func (c *wgPairCoordinator) step(parent context.Context, id string) error {
 			return err
 		}
 		if next.Status == "disabled" && (next.TopologyVersion != 2 || next.RestoreDirect) {
-			return tx.Where("pair_id = ?", id).Delete(&database.WGPairNode{}).Error
+			if err := tx.Where("pair_id = ?", id).Delete(&database.WGPairNode{}).Error; err != nil {
+				return err
+			}
+		}
+		if next.Status == "disabled" && !next.AutoRecover {
+			// Quota-triggered cleanup has completed remote blocking on Entry A; clear
+			// the pending enforcement marker on any quota-exceeded endpoints while
+			// preserving TrafficThresholdReached = true.
+			_ = tx.Model(&database.NodePool{}).
+				Where("uuid IN ? AND traffic_threshold_reached = ? AND traffic_threshold_action_pending = ?", []string{next.EntryUUID, next.PeerUUID}, true, true).
+				Update("traffic_threshold_action_pending", false).Error
 		}
 		return nil
 	})
@@ -1174,7 +1273,8 @@ func (c *wgPairCoordinator) run(ctx context.Context, interval time.Duration, wor
 			ids = append(ids, id)
 		}
 		var pairs []database.WGPair
-		query := c.database().WithContext(ctx).Where("status <> ? AND (next_retry_at <= ? OR next_retry_at IS NULL)", "disabled", c.now()).
+		query := c.database().WithContext(ctx).
+			Where("(status <> ? OR (phase = ? AND auto_recover = ? AND restore_direct = ?)) AND (next_retry_at <= ? OR next_retry_at IS NULL)", "disabled", "blocked", true, false, c.now()).
 			Where("status <> ? OR health_checked_at <= ? OR health_checked_at IS NULL", "active", c.now().Add(-wgHealthInterval))
 		if len(ids) > 0 {
 			query = query.Where("id NOT IN ?", ids)
@@ -1329,4 +1429,57 @@ func (c *wgPairCoordinator) realitySubscriptionAllowed(id string) bool {
 		return false
 	}
 	return p.Status == "disabled" && (p.TopologyVersion != 2 || p.RestoreDirect)
+}
+
+// TriggerWGPairQuotaBlock transitions any WG pair referencing nodeUUID (as entry
+// or landing) into fail-closed cleanup so entry traffic is blocked and cleaned
+// up via the WG coordinator rather than rejected ordinary reset-links commands.
+// Returns true if at least one active/owned WG pair matched the node.
+func TriggerWGPairQuotaBlock(nodeUUID string) bool {
+	return wgDefault.triggerQuotaBlock(nodeUUID)
+}
+
+func (c *wgPairCoordinator) triggerQuotaBlock(nodeUUID string) bool {
+	nodeUUID = strings.TrimSpace(nodeUUID)
+	if nodeUUID == "" || c.database() == nil {
+		return false
+	}
+	unlock := WGAcquireNodeLocks(nodeUUID)
+	defer unlock()
+	var pairs []database.WGPair
+	if err := c.database().Where("entry_uuid = ? OR peer_uuid = ?", nodeUUID, nodeUUID).Find(&pairs).Error; err != nil || len(pairs) == 0 {
+		return false
+	}
+	matched := false
+	for i := range pairs {
+		p := pairs[i]
+		if p.Status == "disabled" && (p.TopologyVersion != 2 || p.RestoreDirect) {
+			continue
+		}
+		matched = true
+		delete(c.confirmed, p.ID)
+		if cancel := c.inflight[p.ID]; cancel != nil {
+			cancel()
+		}
+		if p.Status == "disabled" && p.Phase == "blocked" {
+			if p.AutoRecover {
+				p.AutoRecover = false
+				p.NextRetryAt = time.Time{}
+				p.Error = "节点已触发流量阈值停机，REALITY 已阻断"
+				_ = c.database().Save(&p).Error
+			}
+			continue
+		}
+		if p.Status != "cleanup_pending" {
+			failWG(&p)
+			p.Error = "节点触发流量阈值停机，正在阻断并清理 WG 配对"
+			_ = c.database().Save(&p).Error
+		} else if p.AutoRecover || p.RestoreDirect {
+			p.AutoRecover = false
+			p.RestoreDirect = false
+			p.Error = "节点触发流量阈值停机，正在阻断并清理 WG 配对"
+			_ = c.database().Save(&p).Error
+		}
+	}
+	return matched
 }

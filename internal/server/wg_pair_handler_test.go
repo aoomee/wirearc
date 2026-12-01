@@ -62,7 +62,7 @@ func TestWGPairOptionsContract(t *testing.T) {
 	if result.Status != "success" || result.Data.Pair != nil || result.Data.Peers == nil || result.Data.Ready {
 		t.Fatal(w.Body.String())
 	}
-	if result.Data.Readiness.Role != "entry" || len(result.Data.Readiness.Checks) != 3 || result.Data.Readiness.EnrollmentMode != "none" {
+	if result.Data.Readiness.Role != "entry" || len(result.Data.Readiness.Checks) != 4 || result.Data.Readiness.EnrollmentMode != "enroll" {
 		t.Fatalf("missing readiness contract: %+v", result.Data.Readiness)
 	}
 }

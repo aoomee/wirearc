@@ -54,15 +54,21 @@ func TestWGReadinessReasons(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !options.Ready || !options.Readiness.Ready || options.Readiness.Role != "entry" || len(options.Readiness.Checks) != 3 {
+			if !options.Ready || !options.Readiness.Ready || options.Readiness.Role != "entry" || len(options.Readiness.Checks) != 4 || !options.Readiness.Bound || options.Readiness.BindingStatus != "bound" {
 				t.Fatalf("entry checks: %+v", options.Readiness)
 			}
 			if len(options.Peers) != 1 {
 				t.Fatal("unavailable landing disappeared")
 			}
 			peer := options.Peers[0]
-			if options.Readiness.EnrollmentMode != "none" || peer.Readiness.EnrollmentMode != "none" {
-				t.Fatal("direct Agent mode must not prompt manual enrollment")
+			if options.Readiness.EnrollmentMode != "bound" {
+				t.Fatalf("bound entry enrollment mode=%q", options.Readiness.EnrollmentMode)
+			}
+			if kind == "identity" && (peer.Readiness.Bound || peer.Readiness.BindingStatus != "revoked" || peer.Readiness.EnrollmentMode != "rotate") {
+				t.Fatalf("revoked peer readiness=%+v", peer.Readiness)
+			}
+			if kind != "identity" && (!peer.Readiness.Bound || peer.Readiness.EnrollmentMode != "bound") {
+				t.Fatalf("bound peer readiness=%+v", peer.Readiness)
 			}
 			if kind == "ready" {
 				if !peer.Ready || !peer.Readiness.Ready {
@@ -106,9 +112,9 @@ func TestWGReadinessLandingAndDatabaseFailure(t *testing.T) {
 	}
 }
 
-func TestWGReadinessDirectAgentWithoutIdentityRecord(t *testing.T) {
+func TestWGReadinessUnboundNodesRequireEnrollment(t *testing.T) {
 	c, _ := newWGTest(t)
-	c.agentStatus = func(string) string { return "ready" }
+	c.agentStatus = func(string) string { return "unbound" }
 	if err := c.db.Where("1 = 1").Delete(&database.AgentIdentity{}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +122,10 @@ func TestWGReadinessDirectAgentWithoutIdentityRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !options.Ready || !options.Readiness.Ready || len(options.Readiness.Checks) != 3 || len(options.Peers) != 1 || !options.Peers[0].Ready {
-		t.Fatalf("direct agent nodes without AgentIdentity should be ready: %+v", options)
+	if options.Ready || options.Readiness.Ready || options.Readiness.Bound || options.Readiness.BindingStatus != "unbound" || options.Readiness.EnrollmentMode != "enroll" || len(options.Readiness.Checks) != 4 {
+		t.Fatalf("unbound entry should not be ready: %+v", options.Readiness)
+	}
+	if len(options.Peers) != 1 || options.Peers[0].Ready || options.Peers[0].Readiness.Bound || options.Peers[0].Readiness.BindingStatus != "unbound" || options.Peers[0].Readiness.EnrollmentMode != "enroll" {
+		t.Fatalf("unbound landing peer should not be ready: %+v", options.Peers)
 	}
 }

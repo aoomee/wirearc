@@ -1105,7 +1105,7 @@
                         <label class="section-label"
                             style="margin-bottom: 0; white-space: nowrap; width: 70px;">节点名称</label>
                         <input type="text" id="editNodeName" class="title-input" placeholder="例如：HK-CN2"
-                            oninput="triggerNodeAutoSave()" style="flex: 1;">
+                            oninput="triggerNodeRenameSave()" onblur="triggerNodeRenameSave(true)" style="flex: 1;">
                     </div>
 
                     <div class="edit-section"
@@ -2083,6 +2083,69 @@
         });
     }
 
+    // 独立保存节点名称（纯面板展示字段，WG 双机隧道运行中也可即时改名，无需停用配对或推送）
+    let editNodeRenameTimer = null;
+    let editNodeRenameRunning = 0;
+    function triggerNodeRenameSave(immediate = false) {
+        if (isInitializingEdit) return;
+        const modal = document.getElementById('editNodeModal');
+        if (!modal || !modal.classList.contains('active')) return;
+        const uuid = document.getElementById('editNodeUUID')?.value || '';
+        const nameInput = document.getElementById('editNodeName');
+        if (!uuid || !nameInput) return;
+
+        const nextName = nameInput.value.trim();
+        const curName = (window.allNodesData && window.allNodesData[uuid] && window.allNodesData[uuid].name || '').trim();
+        clearTimeout(editNodeRenameTimer);
+        editNodeRenameTimer = null;
+        if (!nextName || nextName === curName) return;
+
+        const indicator = document.getElementById('editSaveIndicator');
+        if (indicator) {
+            indicator.innerHTML = '<span style="color:#888;">保存中...</span>';
+            indicator.style.opacity = '1';
+        }
+
+        const runSave = async () => {
+            editNodeRenameTimer = null;
+            editNodeRenameRunning++;
+            try {
+                const response = await fetch('/api/node/rename', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ uuid, name: nextName })
+                });
+                const res = await response.json();
+                if (res.status === 'success') {
+                    const savedName = (res.data && res.data.name) || res.name || nextName;
+                    if (window.allNodesData && window.allNodesData[uuid]) {
+                        window.allNodesData[uuid].name = savedName;
+                    }
+                    if (indicator) {
+                        indicator.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"></path></svg> 已保存`;
+                        setTimeout(() => { indicator.style.opacity = '0'; }, 2000);
+                    }
+                    if (typeof loadNodesList === 'function') loadNodesList();
+                    if (typeof window.trafficStatsRefresh === 'function') window.trafficStatsRefresh();
+                } else if (indicator) {
+                    indicator.innerHTML = `<span style="color:#ff3b30;">保存失败: ${res.message || '未知错误'}</span>`;
+                }
+            } catch (err) {
+                if (indicator) {
+                    indicator.innerHTML = '<span style="color:#ff3b30;">网络错误</span>';
+                }
+            } finally {
+                editNodeRenameRunning = Math.max(0, editNodeRenameRunning - 1);
+            }
+        };
+
+        if (immediate) {
+            runSave();
+        } else {
+            editNodeRenameTimer = setTimeout(runSave, 500);
+        }
+    }
+
     // 独立保存节点地区旗帜（纯面板展示字段，WG 运行中也可即时自动保存，无需推送）
     async function saveNodeRegionOverride() {
         if (isInitializingEdit) return;
@@ -2141,7 +2204,7 @@
     let editNodeSaveFailed = false;
     async function waitForNodeAutoSave() {
         const deadline = Date.now() + 15000;
-        while (editNodeAutoSaveTimer !== null || editNodeSaveRunning > 0) {
+        while (editNodeAutoSaveTimer !== null || editNodeSaveRunning > 0 || editNodeRenameTimer !== null || editNodeRenameRunning > 0) {
             if (Date.now() > deadline) throw new Error('节点配置保存尚未完成，请稍后重试');
             await new Promise(resolve => setTimeout(resolve, 50));
         }
@@ -2383,6 +2446,9 @@
     }
 
     function closeEditModal() {
+        if (editNodeRenameTimer !== null) {
+            triggerNodeRenameSave(true);
+        }
         const protoOverlay = document.getElementById('protoSelectOverlay');
         if (protoOverlay) protoOverlay.style.display = 'none';
         if (typeof resetNodeWGEditor === 'function') resetNodeWGEditor();

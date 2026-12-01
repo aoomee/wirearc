@@ -13,7 +13,11 @@ type WGPair struct {
 	// Zero/one are legacy cleanup-only records; migration must not upgrade them.
 	TopologyVersion int
 	// RestoreDirect records explicit user disable intent, never automatic failure.
-	RestoreDirect     bool
+	RestoreDirect bool
+	// AutoRecover marks a pair automatically blocked by transient network/probe
+	// outage (not manual disable, revocation, drift, or quota breach) so the
+	// reconciler can safely re-provision it once both bound agents are healthy.
+	AutoRecover bool
 	TargetLinkHash    string `json:"-"`
 	RealityDigest     string `json:"-"`
 	SSDigest          string `json:"-"`

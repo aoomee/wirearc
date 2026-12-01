@@ -1622,13 +1622,19 @@ func (h *TrafficHub) handleNodeOnline(msg wsMessage, clientIP string) {
 		return
 	}
 
+	wgProtected := WGNodeInUse(node.UUID)
+
 	// 更新节点信息
 	updates := map[string]interface{}{}
 
-	// 更新 IPv4（去除多余空白和方括号）
+	// 更新 IPv4（去除多余空白和方括号）；处于 WG 配对中的节点禁止由重连探测静默改写 IPv4，防止触发依赖漂移误断
 	ipv4 := strings.TrimSpace(strings.Trim(payload.IPv4, "[]"))
 	if ipv4 != "" && ipv4 != node.IPV4 {
-		updates["ipv4"] = ipv4
+		if wgProtected {
+			logger.Log.Warn("node_online: 节点处于 WG 配对中，已忽略 IPv4 变更以防依赖漂移", "install_id", installID, "current_ipv4", node.IPV4, "reported_ipv4", ipv4)
+		} else {
+			updates["ipv4"] = ipv4
+		}
 	}
 	// 更新 IPv6（去除多余空白和方括号，防止超长写入）
 	ipv6 := strings.TrimSpace(strings.Trim(payload.IPv6, "[]"))
@@ -1644,6 +1650,9 @@ func (h *TrafficHub) handleNodeOnline(msg wsMessage, clientIP string) {
 	if !node.RegionManual && GlobalGeoIP != nil {
 		newRegion := ""
 		checkIP := ipv4
+		if wgProtected {
+			checkIP = node.IPV4
+		}
 		if checkIP == "" {
 			checkIP = ipv6
 		}
@@ -1660,8 +1669,8 @@ func (h *TrafficHub) handleNodeOnline(msg wsMessage, clientIP string) {
 		updates["agent_version"] = payload.AgentVer
 	}
 
-	// 更新链接
-	if len(payload.Links) > 0 {
+	// 更新链接（WG 配对期间禁止 node_online 覆写已有链接，避免重连瞬态导致 LinkHash/TargetLinkHash 漂移）
+	if len(payload.Links) > 0 && !wgProtected {
 		if node.Links == nil {
 			node.Links = make(map[string]string)
 		}

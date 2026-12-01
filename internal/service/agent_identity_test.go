@@ -82,24 +82,42 @@ func TestWGAgentConnectionReadiness(t *testing.T) {
 	}
 }
 
-func TestDirectAgentWGReadyWithoutEnrollment(t *testing.T) {
+func TestUnboundAgentRejectedForWGButAllowedForTelemetry(t *testing.T) {
 	h := identityTestDB(t)
-	id := "bbbbbbbbbbbb" // node-b has no AgentIdentity row at all
+	id := "bbbbbbbbbbbb" // node-b has no AgentIdentity row
 	req := httptest.NewRequest(http.MethodGet, "http://panel.example/api/callback/traffic/ws", nil)
 	req.Header.Set(AgentInstallIDHeader, id)
 	req.Header.Set(AgentCapabilityHeader, WGRelayCapability+","+WGRelayV2Capability)
 	session, err := authenticateAgentRequest(req)
 	if err != nil {
-		t.Fatalf("direct agent handshake rejected: %v", err)
+		t.Fatalf("legacy telemetry handshake should remain compatible: %v", err)
 	}
-	if session.authenticated || !session.wg || !session.wgV2 {
-		t.Fatalf("unexpected direct session: %+v", session)
+	if session.authenticated {
+		t.Fatalf("unbound session must not be authenticated: %+v", session)
 	}
 	conn := &websocket.Conn{}
 	h.agentConns[id] = conn
 	h.agentSessions[conn] = session
-	if !WGAgentReady(id) || !WGAgentV2Ready(id) || WGAgentV2Status(id) != "ready" {
-		t.Fatalf("direct agent should be ready without enrollment, got status=%s", WGAgentV2Status(id))
+	if WGAgentReady(id) || WGAgentV2Ready(id) || WGAgentV2Status(id) != "unbound" {
+		t.Fatalf("unbound agent must not be WG ready, got status=%s", WGAgentV2Status(id))
+	}
+	if _, err := SendWGCommand(context.Background(), id, "wg-status", nil); err == nil {
+		t.Fatal("SendWGCommand succeeded for unbound agent")
+	}
+	// Stale/wrong connection delayed reply must be rejected even if command_id matches.
+	staleConn := &websocket.Conn{}
+	secretA := enrollTestAgent(t)
+	connA := &websocket.Conn{}
+	h.agentConns["aaaaaaaaaaaa"] = connA
+	h.agentSessions[connA] = agentSession{installID: "aaaaaaaaaaaa", secretHash: agentHash(secretA), authenticated: true, wg: true, wgV2: true}
+	ch := make(chan AgentCommandResult, 1)
+	h.cmdResults["wg-cmd-1"] = ch
+	h.cmdOwners["wg-cmd-1"] = commandOwner{installID: "aaaaaaaaaaaa", conn: connA, wg: true}
+	if h.acceptAgentResult(staleConn, "aaaaaaaaaaaa", AgentCommandResult{Type: "result", CommandID: "wg-cmd-1", Status: "ok"}) {
+		t.Fatal("accepted delayed result from stale connection")
+	}
+	if !h.acceptAgentResult(connA, "aaaaaaaaaaaa", AgentCommandResult{Type: "result", CommandID: "wg-cmd-1", Status: "ok"}) {
+		t.Fatal("rejected valid result from current bound connection")
 	}
 }
 

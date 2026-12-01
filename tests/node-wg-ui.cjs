@@ -15,8 +15,8 @@ const makeNode=(uuid,landing=false)=>({uuid,name:uuid==='a'?'入口 A':'落地 B
  try {
   for(const width of [1280,375,320]) {
    const page=await browser.newPage({viewport:{width,height:1000}});
-   const errors=[],requests=[],ordinary=[],saves=[],alerts=[];
-   let pair=null,ready=true,saveFailure=false,optionFailure=false,optionDelay=0,saveDelay=0;
+   const errors=[],requests=[],ordinary=[],saves=[],renames=[],enrollments=[],revokes=[],alerts=[];
+   let pair=null,ready=true,bindingStatus='bound',saveFailure=false,optionFailure=false,optionDelay=0,saveDelay=0;
    let diagnostics=false,unavailablePeer=false;
    let nodes=[makeNode('a'),makeNode('b',true)];
    page.on('pageerror',e=>errors.push(e.message));
@@ -27,10 +27,25 @@ const makeNode=(uuid,landing=false)=>({uuid,name:uuid==='a'?'入口 A':'落地 B
     if(url.pathname==='/api/get-nodes')return route.fulfill({json:{status:'success',data:{direct_nodes:[nodes[0]],land_nodes:[nodes[1]],wg_pairs:pair?{a:{role:'entry',peer_uuid:'b',peer_name:'落地 B',status:pair.status}}:{} }}});
     if(url.pathname==='/api/node/wg/options') {
      if(optionFailure)return route.fulfill({status:503,json:{status:'error',message:'连接检查暂时失败，请刷新重试'}});
-     const data={pair:url.searchParams.get('uuid')==='a'?pair:null,ready,peers:[{uuid:'b',name:'落地 B',ready:true},{uuid:'c',name:'落地 C',ready:true}]};
+     const isLanding=url.searchParams.get('uuid')==='b';
+     const bound=bindingStatus==='bound';
+     const data={
+      pair:url.searchParams.get('uuid')==='a'?pair:null,
+      ready,
+      readiness:{role:isLanding?'landing':'entry',ready,bound,binding_status:bindingStatus,enrollment_mode:bound?'bound':(bindingStatus==='revoked'?'rotate':'enroll'),checks:[]},
+      peers:[
+       {uuid:'b',name:'落地 B',ready:true,readiness:{role:'landing',ready:true,bound:true,binding_status:'bound',enrollment_mode:'bound',checks:[]}},
+       {uuid:'c',name:'落地 C',ready:true,readiness:{role:'landing',ready:true,bound:true,binding_status:'bound',enrollment_mode:'bound',checks:[]}}
+      ]
+     };
      if(diagnostics) {
-      data.readiness={role:'entry',ready,enrollment_mode:'none',checks:[{code:'node',label:'节点条件',ready:true},{code:'protocol',label:'REALITY 部署',ready:true},{code:'agent',label:'Agent 连接',ready,detail:'Agent 未连接；请确认服务器上的 wirearc-agent 服务正在运行。'}]};
-      if(unavailablePeer)data.peers[1]={uuid:'c',name:'落地 C <img src=x onerror=alert(1)>',ready:false,readiness:{checks:[{code:'protocol',label:'SS 部署',ready:false,detail:'请先启用并推送 SS，等待成功。'}]}};
+      data.readiness.checks=[
+       {code:'node',label:'节点条件',ready:true},
+       {code:'protocol',label:'REALITY 部署',ready:true},
+       {code:'identity',label:'独立凭据',ready:bound,detail:'尚未绑定独立凭据；请点击「绑定凭据」。'},
+       {code:'agent',label:'Agent 连接',ready,detail:'Agent 未连接；请确认服务器上的 wirearc-agent 服务正在运行。'}
+      ];
+      if(unavailablePeer)data.peers[1]={uuid:'c',name:'落地 C <img src=x onerror=alert(1)>',ready:false,readiness:{role:'landing',ready:false,bound:false,binding_status:'unbound',enrollment_mode:'enroll',checks:[{code:'protocol',label:'SS 部署',ready:false,detail:'请先启用并推送 SS，等待成功。'}]}};
      }
      const delay=optionDelay; if(delay)await new Promise(r=>setTimeout(r,delay));
      return route.fulfill({json:{status:'success',data}});
@@ -39,6 +54,20 @@ const makeNode=(uuid,landing=false)=>({uuid,name:uuid==='a'?'入口 A':'落地 B
      assert.equal(req.headers()['x-wirearc-wg'],'1'); const body=req.postDataJSON();requests.push(body);
      pair={...body,id:'mock-pair',topology_version:2,source_protocol:'reality',target_protocol:'ss',restore_direct:!body.enabled,status:body.enabled?'active':'disabled',phase:body.enabled?'active':'disabled'};
      return route.fulfill({json:{status:'success',data:{pair}}});
+    }
+    if(url.pathname==='/api/node/rename') {
+     const body=req.postDataJSON();renames.push(body);
+     nodes=nodes.map(n=>n.uuid===body.uuid?{...n,name:body.name}:n);
+     return route.fulfill({json:{status:'success',data:{uuid:body.uuid,name:body.name}}});
+    }
+    if(url.pathname==='/api/node/agent/enrollment') {
+     assert.equal(req.headers()['x-wirearc-wg'],'1'); const body=req.postDataJSON();enrollments.push(body);
+     return route.fulfill({json:{status:'success',data:{token:'enroll-tok-'+enrollments.length}}});
+    }
+    if(url.pathname==='/api/node/agent/revoke') {
+     assert.equal(req.headers()['x-wirearc-wg'],'1'); const body=req.postDataJSON();revokes.push(body);
+     bindingStatus='revoked';ready=false;
+     return route.fulfill({json:{status:'success'}});
     }
     if(url.pathname==='/api/update-node') {
      const body=req.postDataJSON();saves.push(body); if(saveDelay)await new Promise(r=>setTimeout(r,saveDelay));
@@ -77,14 +106,16 @@ const makeNode=(uuid,landing=false)=>({uuid,name:uuid==='a'?'入口 A':'落地 B
    assert.equal(await page.locator('#nodeWGCard').isVisible(),true,'clicking outbound chip expands WG panel');
    const box=await page.locator('#nodeWGCard').boundingBox();assert.ok(box.x>=-1 && box.x+box.width<=width+1,'outbound must fit viewport');
 
-   // Minimalist de-texted WG card: header readiness pill hides setup drawer when ready.
+   // Minimalist de-texted WG card: header readiness pill hides setup bar when ready & bound.
    assert.equal(await page.locator('#nodeWGPeerField').isVisible(),false,'direct must hide landing controls');
    assert.equal(await page.locator('#nodeWGSetupDetails').count(),0);
    assert.equal(await page.locator('#nodeWGUsage').count(),0);
-   assert.equal(await page.locator('#nodeWGBind').count(),0,'direct Agent WG requires no manual enrollment button');
+   assert.equal(await page.locator('#nodeWGBind').count(),0);
+   assert.equal(await page.locator('#nodeWGBindBtn').isVisible(),false,'bound ready node hides bind button');
+   assert.equal(await page.locator('#nodeWGCardCred').isVisible(),true,'expanded card shows bound credential actions');
    assert.equal(await page.locator('#nodeWGRefresh').isVisible(),true);
-   assert.equal(await page.locator('#nodeWGSetup').isVisible(),false,'ready setup drawer stays hidden in right column');
-   assert.equal(await page.locator('#nodeWGSetup').evaluate(e=>e.classList.contains('is-compact')),true,'ready setup card stays compact');
+   assert.equal(await page.locator('#nodeWGSetup').isVisible(),false,'ready bound setup drawer stays hidden in right column');
+   assert.equal(await page.locator('#nodeWGSetup').evaluate(e=>e.classList.contains('is-open')),false,'ready setup bar stays collapsed');
    await page.locator('#nodeWGToggle').click();
    assert.equal(await page.locator('#nodeWGCard').isVisible(),false,'clicking outbound chip again collapses WG panel');
    await page.locator('#nodeWGRefresh').focus();
@@ -100,8 +131,12 @@ const makeNode=(uuid,landing=false)=>({uuid,name:uuid==='a'?'入口 A':'落地 B
    assert.match(await page.locator('#nodeWGSetupStatus').innerText(),/刷新重试/);
    optionFailure=false;await page.locator('#nodeWGRefresh').click();await page.waitForFunction(()=>nodeWGEditor.loaded);
 
-   // Backend reasons, unavailable peers, safe text rendering and stale-state clearing.
+   // Backend reasons, collapsible disclosure bar, enrollment controls, unavailable peers, safe text rendering and stale-state clearing.
    diagnostics=true;ready=false;unavailablePeer=true;await page.evaluate(()=>loadNodeWGEditor('a'));
+   assert.equal(await page.locator('#nodeWGSetup').isVisible(),true,'unready node shows collapsed disclosure bar');
+   assert.equal(await page.locator('#nodeWGSetupBody').isVisible(),false,'disclosure bar stays collapsed by default');
+   await page.locator('#nodeWGSetupSummary').click();
+   assert.equal(await page.locator('#nodeWGSetupBody').isVisible(),true,'clicking disclosure bar expands readiness checks');
    assert.equal(await page.locator('#nodeWGChecks .node-wg-check').count(),1,'only failing checks are shown');
    assert.match(await page.locator('#nodeWGChecks').innerText(),/Agent 未连接/);
    if(!(await page.locator('#nodeWGCard').isVisible()))await page.locator('#nodeWGToggle').click();
@@ -114,10 +149,17 @@ const makeNode=(uuid,landing=false)=>({uuid,name:uuid==='a'?'入口 A':'落地 B
    assert.equal(await page.locator('#nodeWGPeerIssues').evaluate(e=>e.open),true,'refresh preserves expanded reasons');
    assert.equal(await page.evaluate(()=>document.activeElement.id),'nodeWGPeerIssuesSummary');
    const checkBox=await page.locator('#nodeWGChecks').boundingBox();assert.ok(checkBox.x>=0 && checkBox.x+checkBox.width<=width+1);
+   bindingStatus='unbound';await page.evaluate(()=>loadNodeWGEditor('a'));
+   assert.equal(await page.locator('#nodeWGBindBtn').isVisible(),true,'unbound node shows bind button');
+   await page.locator('#nodeWGBindBtn').click();
+   await page.waitForFunction(()=>!document.getElementById('nodeWGEnrollBox').hidden);
+   assert.match(await page.locator('#nodeWGEnrollCmd').innerText(),/WIREARC_ENROLLMENT_TOKEN="enroll-tok-/);
    optionFailure=true;await page.evaluate(()=>loadNodeWGEditor('a'));
    assert.equal(await page.locator('#nodeWGChecks .node-wg-check').count(),0,'failed refresh must clear stale checks');
    assert.equal(await page.locator('#nodeWGPeerIssues').isVisible(),false);
-   optionFailure=false;ready=true;unavailablePeer=false;await page.evaluate(()=>loadNodeWGEditor('a'));
+   assert.equal(await page.locator('#nodeWGBindBtn').isVisible(),false,'failed refresh must not show stale bind button');
+   optionFailure=false;bindingStatus='bound';ready=true;unavailablePeer=false;await page.evaluate(()=>loadNodeWGEditor('a'));
+   assert.equal(await page.locator('#nodeWGSetup').isVisible(),false,'ready bound node clears enroll box and hides setup bar');
    assert.equal(await page.locator('#nodeWGChecks').isVisible(),false,'all ready collapses checks');
    assert.equal(await page.locator('#nodeWGPeerIssues').isVisible(),false);
    await page.locator('#nodeWGMode').selectOption('direct');diagnostics=false;
@@ -140,9 +182,17 @@ const makeNode=(uuid,landing=false)=>({uuid,name:uuid==='a'?'入口 A':'落地 B
    await page.locator('#nodeWGMode').selectOption('direct');await page.evaluate(()=>loadNodeWGEditor('a'));
    assert.equal(await page.locator('#nodeWGMode').inputValue(),'direct');await selectWG('b');
 
-   // Active edits cannot autosave or silently push only WG / switch to direct.
+   // Paired node can rename independently via /api/node/rename without dirtying ordinary config.
    const saveCount=saves.length;
-   await page.locator('#editNodeName').fill('Changed A');await page.evaluate(()=>markAsModified());
+   await page.locator('#editNodeName').fill('Renamed A');
+   await page.locator('#editNodeName').blur();
+   await page.waitForFunction(()=>window.allNodesData.a?.name==='Renamed A' && editNodeRenameTimer===null && editNodeRenameRunning===0);
+   assert.deepEqual(renames.at(-1),{uuid:'a',name:'Renamed A'},'paired node renames independently');
+   assert.equal(saves.length,saveCount,'independent rename must not trigger ordinary autosave');
+   assert.equal(await page.evaluate(()=>nodeWGOrdinaryChanged()),false,'rename must not dirty ordinary snapshot');
+
+   // Active ordinary edits cannot autosave or silently push only WG / switch to direct.
+   await page.locator('#editNodeIPV4').fill('203.0.113.99');await page.evaluate(()=>markAsModified());
    await push();assert.equal(ordinary.length,1);assert.equal(requests.length,1);assert.equal(saves.length,saveCount);
    assert.match(await page.locator('#nodeWGStatus').innerText(),/停用清理/);
    await page.locator('#nodeWGCleanup').click();await page.waitForFunction(()=>nodeWGEditor.pair?.status==='disabled');
@@ -155,7 +205,7 @@ const makeNode=(uuid,landing=false)=>({uuid,name:uuid==='a'?'入口 A':'落地 B
    // Accessible staged preparation: autosave -> ordinary command -> SSE -> WG-only.
    await page.locator('#nodeWGMode').selectOption('direct');saveDelay=120;
    await push();await page.waitForFunction(()=>streams.length===2);saveDelay=0;
-   assert.equal(saves.at(-1).name,'Changed A');assert.equal(ordinary.length,2);
+   assert.equal(saves.at(-1).ipv4,'203.0.113.99');assert.equal(ordinary.length,2);
    await complete('error');await page.waitForFunction(()=>!nodeWGEditor.ordinaryPending);await page.evaluate(()=>closeCmdLogPanel());
    await selectWG();await push();assert.equal(requests.length,2);assert.match(await page.locator('#nodeWGStatus').innerText(),/未确认成功/);
    await page.locator('#nodeWGMode').selectOption('direct');await push();await page.waitForFunction(()=>streams.length===3);await complete();await page.waitForFunction(()=>!nodeWGEditor.ordinaryPending);await page.evaluate(()=>closeCmdLogPanel());

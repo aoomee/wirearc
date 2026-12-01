@@ -115,7 +115,7 @@
 }
 .node-wg-chip[aria-expanded="true"] .node-wg-chip-caret { transform: rotate(180deg); }
 
-.node-wg-outbound, .node-wg-setup {
+.node-wg-outbound {
     box-sizing: border-box;
     padding: 10px 12px;
     margin: 12px 0 0;
@@ -124,6 +124,86 @@
     border-radius: var(--editor-card-radius);
     min-width: 0;
     overflow-wrap: anywhere;
+}
+.node-wg-setup {
+    box-sizing: border-box;
+    padding: 0;
+    margin: 10px 0 0;
+    background: #fafbfc;
+    border: 1px solid rgba(0, 0, 0, 0.06);
+    border-radius: var(--editor-card-radius);
+    min-width: 0;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+.node-wg-setup:hover {
+    border-color: rgba(0, 0, 0, 0.1);
+}
+.node-wg-setup-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 36px;
+    padding: 6px 12px;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color 0.16s ease;
+}
+.node-wg-setup-summary:hover {
+    background: rgba(0, 0, 0, 0.02);
+}
+.node-wg-setup-summary-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    flex: 1;
+}
+.node-wg-setup-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #d97706;
+    flex-shrink: 0;
+}
+.node-wg-setup-dot[data-tone="success"] { background: #16a34a; }
+.node-wg-setup-dot[data-tone="danger"] { background: #dc2626; }
+.node-wg-setup-dot[data-tone="warning"] { background: #d97706; }
+.node-wg-setup-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #3a3a3c;
+    white-space: nowrap;
+}
+.node-wg-setup-meta {
+    font-size: 11.5px;
+    color: #8e8e93;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.node-wg-setup-summary-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+.node-wg-setup-caret {
+    color: #8e8e93;
+    flex-shrink: 0;
+    transition: transform 0.2s ease, color 0.18s ease;
+}
+.node-wg-setup.is-open .node-wg-setup-caret {
+    transform: rotate(180deg);
+    color: #3a3a3c;
+}
+.node-wg-setup-body {
+    padding: 4px 12px 10px;
+    border-top: 1px solid rgba(0, 0, 0, 0.05);
+    background: #ffffff;
+    animation: nodeWGPanelReveal 0.2s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 .node-wg-setup[hidden],
 .protocol-card > .node-wg-outbound[hidden],
@@ -220,27 +300,100 @@
 }
 .node-wg-route i { font-style: normal; color: #8aa4c4; }
 .node-wg-checks {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    margin-top: 2px;
 }
 .node-wg-check {
-    padding: 9px 11px;
-    border-radius: 11px;
-    background: #ffffff;
-    border: 1px solid rgba(0, 0, 0, 0.05);
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 7px 0;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.045);
+    min-width: 0;
+}
+.node-wg-check:last-child {
+    border-bottom: none;
+    padding-bottom: 1px;
+}
+.node-wg-check-dot {
+    width: 5.5px;
+    height: 5.5px;
+    margin-top: 6px;
+    border-radius: 50%;
+    background: #e59326;
+    flex-shrink: 0;
+}
+.node-wg-check-content {
+    flex: 1;
     min-width: 0;
 }
 .node-wg-check-head {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: 8px;
     font-size: 12px;
+    line-height: 1.4;
 }
-.node-wg-check p, .node-wg-peer-issues p { margin: 4px 0 0; }
+.node-wg-check-head strong {
+    font-weight: 600;
+    color: var(--editor-ink);
+}
+.node-wg-check p {
+    margin: 2px 0 0;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: #6e6e73;
+}
+.node-wg-peer-issues p { margin: 4px 0 0; }
+.node-wg-enroll-box {
+    margin-top: 8px;
+    padding: 8px 10px;
+    border-radius: 9px;
+    background: #f5f9ff;
+    border: 1px solid rgba(0, 122, 255, 0.16);
+    font-size: 11.5px;
+}
+.node-wg-enroll-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+.node-wg-enroll-head strong {
+    color: #0055b3;
+    font-weight: 600;
+}
+.node-wg-enroll-cmd {
+    display: block;
+    word-break: break-all;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 11px;
+    line-height: 1.45;
+    color: #1d1d1f;
+    background: #ffffff;
+    padding: 6px 8px;
+    border-radius: 7px;
+    border: 1px solid rgba(0, 0, 0, 0.06);
+}
+.node-wg-card-cred {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 8px;
+    padding-top: 7px;
+    border-top: 1px solid rgba(0, 0, 0, 0.045);
+    font-size: 11px;
+    color: #8e8e93;
+}
+.node-wg-card-cred-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
 .node-wg-peer-issues {
     margin-top: 8px;
     padding: 7px 10px;
@@ -397,27 +550,28 @@
     box-shadow: 0 0 0 2.5px rgba(255, 59, 48, 0.12);
 }
 @media (max-width:768px) {
-    .node-wg-outbound, .node-wg-setup { padding: 10px 11px; }
+    .node-wg-outbound { padding: 10px 11px; }
+    .node-wg-setup-summary { padding: 6px 10px; }
+    .node-wg-setup-body { padding: 4px 10px 9px; }
     .node-wg-fields { grid-template-columns: minmax(0, 1fr); }
-    .node-wg-checks { grid-template-columns: minmax(0, 1fr); }
     .node-wg-actions:not(.node-wg-head-actions) > button { flex: 1 1 auto; }
     .node-wg-chip { max-width: 110px; }
 }
 </style>
 <script>
-let nodeWGEditor = {uuid:'', pair:null, peers:[], ready:false, timer:null, generation:0, request:0, loaded:false, mode:null, peer:null, panelOpen:null, busy:false, baseline:null, error:'', errorTone:'', loadError:''};
+let nodeWGEditor = {uuid:'', pair:null, peers:[], ready:false, timer:null, generation:0, request:0, loaded:false, mode:null, peer:null, panelOpen:null, setupOpen:false, busy:false, baseline:null, error:'', errorTone:'', loadError:''};
 function resetNodeWGEditor() {
     clearTimeout(nodeWGEditor.timer);
     const button = document.getElementById('btnPushConfig');
     const textEl = document.getElementById('btnPushConfigText');
     if (button) { button.disabled = false; button.style.opacity = '1'; }
     if (textEl) textEl.textContent = '推送配置';
-    nodeWGEditor = {uuid:'', pair:null, peers:[], ready:false, timer:null, generation:nodeWGEditor.generation+1, request:0, loaded:false, mode:null, peer:null, panelOpen:null, busy:false, baseline:null, error:'', errorTone:'', loadError:''};
+    nodeWGEditor = {uuid:'', pair:null, peers:[], ready:false, timer:null, generation:nodeWGEditor.generation+1, request:0, loaded:false, mode:null, peer:null, panelOpen:null, setupOpen:false, busy:false, baseline:null, error:'', errorTone:'', loadError:''};
     for (const id of ['nodeWGCard','nodeWGSetup','nodeWGRefresh','nodeWGToggle']) document.getElementById(id)?.remove();
 }
 function nodeWGOrdinarySnapshot() {
     const fields = Array.from(document.querySelectorAll('#editNodeModal input, #editNodeModal select, #editNodeModal textarea'))
-        .filter(el => !el.closest('#nodeWGCard, #nodeWGSetup') && el.id !== 'editNodeUUID' && el.id !== 'editNodeRegion')
+        .filter(el => !el.closest('#nodeWGCard, #nodeWGSetup') && el.id !== 'editNodeUUID' && el.id !== 'editNodeName' && el.id !== 'editNodeRegion')
         .map(el => [el.id || el.className, el.type === 'checkbox' ? el.checked : el.value]);
     const protocols = Array.from(document.querySelectorAll('#protocolListContainer .protocol-card')).map(card => [card.dataset.proto, card.querySelector('.proto-ipmode-item.active')?.dataset.val]);
     return JSON.stringify([fields, protocols]);
@@ -450,6 +604,10 @@ function nodeWGMessage(message, tone = 'error') {
     }
     if (setup && message && tone !== 'success') {
         setup.hidden = false;
+        nodeWGEditor.setupOpen = true;
+        setup.classList.add('is-open');
+        const body = setup.querySelector('#nodeWGSetupBody');
+        if (body) body.hidden = false;
     }
     const setupStatus = document.getElementById('nodeWGSetupStatus');
     if (setupStatus) {
@@ -497,7 +655,9 @@ function nodeWGPhaseText(p) {
         return base;
     }
     if (p.status === 'pending' || p.status === 'applying') return map[p.phase] || '正在部署 WG 隧道…';
-    if (p.status === 'disabled' && p.topology_version === 2 && !p.restore_direct) return 'REALITY 已阻断，可重试原隧道或恢复直连';
+    if (p.status === 'disabled' && p.topology_version === 2 && !p.restore_direct) {
+        return p.auto_recover ? 'REALITY 已因瞬时中断自动阻断，双端恢复在线后将自动重连（也可手动重试或恢复直连）' : 'REALITY 已阻断，可重试原隧道或手动恢复直连';
+    }
     if (p.status === 'failed') return p.error ? ('部署失败：' + p.error) : '部署失败，请停用清理后重试';
     return '';
 }
@@ -600,7 +760,12 @@ function renderNodeWGCard() {
         refreshBtn.className = 'node-wg-header-pill';
         refreshBtn.title = '点击刷新 WG 状态';
         refreshBtn.innerHTML = `<span id="nodeWGSetupBadge" class="node-wg-badge"></span><svg class="node-wg-refresh-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"></path><polyline points="21 3 21 9 15 9"></polyline></svg>`;
-        refreshBtn.onclick = () => loadNodeWGEditor(nodeWGEditor.uuid);
+        refreshBtn.onclick = () => {
+            if (nodeWGEditor.loaded && !(nodeWGEditor.readiness ? nodeWGEditor.readiness.ready === true : nodeWGEditor.ready)) {
+                nodeWGEditor.setupOpen = true;
+            }
+            loadNodeWGEditor(nodeWGEditor.uuid);
+        };
         headerRight.appendChild(refreshBtn);
     }
 
@@ -621,15 +786,51 @@ function renderNodeWGCard() {
         }
     }
 
-    // 仅在未就绪或加载出错时于「+ 添加协议」下方按需展示待处理诊断区
+    // 仅在未就绪、凭据未绑定/撤销或有错误时，于「+ 添加协议」下方展示轻盈单行折叠条（默认折叠不抢视觉）
     let setup = document.getElementById('nodeWGSetup');
     if (!setup) {
         setup = document.createElement('div');
         setup.id = 'nodeWGSetup';
         setup.className = 'node-wg-setup';
-        setup.innerHTML = `<div class="node-wg-setup-head"><strong>WG 待处理项</strong></div>
-            <p id="nodeWGSetupStatus" role="status" aria-live="polite"></p>
-            <div id="nodeWGChecks" class="node-wg-checks" aria-label="WG 就绪检查"></div>`;
+        setup.innerHTML = `<div class="node-wg-setup-summary" id="nodeWGSetupSummary" role="button" tabindex="0" aria-expanded="false">
+                <div class="node-wg-setup-summary-left">
+                    <span id="nodeWGSetupDot" class="node-wg-setup-dot" aria-hidden="true"></span>
+                    <span class="node-wg-setup-title">WG 专线</span>
+                    <span id="nodeWGSetupMeta" class="node-wg-setup-meta"></span>
+                </div>
+                <div class="node-wg-setup-summary-right" id="nodeWGIdentityActions">
+                    <button type="button" id="nodeWGBindBtn" class="node-editor-button node-wg-inline-btn">绑定凭据</button>
+                    <button type="button" id="nodeWGRotateBtn" class="node-editor-button node-wg-inline-btn">换绑凭据</button>
+                    <button type="button" id="nodeWGRevokeBtn" class="node-editor-button node-editor-button-danger node-wg-inline-btn">撤销凭据</button>
+                    <svg class="node-wg-setup-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                </div>
+            </div>
+            <div class="node-wg-setup-body" id="nodeWGSetupBody" hidden>
+                <p id="nodeWGSetupStatus" role="status" aria-live="polite"></p>
+                <div id="nodeWGEnrollBox" class="node-wg-enroll-box" hidden>
+                    <div class="node-wg-enroll-head">
+                        <strong id="nodeWGEnrollTitle">节点绑定命令（10 分钟有效）</strong>
+                        <button type="button" id="nodeWGEnrollCopy" class="node-editor-button node-wg-inline-btn">复制命令</button>
+                    </div>
+                    <code id="nodeWGEnrollCmd" class="node-wg-enroll-cmd"></code>
+                </div>
+                <div id="nodeWGChecks" class="node-wg-checks" aria-label="WG 就绪检查"></div>
+            </div>`;
+        const summaryEl = setup.querySelector('#nodeWGSetupSummary');
+        const toggleSetup = () => {
+            nodeWGEditor.setupOpen = !nodeWGEditor.setupOpen;
+            renderNodeWGCard();
+        };
+        summaryEl.onclick = (e) => {
+            if (e.target.closest('button')) return;
+            toggleSetup();
+        };
+        summaryEl.onkeydown = (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                toggleSetup();
+            }
+        };
         const addSection = document.getElementById('addProtocolSection');
         if (addSection) addSection.insertAdjacentElement('afterend', setup);
         else list.insertAdjacentElement('afterend', setup);
@@ -637,10 +838,54 @@ function renderNodeWGCard() {
     const willRenderCard = (!!reality && !landing) || !!p;
     const setupMsg = nodeWGEditor.loadError || (!willRenderCard ? nodeWGEditor.error : '');
     const setupTone = nodeWGEditor.loadError ? 'error' : (!willRenderCard ? nodeWGEditor.errorTone : '');
-    const compactSetup = nodeWGEditor.loaded && machineReady && !setupMsg && failedChecks.length === 0;
-    const showSetup = !!setupMsg || (nodeWGEditor.loaded && failedChecks.length > 0);
-    setup.classList.toggle('is-compact', compactSetup);
+    const bindStatus = !nodeWGEditor.loaded
+        ? ''
+        : (readiness ? (readiness.binding_status || (readiness.bound ? 'bound' : 'unbound')) : (nodeWGEditor.ready ? 'bound' : 'unbound'));
+    const enrollBox = setup.querySelector('#nodeWGEnrollBox');
+    if (enrollBox && !enrollBox.hidden && nodeWGEditor.loaded && bindStatus === 'bound' && enrollBox.dataset.rotate !== '1' && enrollBox.dataset.targetUuid === nodeWGEditor.uuid) {
+        enrollBox.hidden = true;
+    }
+    const hasEnrollCmd = !!(enrollBox && !enrollBox.hidden);
+    const showSetup = !!setupMsg || hasEnrollCmd || (nodeWGEditor.loaded && (failedChecks.length > 0 || bindStatus !== 'bound'));
+    const forceExpand = !!setupMsg || hasEnrollCmd || (!!p && nodeWGBlocksOrdinary() && !machineReady);
+    const isSetupOpen = showSetup && (forceExpand || nodeWGEditor.setupOpen === true);
     setup.hidden = !showSetup;
+    setup.classList.toggle('is-open', isSetupOpen);
+    const summaryEl = setup.querySelector('#nodeWGSetupSummary');
+    if (summaryEl) summaryEl.setAttribute('aria-expanded', String(isSetupOpen));
+    const setupBody = setup.querySelector('#nodeWGSetupBody');
+    if (setupBody) setupBody.hidden = !isSetupOpen;
+
+    const dotEl = setup.querySelector('#nodeWGSetupDot');
+    const metaEl = setup.querySelector('#nodeWGSetupMeta');
+    if (dotEl) {
+        dotEl.dataset.tone = bindStatus === 'revoked' || setupTone === 'error' ? 'danger' : (failedChecks.length === 0 && bindStatus === 'bound' ? 'success' : 'warning');
+    }
+    if (metaEl) {
+        const parts = [];
+        if (bindStatus === 'revoked') parts.push('凭据已撤销');
+        else if (bindStatus === 'unbound') parts.push('未绑定凭据');
+        if (failedChecks.length > 0) parts.push(`${failedChecks.length} 项待就绪`);
+        else if (hasEnrollCmd) parts.push('待执行绑定命令');
+        else if (setupMsg) parts.push('状态待检查');
+        metaEl.textContent = parts.join(' · ');
+    }
+
+    const bindBtn = setup.querySelector('#nodeWGBindBtn');
+    const rotateBtn = setup.querySelector('#nodeWGRotateBtn');
+    const revokeBtn = setup.querySelector('#nodeWGRevokeBtn');
+    if (bindBtn) {
+        bindBtn.hidden = bindStatus !== 'unbound';
+        bindBtn.onclick = (e) => { e.stopPropagation(); issueNodeWGEnrollment(nodeWGEditor.uuid, false, '当前节点'); };
+    }
+    if (rotateBtn) {
+        rotateBtn.hidden = !bindStatus || bindStatus === 'unbound' || (bindStatus === 'bound' && !isSetupOpen);
+        rotateBtn.onclick = (e) => { e.stopPropagation(); issueNodeWGEnrollment(nodeWGEditor.uuid, true, '当前节点'); };
+    }
+    if (revokeBtn) {
+        revokeBtn.hidden = bindStatus !== 'bound' || !isSetupOpen;
+        revokeBtn.onclick = (e) => { e.stopPropagation(); revokeNodeWGIdentity(nodeWGEditor.uuid, '当前节点'); };
+    }
     const setupStatusEl = setup.querySelector('#nodeWGSetupStatus');
     setupStatusEl.textContent = showSetup ? setupMsg : '';
     if (showSetup && setupMsg && setupTone) setupStatusEl.dataset.tone = setupTone;
@@ -649,14 +894,16 @@ function renderNodeWGCard() {
     checkList.replaceChildren();
     const visibleChecks = showSetup ? failedChecks : [];
     checkList.hidden = visibleChecks.length === 0;
-    setup.querySelector('.node-wg-setup-head').hidden = visibleChecks.length === 0;
     for (const check of visibleChecks) {
         const item = document.createElement('div'); item.className = 'node-wg-check';
+        const dot = document.createElement('span'); dot.className = 'node-wg-check-dot'; dot.setAttribute('aria-hidden', 'true');
+        const content = document.createElement('div'); content.className = 'node-wg-check-content';
         const head = document.createElement('div'); head.className = 'node-wg-check-head';
         const label = document.createElement('strong'); label.textContent = check.label;
-        const badge = document.createElement('span'); badge.className = 'node-wg-badge'; badge.dataset.tone = 'warning'; badge.textContent = '待处理';
-        head.append(label, badge); item.append(head);
-        if (check.detail) { const detail = document.createElement('p'); detail.textContent = check.detail; item.append(detail); }
+        head.append(label);
+        content.append(head);
+        if (check.detail) { const detail = document.createElement('p'); detail.textContent = check.detail; content.append(detail); }
+        item.append(dot, content);
         checkList.append(item);
     }
 
@@ -711,7 +958,14 @@ function renderNodeWGCard() {
         </div>
         <div id="nodeWGTopology" class="node-wg-route"></div>
         <details id="nodeWGPeerIssues" class="node-wg-peer-issues"><summary id="nodeWGPeerIssuesSummary"></summary><ul></ul></details>
-        <p id="nodeWGStatus" role="status" aria-live="polite"></p>`;
+        <p id="nodeWGStatus" role="status" aria-live="polite"></p>
+        <div id="nodeWGCardCred" class="node-wg-card-cred" hidden>
+            <span id="nodeWGCardCredText">独立凭据已绑定</span>
+            <div class="node-wg-card-cred-actions">
+                <button type="button" id="nodeWGCardRotate" class="node-editor-button node-wg-inline-btn">换绑</button>
+                <button type="button" id="nodeWGCardRevoke" class="node-editor-button node-editor-button-danger node-wg-inline-btn">撤销</button>
+            </div>
+        </div>`;
     if (reality && !landing) reality.appendChild(card); else list.insertAdjacentElement('afterend', card);
 
     card.querySelector('#nodeWGChoices').hidden = !reality || landing;
@@ -735,7 +989,28 @@ function renderNodeWGCard() {
         const li = document.createElement('li'); li.textContent = '请先添加落地节点并推送 SS 协议'; issues.querySelector('ul').append(li);
     }
     for (const peer of unavailable) {
-        const li = document.createElement('li'); const name = document.createElement('strong'); name.textContent = peer.name; li.append(name);
+        const li = document.createElement('li');
+        const headRow = document.createElement('div');
+        headRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;';
+        const left = document.createElement('span');
+        const name = document.createElement('strong'); name.textContent = peer.name;
+        const pBindStatus = peer.readiness?.binding_status || (peer.readiness?.bound ? 'bound' : 'unbound');
+        const pBadge = document.createElement('span');
+        pBadge.className = 'node-wg-badge';
+        pBadge.style.marginLeft = '6px';
+        pBadge.textContent = pBindStatus === 'bound' ? '已绑定' : (pBindStatus === 'revoked' ? '已撤销' : '未绑定');
+        pBadge.dataset.tone = pBindStatus === 'bound' ? 'success' : (pBindStatus === 'revoked' ? 'danger' : 'warning');
+        left.append(name, pBadge);
+        headRow.append(left);
+        if (pBindStatus !== 'bound') {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'node-editor-button node-wg-inline-btn';
+            btn.textContent = pBindStatus === 'revoked' ? '换绑落地' : '绑定落地';
+            btn.onclick = () => issueNodeWGEnrollment(peer.uuid, pBindStatus === 'revoked', peer.name || '落地节点');
+            headRow.append(btn);
+        }
+        li.append(headRow);
         const failures = peer.readiness?.checks?.filter(check => !check.ready) || [];
         const detail = document.createElement('p'); detail.textContent = failures.length ? failures.map(check => check.detail).join(' ') : '请检查 SS 协议与 Agent 在线状态'; li.append(detail); issues.querySelector('ul').append(li);
     }
@@ -793,6 +1068,14 @@ function renderNodeWGCard() {
     retry.hidden = !(blocked && p.status === 'disabled' && p.phase === 'blocked');
     retry.disabled = nodeWGEditor.busy;
     retry.onclick = () => pushNodeWGConfig(false, true);
+    const cardCred = card.querySelector('#nodeWGCardCred');
+    if (cardCred) {
+        cardCred.hidden = !(nodeWGEditor.loaded && bindStatus === 'bound' && !showSetup);
+        const cardRotate = cardCred.querySelector('#nodeWGCardRotate');
+        const cardRevoke = cardCred.querySelector('#nodeWGCardRevoke');
+        if (cardRotate) cardRotate.onclick = () => issueNodeWGEnrollment(nodeWGEditor.uuid, true, '当前节点');
+        if (cardRevoke) cardRevoke.onclick = () => revokeNodeWGIdentity(nodeWGEditor.uuid, '当前节点');
+    }
     if (focusedControl && cardOpen) card.querySelector('#'+focusedControl)?.focus({preventScroll:true});
 }
 function renderNodeWGStatusOnly() {
@@ -918,6 +1201,62 @@ async function pushNodeWGConfig(disable = false, retryBlocked = false) {
             if (textEl) textEl.textContent = '推送配置';
             for (const id of ['nodeWGCleanup', 'nodeWGRetry', 'nodeWGRefresh']) { const el = document.getElementById(id); if (el) el.disabled = false; }
         }
+    }
+}
+async function issueNodeWGEnrollment(nodeUUID, rotate, label) {
+    if (!nodeUUID) return;
+    try {
+        const data = await nodeWGRequest('/api/node/agent/enrollment', { node_uuid: nodeUUID, rotate: !!rotate });
+        const token = data.token || '';
+        if (!token) throw new Error('未获取到绑定令牌');
+        const cmd = `WIREARC_ENROLLMENT_TOKEN="${token}" /usr/local/bin/wirearc-agent enroll && (systemctl restart wirearc-agent 2>/dev/null || rc-service wirearc-agent restart 2>/dev/null || true)`;
+        const setup = document.getElementById('nodeWGSetup');
+        if (setup) {
+            nodeWGEditor.setupOpen = true;
+            setup.hidden = false;
+            setup.classList.add('is-open');
+            const body = setup.querySelector('#nodeWGSetupBody');
+            if (body) body.hidden = false;
+            const summary = setup.querySelector('#nodeWGSetupSummary');
+            if (summary) summary.setAttribute('aria-expanded', 'true');
+            const box = setup.querySelector('#nodeWGEnrollBox');
+            const titleEl = setup.querySelector('#nodeWGEnrollTitle');
+            const cmdEl = setup.querySelector('#nodeWGEnrollCmd');
+            const copyBtn = setup.querySelector('#nodeWGEnrollCopy');
+            if (titleEl) titleEl.textContent = `${label || '节点'}${rotate ? '换绑' : '绑定'}命令（10 分钟有效，一次性使用）`;
+            if (cmdEl) cmdEl.textContent = cmd;
+            if (box) {
+                box.dataset.targetUuid = nodeUUID;
+                box.dataset.rotate = rotate ? '1' : '0';
+                box.hidden = false;
+            }
+            if (copyBtn) {
+                copyBtn.onclick = () => {
+                    navigator.clipboard?.writeText(cmd).then(() => {
+                        copyBtn.textContent = '已复制';
+                        setTimeout(() => { copyBtn.textContent = '复制命令'; }, 1500);
+                    });
+                };
+            }
+        }
+        nodeWGMessage(`已为 ${label || '节点'} 生成一次性${rotate ? '换绑' : '绑定'}命令，请在目标服务器执行后刷新状态`, 'success');
+    } catch (error) {
+        nodeWGMessage(error.message || '签发绑定令牌失败（请确认通过 HTTPS 访问面板）', 'error');
+    }
+}
+async function revokeNodeWGIdentity(nodeUUID, label) {
+    if (!nodeUUID) return;
+    const msg = `确定撤销「${label || '当前节点'}」的独立身份凭据？撤销后该节点的 WG 控制将立即失效，需换绑后重新启用。`;
+    const confirmed = typeof window.waConfirm === 'function'
+        ? await window.waConfirm(msg, { title: '撤销独立凭据', confirmText: '确认撤销', tone: 'danger' })
+        : confirm(msg);
+    if (!confirmed) return;
+    try {
+        await nodeWGRequest('/api/node/agent/revoke', { node_uuid: nodeUUID });
+        nodeWGMessage(`已撤销 ${label || '当前节点'} 独立凭据`, 'warning');
+        await loadNodeWGEditor(nodeWGEditor.uuid);
+    } catch (error) {
+        nodeWGMessage(error.message || '撤销独立凭据失败', 'error');
     }
 }
 </script>
