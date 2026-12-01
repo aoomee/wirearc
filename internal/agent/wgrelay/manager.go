@@ -237,6 +237,11 @@ func (m *Manager) Execute(ctx context.Context, action string, raw json.RawMessag
 			return nil, errors.New("relay is not configured")
 		}
 		prevPhase := r.Phase
+		// For v2 tunnels, any already-configured/restored/verified/active link
+		// should survive a transient probe timeout without tearing down the
+		// kernel interface; the panel coordinator owns bounded retries and
+		// explicit wg-remove on persistent failures.
+		preserveOnTimeout := r.Config.Topology == "reality_ss_v2" && (prevPhase == "configured" || prevPhase == "verified" || prevPhase == "active")
 		wasVerified := r.Config.Topology == "reality_ss_v2" && (prevPhase == "verified" || prevPhase == "active")
 		if !wasVerified {
 			r.Phase = "verifying"
@@ -246,10 +251,11 @@ func (m *Manager) Execute(ctx context.Context, action string, raw json.RawMessag
 			}
 		}
 		if err = m.verify(ctx, r); err != nil {
-			// A single transient probe failure on an already-verified/active tunnel
-			// must not tear down the live kernel link; the coordinator retries and
-			// issues explicit wg-remove if failures persist.
-			if wasVerified && errors.Is(err, ErrProbeTimeout) {
+			if preserveOnTimeout && errors.Is(err, ErrProbeTimeout) {
+				if r.Phase != prevPhase {
+					r.Phase = prevPhase
+					_ = m.save(r)
+				}
 				return nil, err
 			}
 			return nil, m.failed(r, err)

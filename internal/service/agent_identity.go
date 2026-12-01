@@ -175,6 +175,53 @@ func validAgentSessionWithDB(db *gorm.DB, installID string, session agentSession
 	return session.authenticated && session.installID == installID && id.SecretHash != "" && id.SecretHash == session.secretHash
 }
 
+// validBoundWGAgentSessionWithDB enforces independent per-node bound credentials
+// for all WireGuard control operations (readiness, command dispatch, and result
+// acceptance). Ordinary telemetry continues to use validAgentSessionWithDB.
+func validBoundWGAgentSessionWithDB(db *gorm.DB, installID string, session agentSession) bool {
+	if db == nil {
+		db = database.DB
+	}
+	if db == nil || !session.authenticated || installID == "" || session.installID != installID || session.secretHash == "" {
+		return false
+	}
+	var node database.NodePool
+	if db.Select("uuid", "install_id").Where("install_id = ?", installID).First(&node).Error != nil {
+		return false
+	}
+	var id database.AgentIdentity
+	if err := db.Where("node_uuid = ? AND install_id = ?", node.UUID, installID).First(&id).Error; err != nil {
+		return false
+	}
+	return id.Bound && id.SecretHash != "" && id.SecretHash == session.secretHash
+}
+
+// AgentBindingStatusWithDB returns "bound", "revoked", or "unbound" for a node.
+func AgentBindingStatusWithDB(db *gorm.DB, nodeUUID, installID string) string {
+	if db == nil {
+		db = database.DB
+	}
+	if db == nil || strings.TrimSpace(installID) == "" {
+		return "unbound"
+	}
+	var id database.AgentIdentity
+	query := db.Where("install_id = ?", installID)
+	if strings.TrimSpace(nodeUUID) != "" {
+		query = query.Where("node_uuid = ?", nodeUUID)
+	}
+	err := query.First(&id).Error
+	if err != nil {
+		return "unbound"
+	}
+	if !id.Bound {
+		return "unbound"
+	}
+	if id.SecretHash == "" {
+		return "revoked"
+	}
+	return "bound"
+}
+
 // Credentials (when supplied) require HTTPS, directly or through an explicitly
 // trusted proxy. Direct Agent connections declare capabilities via headers and
 // are validated against NodePool + optional AgentIdentity state.
@@ -245,7 +292,7 @@ func WGAgentReadyWithDB(db *gorm.DB, installID string) bool {
 	defer h.agentMu.RUnlock()
 	c := h.agentConns[installID]
 	s := h.agentSessions[c]
-	return c != nil && s.wg && validAgentSessionWithDB(db, installID, s)
+	return c != nil && s.wg && validBoundWGAgentSessionWithDB(db, installID, s)
 }
 
 func WGAgentV2Ready(installID string) bool {
@@ -270,10 +317,20 @@ func WGAgentV2StatusWithDB(db *gorm.DB, installID string) string {
 	defer h.agentMu.RUnlock()
 	c := h.agentConns[installID]
 	s := h.agentSessions[c]
+	binding := AgentBindingStatusWithDB(db, "", installID)
 	if c == nil {
+		if binding == "unbound" {
+			return "unbound"
+		}
+		if binding == "revoked" {
+			return "unauthenticated"
+		}
 		return "offline"
 	}
-	if !validAgentSessionWithDB(db, installID, s) {
+	if !validBoundWGAgentSessionWithDB(db, installID, s) {
+		if binding == "unbound" {
+			return "unbound"
+		}
 		return "unauthenticated"
 	}
 	if !s.wgV2 {
@@ -301,9 +358,12 @@ func SendWGCommand(ctx context.Context, installID, action string, payload interf
 	if conn == nil {
 		h.agentMu.RUnlock()
 		agentIdentityMu.Unlock()
+		if AgentBindingStatusWithDB(database.DB, "", installID) != "bound" {
+			return nil, ErrAgentIdentity
+		}
 		return nil, errWGTransient
 	}
-	if !session.wg || (strings.HasPrefix(action, "wg-v2-") && !session.wgV2) || !validAgentSession(installID, session) {
+	if !session.wg || (strings.HasPrefix(action, "wg-v2-") && !session.wgV2) || !validBoundWGAgentSessionWithDB(database.DB, installID, session) {
 		h.agentMu.RUnlock()
 		agentIdentityMu.Unlock()
 		return nil, errors.New("WireGuard agent unavailable")
@@ -394,7 +454,7 @@ func (h *TrafficHub) acceptAgentResult(conn *websocket.Conn, installID string, r
 	}
 	if owner.wg {
 		session := h.agentSessions[conn]
-		if !session.wg || !validAgentSession(installID, session) {
+		if !session.wg || !validBoundWGAgentSessionWithDB(database.DB, installID, session) {
 			h.cmdMu.Unlock()
 			return false
 		}

@@ -45,8 +45,8 @@ func wgV2FailureMessage(err error) string {
 // configuration path or stop its existing listeners.
 func (rt *Runtime) executeWGCommand(cmd ServerCommand, reply func(CommandResult)) {
 	fail := func(message string) { reply(CommandResult{Type: "result", Status: "error", Message: message}) }
-	if rt.cfg == nil || strings.TrimSpace(rt.cfg.InstallID) == "" || (rt.cfg.AgentToken != "" && validateAgentTransport(rt.cfg) != nil) {
-		fail("WG 中转要求有效的节点配置；若启用了独立凭据则需可信 HTTPS/WSS 连接")
+	if rt.cfg == nil || strings.TrimSpace(rt.cfg.InstallID) == "" || validateAgentTransport(rt.cfg) != nil {
+		fail("WG 中转要求已完成独立身份绑定，并通过可信 HTTPS/WSS 连接到面板")
 		return
 	}
 	probeFailure := func(err error) bool {
@@ -65,7 +65,7 @@ func (rt *Runtime) executeWGCommand(cmd ServerCommand, reply func(CommandResult)
 	case "wg-v2-status", "wg-v2-ss", "wg-verify", "wg-status":
 		// Keep periodic health probes bounded well below the 90s local WG route lease
 		// so a stuck probe can never hold commandMu past lease expiry.
-		cmdTimeout = 25 * time.Second
+		cmdTimeout = 18 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(ctx, cmdTimeout)
 	defer cancel()
@@ -75,6 +75,10 @@ func (rt *Runtime) executeWGCommand(cmd ServerCommand, reply func(CommandResult)
 		if err != nil {
 			log.Printf("[Agent] WG v2 命令失败 (action=%s): %v", cmd.Action, err)
 			if cmd.Action == "wg-v2-status" && probeFailure(err) {
+				return
+			}
+			if cmd.Action == "wg-v2-ss" && errors.Is(err, wgrelay.ErrProbeTimeout) {
+				reply(CommandResult{Type: "result", Status: "error", ErrorCode: wgrelay.QueueBusyCode, Message: "SS 运行时正在重启，请稍后重试"})
 				return
 			}
 			fail(wgV2FailureMessage(err))

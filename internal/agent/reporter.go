@@ -94,7 +94,7 @@ type Reporter struct {
 func NewReporter(cfg *Config) *Reporter {
 	return &Reporter{
 		cfg:        cfg,
-		maxBackoff: 60 * time.Second,
+		maxBackoff: 15 * time.Second,
 		cmdCh:      make(chan cmdTask, 4), // 有界队列，cap=4
 	}
 }
@@ -117,13 +117,13 @@ func (r *Reporter) Connect(ctx context.Context) error {
 	headers := make(http.Header)
 	if id := strings.TrimSpace(r.cfg.InstallID); id != "" {
 		headers.Set("X-WireArc-Install-ID", id)
-		headers.Set("X-WireArc-Capabilities", agentCapability)
 	}
 	if r.cfg.AgentToken != "" {
 		if err := validateAgentTransport(r.cfg); err != nil {
 			return err
 		}
 		headers.Set("Authorization", "Bearer "+r.cfg.AgentToken)
+		headers.Set("X-WireArc-Capabilities", agentCapability)
 	}
 	conn, _, err := websocket.Dial(dialCtx, r.cfg.WSURL, &websocket.DialOptions{
 		Subprotocols: []string{"wirearc-agent"},
@@ -161,9 +161,39 @@ func (r *Reporter) Connect(ctx context.Context) error {
 	}
 
 	go r.startReadLoop(readCtx, conn)
+	go r.startPingLoop(readCtx, conn)
 
 	log.Printf("[Agent] WebSocket 已连接: %s", r.cfg.WSURL)
 	return nil
+}
+
+// startPingLoop 周期性发送 WebSocket Ping，快速发现经过反向代理/NAT 后的半开连接。
+func (r *Reporter) startPingLoop(ctx context.Context, conn *websocket.Conn) {
+	ticker := time.NewTicker(20 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			err := conn.Ping(pingCtx)
+			cancel()
+			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				log.Printf("[Agent] WS Ping 失败，主动断开触发重连: %v", err)
+				r.mu.Lock()
+				if r.conn == conn {
+					r.connected = false
+				}
+				r.mu.Unlock()
+				_ = conn.CloseNow()
+				return
+			}
+		}
+	}
 }
 
 // cmdWorker 命令执行 worker，从有界 channel 读取任务
@@ -237,8 +267,8 @@ func (r *Reporter) startReadLoop(ctx context.Context, conn *websocket.Conn) {
 			result.InstallID = r.cfg.InstallID
 			r.sendResultOnConnection(ctx, conn, result)
 		}
-		if strings.HasPrefix(cmd.Action, "wg-") && r.cfg.AgentToken != "" && validateAgentTransport(r.cfg) != nil {
-			replyFunc(CommandResult{Type: "result", Status: "error", Message: "trusted HTTPS/WSS transport required for bound agent"})
+		if strings.HasPrefix(cmd.Action, "wg-") && validateAgentTransport(r.cfg) != nil {
+			replyFunc(CommandResult{Type: "result", Status: "error", Message: "authenticated bound HTTPS/WSS transport required for WG commands"})
 			continue
 		}
 

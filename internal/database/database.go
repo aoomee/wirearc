@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -58,22 +59,54 @@ type DBStatus struct {
 	RecordInfo map[string]int64 `json:"record_info"` // 各表记录数
 }
 
-const dbConfigPath = "data/dbconfig.json"
+var (
+	dbConfigPath           = "data/dbconfig.json"
+	pgStartupRetryDeadline = 30 * time.Second
+	pgStartupRetryInitial  = 1 * time.Second
+	pgStartupRetryMax      = 5 * time.Second
+	pgRetrySleep           = time.Sleep
+	openPostgresFn         = openPostgres
+	openSQLiteFn           = openSQLite
+	migrateBeforeInsert    func(tableName string, batchIndex int) error
+)
 
-// LoadDBConfig 从文件加载数据库配置
-func LoadDBConfig() DBConfig {
-	data, err := os.ReadFile(dbConfigPath)
+// LoadDBConfigStrict 严格加载数据库配置：
+//   - 配置文件不存在（首次安装）：返回默认 SQLite 配置和 nil
+//   - 配置文件不可读、JSON 损坏或 type 非法：返回明确错误，严禁静默回退 SQLite
+func LoadDBConfigStrict() (DBConfig, error) {
+	return loadDBConfigStrictFrom(dbConfigPath)
+}
+
+func loadDBConfigStrictFrom(path string) (DBConfig, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
-		// 文件不存在，返回默认 SQLite 配置
-		return DBConfig{Type: "sqlite"}
+		if errors.Is(err, os.ErrNotExist) {
+			return DBConfig{Type: "sqlite"}, nil
+		}
+		return DBConfig{}, fmt.Errorf("读取数据库配置文件 %s 失败: %w", path, err)
 	}
 	var cfg DBConfig
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		logger.Log.Warn("解析数据库配置文件失败，使用默认 SQLite", "err", err)
-		return DBConfig{Type: "sqlite"}
+		return DBConfig{}, fmt.Errorf("数据库配置文件 %s 已损坏或格式无效: %w", path, err)
 	}
+	cfg.Type = strings.ToLower(strings.TrimSpace(cfg.Type))
 	if cfg.Type == "" {
 		cfg.Type = "sqlite"
+	}
+	if cfg.Type != "sqlite" && cfg.Type != "postgres" {
+		return DBConfig{}, fmt.Errorf("数据库配置文件 %s 包含不支持的数据库类型 %q", path, cfg.Type)
+	}
+	return cfg, nil
+}
+
+// LoadDBConfig 从文件加载数据库配置（用于只读展示场景；启动路径必须使用 LoadDBConfigStrict）
+func LoadDBConfig() DBConfig {
+	cfg, err := LoadDBConfigStrict()
+	if err != nil {
+		if logger.Log != nil {
+			logger.Log.Warn("加载数据库配置失败", "err", err)
+		}
+		return DBConfig{Type: "sqlite"}
 	}
 	return cfg
 }
@@ -124,20 +157,21 @@ type NodePool struct {
 	TrafficDown              int64             `gorm:"column:traffic_down;default:0" json:"traffic_down"`                                    // 本周期下载流量 (Bytes)
 	TrafficLimit             int64             `gorm:"column:traffic_limit;default:0" json:"traffic_limit"`                                  // 总流量限额 (Bytes, 0表示不限制)
 	TrafficLimitType         string            `gorm:"column:traffic_limit_type;type:varchar(16);default:'total'" json:"traffic_limit_type"` // 限额计算方式: total|max|min|up|down
-	TrafficThresholdEnabled  bool              `gorm:"column:traffic_threshold_enabled;default:false" json:"traffic_threshold_enabled"`      // 是否启用阈值停机
-	TrafficThresholdPercent  int               `gorm:"column:traffic_threshold_percent;default:0" json:"traffic_threshold_percent"`          // 阈值百分比(0-100, 0表示不限制)
-	TrafficThresholdReached  bool              `gorm:"column:traffic_threshold_reached;default:false" json:"traffic_threshold_reached"`      // 是否已触发阈值停机(首次触发后置为 true)
-	ResetDay                 int               `gorm:"column:reset_day;default:0" json:"reset_day"`                                          // 每月重置日 (1-31, 0表示不重置)
-	TrafficResetMode         string            `gorm:"column:traffic_reset_mode;type:varchar(24);default:'off'" json:"traffic_reset_mode"`   // 重置方式: off|fixed_day|calendar_month|interval_days
-	TrafficResetIntervalDays int               `gorm:"column:traffic_reset_interval_days;default:30" json:"traffic_reset_interval_days"`     // 按天数重置周期(天)
-	TrafficResetAnchorAt     *time.Time        `gorm:"column:traffic_reset_anchor_at" json:"traffic_reset_anchor_at"`                        // 按天数重置起算时间
-	TrafficResetAt           *time.Time        `gorm:"column:traffic_reset_at" json:"traffic_reset_at"`                                      // 上次周期重置时间
-	TrafficUpdateAt          *time.Time        `gorm:"column:traffic_update_at" json:"traffic_update_at"`                                    // 流量更新时间
-	AgentVersion             string            `gorm:"column:agent_version;type:varchar(32);default:''" json:"agent_version"`                // Agent 版本号
-	TrafficHistoryCount      *int64            `gorm:"column:traffic_history_count" json:"traffic_history_count"`                            // 历史流量记录条数（写入计数，NULL表示未初始化需查库）
-	TunnelEnabled            bool              `gorm:"column:tunnel_enabled;default:false" json:"tunnel_enabled"`                            // 是否启用 tunnel 加速
-	TunnelID                 string            `gorm:"column:tunnel_id;type:varchar(64);default:''" json:"tunnel_id"`                        // 节点绑定的 Tunnel ID
-	TunnelToken              string            `gorm:"column:tunnel_token;type:text;default:''" json:"tunnel_token"`                         // 节点专属 Tunnel Token（每节点独立）
+	TrafficThresholdEnabled       bool              `gorm:"column:traffic_threshold_enabled;default:false" json:"traffic_threshold_enabled"`               // 是否启用阈值停机
+	TrafficThresholdPercent       int               `gorm:"column:traffic_threshold_percent;default:0" json:"traffic_threshold_percent"`                   // 阈值百分比(0-100, 0表示不限制)
+	TrafficThresholdReached       bool              `gorm:"column:traffic_threshold_reached;default:false" json:"traffic_threshold_reached"`               // 是否已触发阈值停机(持久化超限事实)
+	TrafficThresholdActionPending bool              `gorm:"column:traffic_threshold_action_pending;default:false" json:"traffic_threshold_action_pending"` // 远端阻断/重置是否仍待执行
+	ResetDay                      int               `gorm:"column:reset_day;default:0" json:"reset_day"`                                                   // 每月重置日 (1-31, 0表示不重置)
+	TrafficResetMode              string            `gorm:"column:traffic_reset_mode;type:varchar(24);default:'off'" json:"traffic_reset_mode"`            // 重置方式: off|fixed_day|calendar_month|interval_days
+	TrafficResetIntervalDays      int               `gorm:"column:traffic_reset_interval_days;default:30" json:"traffic_reset_interval_days"`              // 按天数重置周期(天)
+	TrafficResetAnchorAt          *time.Time        `gorm:"column:traffic_reset_anchor_at" json:"traffic_reset_anchor_at"`                                 // 按天数重置起算时间
+	TrafficResetAt                *time.Time        `gorm:"column:traffic_reset_at" json:"traffic_reset_at"`                                               // 上次周期重置时间
+	TrafficUpdateAt               *time.Time        `gorm:"column:traffic_update_at" json:"traffic_update_at"`                                             // 流量更新时间
+	AgentVersion                  string            `gorm:"column:agent_version;type:varchar(32);default:''" json:"agent_version"`                         // Agent 版本号
+	TrafficHistoryCount           *int64            `gorm:"column:traffic_history_count" json:"traffic_history_count"`                                     // 历史流量记录条数（写入计数，NULL表示未初始化需查库）
+	TunnelEnabled                 bool              `gorm:"column:tunnel_enabled;default:false" json:"tunnel_enabled"`                                     // 是否启用 tunnel 加速
+	TunnelID                      string            `gorm:"column:tunnel_id;type:varchar(64);default:''" json:"tunnel_id"`                                 // 节点绑定的 Tunnel ID
+	TunnelToken                   string            `gorm:"column:tunnel_token;type:text;default:''" json:"-"`                                             // 节点专属 Tunnel Token（仅服务端保留，严禁序列化下发）
 	TunnelName               string            `gorm:"column:tunnel_name;type:varchar(128);default:''" json:"tunnel_name"`                   // 节点 Tunnel 名称
 	TunnelDomain             string            `gorm:"column:tunnel_domain;type:varchar(255);default:''" json:"tunnel_domain"`               // tunnel 加速域名
 	CreatedAt                time.Time         `gorm:"column:created_at" json:"created_at"`
@@ -468,49 +502,97 @@ func autoMigrateAll(db *gorm.DB) error {
 	)
 }
 
-// InitDB 初始化数据库连接并同步表结构
-func InitDB() {
-	if err := os.MkdirAll("data", os.ModePerm); err != nil {
-		logger.Log.Error("创建 data 目录失败", "err", err.Error())
-		panic("WireArc工作目录初始化失败")
+func openPostgresWithRetry(cfg DBConfig, deadline time.Duration) (*gorm.DB, error) {
+	if deadline <= 0 {
+		deadline = time.Second
+	}
+	start := time.Now()
+	backoff := pgStartupRetryInitial
+	if backoff <= 0 {
+		backoff = 100 * time.Millisecond
+	}
+	maxBackoff := pgStartupRetryMax
+	if maxBackoff < backoff {
+		maxBackoff = backoff
+	}
+	attempt := 0
+	var lastErr error
+	for {
+		attempt++
+		db, err := openPostgresFn(cfg)
+		if err == nil {
+			sqlDB, dbErr := db.DB()
+			if dbErr == nil {
+				if pingErr := sqlDB.Ping(); pingErr == nil {
+					return db, nil
+				} else {
+					err = fmt.Errorf("PostgreSQL Ping 失败: %w", pingErr)
+					_ = sqlDB.Close()
+				}
+			} else {
+				err = dbErr
+			}
+		}
+		lastErr = err
+		elapsed := time.Since(start)
+		remaining := deadline - elapsed
+		if remaining <= 0 {
+			break
+		}
+		wait := backoff
+		if wait > remaining {
+			wait = remaining
+		}
+		if logger.Log != nil {
+			logger.Log.Warn("PostgreSQL 暂未就绪，等待退避重试（不会回退 SQLite）",
+				"attempt", attempt, "wait", wait.Round(time.Millisecond).String(), "host", cfg.Host, "dbname", cfg.DBName, "err", err.Error())
+		}
+		pgRetrySleep(wait)
+		backoff *= 2
+		if backoff > maxBackoff {
+			backoff = maxBackoff
+		}
+	}
+	return nil, fmt.Errorf("PostgreSQL 在启动等待期 (%v) 内仍无法连接（已保留原数据库配置，未回退 SQLite）: %w", deadline, lastErr)
+}
+
+// InitDBWithError 初始化数据库连接并同步表结构；任何配置损坏或所选数据库不可用均返回明确错误，绝不回退或覆写配置。
+func InitDBWithError() error {
+	if err := os.MkdirAll(filepath.Dir(dbConfigPath), os.ModePerm); err != nil {
+		return fmt.Errorf("创建 data 目录失败: %w", err)
 	}
 
-	cfg := LoadDBConfig()
+	cfg, err := LoadDBConfigStrict()
+	if err != nil {
+		return err
+	}
 
 	var db *gorm.DB
-	var err error
-
 	switch cfg.Type {
 	case "postgres":
-		db, err = openPostgres(cfg)
+		db, err = openPostgresWithRetry(cfg, pgStartupRetryDeadline)
 		if err != nil {
-			logger.Log.Error("连接 PostgreSQL 失败，回退到 SQLite", "err", err.Error())
-			// 回退到 SQLite
-			db, err = openSQLite()
-			if err != nil {
-				logger.Log.Error("SQLite 回退也失败", "err", err.Error())
-				panic("数据库连接失败")
-			}
-			// 更新配置为 SQLite
-			cfg.Type = "sqlite"
-			_ = SaveDBConfig(cfg)
-			logger.Log.Warn("已自动回退到 SQLite 数据库")
-		} else {
+			return err
+		}
+		if logger.ConsoleAndLog != nil {
 			logger.ConsoleAndLog.Info("数据库引擎已启动", "type", "PostgreSQL", "host", cfg.Host, "dbname", cfg.DBName)
 		}
 	default:
-		db, err = openSQLite()
+		db, err = openSQLiteFn()
 		if err != nil {
-			logger.Log.Error("连接 SQLite 失败", "err", err.Error())
-			panic("数据库连接失败")
+			return fmt.Errorf("连接 SQLite 失败: %w", err)
 		}
-		logger.ConsoleAndLog.Info("数据库引擎已启动", "type", "SQLite")
+		if logger.ConsoleAndLog != nil {
+			logger.ConsoleAndLog.Info("数据库引擎已启动", "type", "SQLite")
+		}
 	}
 
 	// 自动迁移所有的表
 	if err := autoMigrateAll(db); err != nil {
-		logger.Log.Error("自动同步表结构失败", "err", err.Error())
-		panic("数据库表结构迁移失败")
+		if sqlDB, dbErr := db.DB(); dbErr == nil {
+			_ = sqlDB.Close()
+		}
+		return fmt.Errorf("自动同步表结构失败: %w", err)
 	}
 
 	// 赋值给全局变量
@@ -518,15 +600,27 @@ func InitDB() {
 
 	// 调用外部模块初始化默认系统设置
 	if err := initDefaultConfigs(); err != nil {
-		logger.Log.Error("初始化安全配置失败", "error", err)
-		panic("管理员初始化失败，请检查启动日志")
+		return fmt.Errorf("初始化安全配置失败: %w", err)
 	}
 
 	// PostgreSQL: 保障序列值与历史数据对齐（避免 duplicate key on node_traffic_stats_pkey）
 	if strings.EqualFold(cfg.Type, "postgres") {
-		if err := SyncNodeTrafficStatSequence(); err != nil {
+		if err := SyncNodeTrafficStatSequence(); err != nil && logger.Log != nil {
 			logger.Log.Warn("同步 node_traffic_stats 序列失败", "err", err.Error())
 		}
+	}
+	return nil
+}
+
+// InitDB 初始化数据库连接并同步表结构；失败时明确报错退出，交由容器或服务管理器按策略重启。
+func InitDB() {
+	if err := InitDBWithError(); err != nil {
+		if logger.ConsoleAndLog != nil {
+			logger.ConsoleAndLog.Error("数据库初始化失败，服务将退出（不会自动切换数据库引擎）", "error", err.Error())
+		} else if logger.Log != nil {
+			logger.Log.Error("数据库初始化失败，服务将退出", "error", err.Error())
+		}
+		os.Exit(1)
 	}
 }
 
@@ -684,20 +778,24 @@ func SwitchDatabase(cfg DBConfig) error {
 	return nil
 }
 
-// MigrateToPostgres 从 SQLite 迁移所有数据到 PostgreSQL
+// MigrateToPostgres 从 SQLite 原子迁移所有数据到 PostgreSQL（任一阶段失败完整回滚目标库）
 func MigrateToPostgres(pgCfg DBConfig) error {
 	// 1. 打开 SQLite 源数据库
-	srcDB, err := openSQLite()
+	srcDB, err := openSQLiteFn()
 	if err != nil {
 		return fmt.Errorf("打开 SQLite 源数据库失败: %w", err)
 	}
-	srcSqlDB, _ := srcDB.DB()
-	defer srcSqlDB.Close()
+	if srcSqlDB, err := srcDB.DB(); err == nil {
+		defer srcSqlDB.Close()
+	}
 
 	// 2. 打开 PostgreSQL 目标数据库
-	dstDB, err := openPostgres(pgCfg)
+	dstDB, err := openPostgresFn(pgCfg)
 	if err != nil {
 		return fmt.Errorf("连接 PostgreSQL 目标数据库失败: %w", err)
+	}
+	if dstSqlDB, err := dstDB.DB(); err == nil {
+		defer dstSqlDB.Close()
 	}
 
 	// 3. 在目标数据库上创建表结构
@@ -705,70 +803,170 @@ func MigrateToPostgres(pgCfg DBConfig) error {
 		return fmt.Errorf("目标数据库表结构迁移失败: %w", err)
 	}
 
-	// 4. 逐表迁移数据
-	// 4.1 迁移 SysConfig
-	if err := migrateTable[SysConfig](srcDB, dstDB, "sys_config"); err != nil {
-		return fmt.Errorf("迁移 sys_config 失败: %w", err)
+	if err := migrateSQLiteToTarget(srcDB, dstDB, 500); err != nil {
+		return err
 	}
 
-	// 4.2 迁移 NodePool
-	if err := migrateTable[NodePool](srcDB, dstDB, "node_pool"); err != nil {
-		return fmt.Errorf("迁移 node_pool 失败: %w", err)
+	if logger.Log != nil {
+		logger.Log.Info("数据迁移完成: SQLite → PostgreSQL")
+	}
+	return nil
+}
+
+// migrateSQLiteToTarget 从一致的 SQLite 只读快照读取全部表，并在目标数据库的单个事务内
+// 按外键依赖顺序清理、写入、核对行数与关联完整性、并同步自增序列。
+func migrateSQLiteToTarget(srcDB, dstDB *gorm.DB, batchSize int) error {
+	if batchSize <= 0 {
+		batchSize = 500
 	}
 
-	// Preserve binding tombstones and owned relay state across engine migration.
-	if srcDB.Migrator().HasTable(&AgentIdentity{}) {
-		if err := migrateTable[AgentIdentity](srcDB, dstDB, "agent_identities"); err != nil {
+	// 在 SQLite 侧开启只读快照事务，确保多表及分页读取处于同一时间点快照。
+	srcTx := srcDB.Begin(&sql.TxOptions{ReadOnly: true})
+	if srcTx.Error != nil {
+		return fmt.Errorf("开启 SQLite 快照事务失败: %w", srcTx.Error)
+	}
+	defer func() { _ = srcTx.Rollback() }()
+
+	// 目标库所有清理、写入、校验与序列同步在单一事务中原子完成。
+	return dstDB.Transaction(func(dstTx *gorm.DB) error {
+		// 1. 按子表 → 父表外键依赖顺序清空全部目标表（即使源表为空也必须清空目标表）。
+		clearOrder := []string{
+			"airport_speed_test_results",
+			"airport_speed_test_histories",
+			"airport_nodes",
+			"airport_subs",
+			"node_traffic_stats",
+			"wg_pair_nodes",
+			"wg_pairs",
+			"agent_identities",
+			"node_pool",
+			"custom_nodes",
+			"sys_config",
+		}
+		for _, table := range clearOrder {
+			if err := dstTx.Exec("DELETE FROM " + table).Error; err != nil {
+				return fmt.Errorf("清空目标表 %s 失败: %w", table, err)
+			}
+		}
+
+		expectedCounts := make(map[string]int64, len(clearOrder))
+
+		// 2. 按父表 → 子表外键依赖顺序写入全部表。
+		var n int64
+		var err error
+
+		if n, err = migrateTableTx[SysConfig](srcTx, dstTx, "sys_config", true); err != nil {
+			return fmt.Errorf("迁移 sys_config 失败: %w", err)
+		}
+		expectedCounts["sys_config"] = n
+
+		if n, err = migrateTableTx[NodePool](srcTx, dstTx, "node_pool", true); err != nil {
+			return fmt.Errorf("迁移 node_pool 失败: %w", err)
+		}
+		expectedCounts["node_pool"] = n
+
+		if n, err = migrateTableTx[AgentIdentity](srcTx, dstTx, "agent_identities", false); err != nil {
+			return fmt.Errorf("迁移 agent_identities 失败: %w", err)
+		}
+		expectedCounts["agent_identities"] = n
+
+		if n, err = migrateTableTx[WGPair](srcTx, dstTx, "wg_pairs", false); err != nil {
+			return fmt.Errorf("迁移 wg_pairs 失败: %w", err)
+		}
+		expectedCounts["wg_pairs"] = n
+
+		if n, err = migrateTableTx[WGPairNode](srcTx, dstTx, "wg_pair_nodes", false); err != nil {
+			return fmt.Errorf("迁移 wg_pair_nodes 失败: %w", err)
+		}
+		expectedCounts["wg_pair_nodes"] = n
+
+		if n, err = migrateTrafficStatsKeysetTx(srcTx, dstTx, batchSize); err != nil {
+			return fmt.Errorf("迁移 node_traffic_stats 失败: %w", err)
+		}
+		expectedCounts["node_traffic_stats"] = n
+
+		if n, err = migrateTableTx[AirportSub](srcTx, dstTx, "airport_subs", false); err != nil {
+			return fmt.Errorf("迁移 airport_subs 失败: %w", err)
+		}
+		expectedCounts["airport_subs"] = n
+
+		if n, err = migrateTableTx[AirportNode](srcTx, dstTx, "airport_nodes", false); err != nil {
+			return fmt.Errorf("迁移 airport_nodes 失败: %w", err)
+		}
+		expectedCounts["airport_nodes"] = n
+
+		if n, err = migrateTableTx[AirportSpeedTestHistory](srcTx, dstTx, "airport_speed_test_histories", false); err != nil {
+			return fmt.Errorf("迁移 airport_speed_test_histories 失败: %w", err)
+		}
+		expectedCounts["airport_speed_test_histories"] = n
+
+		if n, err = migrateTableTx[AirportSpeedTestResult](srcTx, dstTx, "airport_speed_test_results", false); err != nil {
+			return fmt.Errorf("迁移 airport_speed_test_results 失败: %w", err)
+		}
+		expectedCounts["airport_speed_test_results"] = n
+
+		if n, err = migrateTableTx[CustomNode](srcTx, dstTx, "custom_nodes", false); err != nil {
+			return fmt.Errorf("迁移 custom_nodes 失败: %w", err)
+		}
+		expectedCounts["custom_nodes"] = n
+
+		// 3. 提交前核对各表行数与关键外键关联完整性。
+		if err := verifyMigratedDataTx(dstTx, expectedCounts); err != nil {
 			return err
 		}
-	}
-	if srcDB.Migrator().HasTable(&WGPair{}) {
-		if err := migrateTable[WGPair](srcDB, dstDB, "wg_pairs"); err != nil {
-			return err
+
+		// 4. 在同一事务内修正 PostgreSQL 自增序列，确保迁移后第一条新增记录正常写入。
+		if dstTx.Dialector != nil && dstTx.Dialector.Name() == "postgres" {
+			if err := syncNodeTrafficStatSequenceForDB(dstTx); err != nil {
+				return fmt.Errorf("同步 node_traffic_stats 序列失败: %w", err)
+			}
+		}
+
+		return nil
+	})
+}
+
+func verifyMigratedDataTx(dstTx *gorm.DB, expected map[string]int64) error {
+	for table, want := range expected {
+		var got int64
+		if err := dstTx.Table(table).Count(&got).Error; err != nil {
+			return fmt.Errorf("核对目标表 %s 行数失败: %w", table, err)
+		}
+		if got != want {
+			return fmt.Errorf("目标表 %s 行数不一致: expected=%d got=%d", table, want, got)
 		}
 	}
-	if srcDB.Migrator().HasTable(&WGPairNode{}) {
-		if err := migrateTable[WGPairNode](srcDB, dstDB, "wg_pair_nodes"); err != nil {
-			return err
+
+	checks := []struct {
+		name string
+		sql  string
+	}{
+		{
+			name: "agent_identities -> node_pool",
+			sql:  "SELECT COUNT(*) FROM agent_identities ai WHERE NOT EXISTS (SELECT 1 FROM node_pool np WHERE np.uuid = ai.node_uuid)",
+		},
+		{
+			name: "wg_pairs -> node_pool",
+			sql:  "SELECT COUNT(*) FROM wg_pairs wp WHERE NOT EXISTS (SELECT 1 FROM node_pool np WHERE np.uuid = wp.entry_uuid) OR NOT EXISTS (SELECT 1 FROM node_pool np WHERE np.uuid = wp.peer_uuid)",
+		},
+		{
+			name: "wg_pair_nodes -> wg_pairs/node_pool",
+			sql:  "SELECT COUNT(*) FROM wg_pair_nodes wpn WHERE NOT EXISTS (SELECT 1 FROM wg_pairs wp WHERE wp.id = wpn.pair_id) OR NOT EXISTS (SELECT 1 FROM node_pool np WHERE np.uuid = wpn.node_uuid)",
+		},
+		{
+			name: "node_traffic_stats -> node_pool",
+			sql:  "SELECT COUNT(*) FROM node_traffic_stats nts WHERE NOT EXISTS (SELECT 1 FROM node_pool np WHERE np.uuid = nts.node_uuid)",
+		},
+	}
+	for _, chk := range checks {
+		var orphans int64
+		if err := dstTx.Raw(chk.sql).Scan(&orphans).Error; err != nil {
+			return fmt.Errorf("核对关联完整性 (%s) 失败: %w", chk.name, err)
+		}
+		if orphans > 0 {
+			return fmt.Errorf("迁移后关联完整性校验失败 (%s): 发现 %d 条孤儿记录", chk.name, orphans)
 		}
 	}
-
-	// 4.3 迁移 NodeTrafficStat (可能数据量大，分批处理)
-	if err := migrateTableBatched[NodeTrafficStat](srcDB, dstDB, "node_traffic_stats", 500); err != nil {
-		return fmt.Errorf("迁移 node_traffic_stats 失败: %w", err)
-	}
-
-	// 4.4 迁移 AirportSub
-	if err := migrateTable[AirportSub](srcDB, dstDB, "airport_subs"); err != nil {
-		return fmt.Errorf("迁移 airport_subs 失败: %w", err)
-	}
-
-	// 4.5 迁移 AirportNode
-	if err := migrateTable[AirportNode](srcDB, dstDB, "airport_nodes"); err != nil {
-		return fmt.Errorf("迁移 airport_nodes 失败: %w", err)
-	}
-
-	// 4.6 迁移 AirportSpeedTestHistory
-	if err := migrateTable[AirportSpeedTestHistory](srcDB, dstDB, "airport_speed_test_histories"); err != nil {
-		return fmt.Errorf("迁移 airport_speed_test_histories 失败: %w", err)
-	}
-
-	// 4.7 迁移 AirportSpeedTestResult
-	if err := migrateTable[AirportSpeedTestResult](srcDB, dstDB, "airport_speed_test_results"); err != nil {
-		return fmt.Errorf("迁移 airport_speed_test_results 失败: %w", err)
-	}
-
-	// 4.8 迁移 CustomNode
-	if err := migrateTable[CustomNode](srcDB, dstDB, "custom_nodes"); err != nil {
-		return fmt.Errorf("迁移 custom_nodes 失败: %w", err)
-	}
-
-	// 5. 修正 PostgreSQL 自增序列，避免后续写入撞主键
-	if err := syncNodeTrafficStatSequenceForDB(dstDB); err != nil {
-		return fmt.Errorf("同步 node_traffic_stats 序列失败: %w", err)
-	}
-
-	logger.Log.Info("数据迁移完成: SQLite → PostgreSQL")
 	return nil
 }
 
@@ -796,61 +994,92 @@ func syncNodeTrafficStatSequenceForDB(db *gorm.DB) error {
 	`).Error
 }
 
-// migrateTable 通用表迁移器 (全量读取后写入)
-func migrateTable[T any](src, dst *gorm.DB, tableName string) error {
+// migrateTableTx 在指定源/目标事务中全量迁移表（目标表已在事务开头清空）。
+func migrateTableTx[T any](srcTx, dstTx *gorm.DB, tableName string, required bool) (int64, error) {
+	if !srcTx.Migrator().HasTable(tableName) {
+		if required {
+			return 0, fmt.Errorf("源表 %s 不存在", tableName)
+		}
+		return 0, nil
+	}
 	var records []T
-	if err := src.Find(&records).Error; err != nil {
-		return fmt.Errorf("读取源表 %s 失败: %w", tableName, err)
+	if err := srcTx.Find(&records).Error; err != nil {
+		return 0, fmt.Errorf("读取源表 %s 失败: %w", tableName, err)
 	}
 	if len(records) == 0 {
-		logger.Log.Info("迁移跳过空表", "table", tableName)
-		return nil
+		if logger.Log != nil {
+			logger.Log.Info("迁移空表（已清空目标表）", "table", tableName)
+		}
+		return 0, nil
 	}
-
-	// 先清空目标表
-	dst.Exec("DELETE FROM " + tableName)
-
-	// 批量插入 (禁用钩子以避免 UUID 重新生成)
-	if err := dst.Session(&gorm.Session{SkipHooks: true}).CreateInBatches(records, 100).Error; err != nil {
-		return fmt.Errorf("写入目标表 %s 失败: %w", tableName, err)
+	if migrateBeforeInsert != nil {
+		if err := migrateBeforeInsert(tableName, 0); err != nil {
+			return 0, err
+		}
 	}
-
-	logger.Log.Info("表迁移成功", "table", tableName, "records", len(records))
-	return nil
+	if err := dstTx.Session(&gorm.Session{SkipHooks: true}).CreateInBatches(records, 100).Error; err != nil {
+		return 0, fmt.Errorf("写入目标表 %s 失败: %w", tableName, err)
+	}
+	if logger.Log != nil {
+		logger.Log.Info("表迁移成功", "table", tableName, "records", len(records))
+	}
+	return int64(len(records)), nil
 }
 
-// migrateTableBatched 分批迁移大表
-func migrateTableBatched[T any](src, dst *gorm.DB, tableName string, batchSize int) error {
-	// 先清空目标表
-	dst.Exec("DELETE FROM " + tableName)
-
+// migrateTrafficStatsKeysetTx 使用稳定主键 (id) 游标分页迁移 node_traffic_stats，避免 OFFSET 漂移或重复。
+func migrateTrafficStatsKeysetTx(srcTx, dstTx *gorm.DB, batchSize int) (int64, error) {
+	const tableName = "node_traffic_stats"
+	if !srcTx.Migrator().HasTable(tableName) {
+		return 0, nil
+	}
 	var total int64
-	src.Model(new(T)).Count(&total)
+	if err := srcTx.Model(&NodeTrafficStat{}).Count(&total).Error; err != nil {
+		return 0, fmt.Errorf("统计源表 %s 行数失败: %w", tableName, err)
+	}
 	if total == 0 {
-		logger.Log.Info("迁移跳过空表", "table", tableName)
-		return nil
+		if logger.Log != nil {
+			logger.Log.Info("迁移空表（已清空目标表）", "table", tableName)
+		}
+		return 0, nil
 	}
 
-	offset := 0
-	migrated := int64(0)
+	var lastID uint64
+	var migrated int64
+	batchIdx := 0
 	for {
-		var batch []T
-		if err := src.Offset(offset).Limit(batchSize).Find(&batch).Error; err != nil {
-			return fmt.Errorf("读取源表 %s (offset=%d) 失败: %w", tableName, offset, err)
+		var batch []NodeTrafficStat
+		query := srcTx.Order("id ASC").Limit(batchSize)
+		if batchIdx > 0 {
+			query = query.Where("id > ?", lastID)
+		}
+		if err := query.Find(&batch).Error; err != nil {
+			return 0, fmt.Errorf("读取源表 %s (after_id=%d) 失败: %w", tableName, lastID, err)
 		}
 		if len(batch) == 0 {
 			break
 		}
-		if err := dst.Session(&gorm.Session{SkipHooks: true}).CreateInBatches(batch, batchSize).Error; err != nil {
-			return fmt.Errorf("写入目标表 %s (offset=%d) 失败: %w", tableName, offset, err)
+		if migrateBeforeInsert != nil {
+			if err := migrateBeforeInsert(tableName, batchIdx); err != nil {
+				return 0, err
+			}
 		}
+		if err := dstTx.Session(&gorm.Session{SkipHooks: true}).CreateInBatches(batch, batchSize).Error; err != nil {
+			return 0, fmt.Errorf("写入目标表 %s (batch=%d) 失败: %w", tableName, batchIdx, err)
+		}
+		lastID = batch[len(batch)-1].ID
 		migrated += int64(len(batch))
-		offset += batchSize
-		logger.Log.Debug("批量迁移进度", "table", tableName, "migrated", migrated, "total", total)
+		batchIdx++
+		if logger.Log != nil {
+			logger.Log.Debug("批量迁移进度", "table", tableName, "migrated", migrated, "total", total)
+		}
 	}
-
-	logger.Log.Info("大表迁移成功", "table", tableName, "records", migrated)
-	return nil
+	if migrated != total {
+		return 0, fmt.Errorf("源表 %s 快照计数不一致: count=%d migrated=%d", tableName, total, migrated)
+	}
+	if logger.Log != nil {
+		logger.Log.Info("大表迁移成功", "table", tableName, "records", migrated)
+	}
+	return migrated, nil
 }
 
 // ------------------- 节点流量数据批量删除 -------------------

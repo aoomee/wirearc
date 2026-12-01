@@ -17,8 +17,10 @@ type WGReadinessCheck struct {
 type WGReadinessDTO struct {
 	Role           string             `json:"role"`
 	Ready          bool               `json:"ready"`
+	Bound          bool               `json:"bound"`
+	BindingStatus  string             `json:"binding_status"` // "bound" | "unbound" | "revoked"
 	Checks         []WGReadinessCheck `json:"checks"`
-	EnrollmentMode string             `json:"enrollment_mode"`
+	EnrollmentMode string             `json:"enrollment_mode"` // "bound" | "enroll" | "rotate"
 }
 
 func (r *WGReadinessDTO) add(code, label string, ready bool, detail string) {
@@ -69,22 +71,42 @@ func (c *wgPairCoordinator) nodeReadiness(db *gorm.DB, n database.NodePool, role
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return r, err
 	}
+	bound := err == nil && identity.Bound && identity.SecretHash != ""
 	revoked := err == nil && identity.Bound && identity.SecretHash == ""
-	r.EnrollmentMode = "none"
+	r.Bound = bound
+	switch {
+	case bound:
+		r.BindingStatus = "bound"
+		r.EnrollmentMode = "bound"
+		r.add("identity", "独立凭据", true, "已完成独立身份绑定，可用于 WireGuard 受管控制。")
+	case revoked:
+		r.BindingStatus = "revoked"
+		r.EnrollmentMode = "rotate"
+		r.add("identity", "独立凭据", false, "独立凭据已撤销，请点击「换绑凭据」生成新令牌并在节点重新绑定。")
+	default:
+		r.BindingStatus = "unbound"
+		r.EnrollmentMode = "enroll"
+		r.add("identity", "独立凭据", false, "尚未绑定独立凭据；请点击「绑定凭据」或在 HTTPS 面板重新生成带绑定令牌的安装命令。")
+	}
+
 	status := "offline"
 	if revoked {
 		status = "revoked"
+	} else if !bound {
+		status = "unbound"
 	} else if c.agentStatus != nil {
 		status = c.agentStatus(n.InstallID)
 	} else if c.ready != nil && c.ready(n.InstallID) {
 		status = "ready"
 	}
-	detail = "Agent 在线，可直接受管部署 WireGuard 双机中转。"
+	detail = "Agent 已通过可信 HTTPS/WSS 独立凭据认证并在线，可受管部署 WireGuard 双机中转。"
 	switch status {
 	case "offline":
 		detail = "Agent 未连接；请确认服务器上的 wirearc-agent 服务正在运行。"
+	case "unbound":
+		detail = "请先为该节点完成独立身份绑定（HTTPS/WSS），再执行 WG 控制操作。"
 	case "revoked", "unauthenticated":
-		detail = "当前节点连接凭据已失效或被撤销；请检查 Agent 配置或重新安装 Agent。"
+		detail = "当前节点连接凭据已失效或未通过认证；请重新绑定凭据并确保通过 HTTPS/WSS 连接。"
 	case "unsupported":
 		detail = "当前 Agent 版本不支持 WG 双机中转；请更新 Agent 后重试。"
 	case "ready":

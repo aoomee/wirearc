@@ -93,6 +93,18 @@ func NewManagerWithConfig(config *ConfigManager, installer *Installer) *Manager 
 	return m
 }
 
+// SetRuntimePaths overrides log/pid file paths (useful for isolated tests).
+func (m *Manager) SetRuntimePaths(logPath, pidPath string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if logPath != "" {
+		m.logPath = logPath
+	}
+	if pidPath != "" {
+		m.pidPath = pidPath
+	}
+}
+
 // GetConfigManager 返回配置管理器
 func (m *Manager) GetConfigManager() *ConfigManager {
 	return m.config

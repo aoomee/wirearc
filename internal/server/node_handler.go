@@ -149,9 +149,13 @@ func apiRenameNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	oldName := targetNode.Name
+	targetNode.Name = req.Name
+	service.UpdateNodeTrafficThresholdConfigFromNode(targetNode)
+
 	logger.Log.Info("更新节点名称成功",
 		"uuid", targetNode.UUID,
-		"old_name", targetNode.Name,
+		"old_name", oldName,
 		"new_name", req.Name,
 		"ip", r.RemoteAddr,
 	)
@@ -725,6 +729,107 @@ func apiAddNode(w http.ResponseWriter, r *http.Request) {
 	sendJSON(w, "success", "节点添加成功")
 }
 
+// nodeResponseItem 为首页内联引导数据与 /api/get-nodes 共用的显式响应结构。
+// 仅包含前端页面实际使用的字段，严禁暴露服务端凭据（例如 TunnelToken）。
+type nodeResponseItem struct {
+	UUID                     string            `json:"uuid"`
+	InstallID                string            `json:"install_id"`
+	Name                     string            `json:"name"`
+	OfflineNotifyEnabled     bool              `json:"offline_notify_enabled"`
+	OfflineNotifyGraceSec    int               `json:"offline_notify_grace_sec"`
+	OfflineLastNotifyAt      *time.Time        `json:"offline_last_notify_at"`
+	RoutingType              int               `json:"routing_type"`
+	IsBlocked                bool              `json:"is_blocked"`
+	Links                    map[string]string `json:"links"`
+	LinkIPModes              map[string]int    `json:"link_ip_modes"`
+	LinkPorts                map[string]int    `json:"link_ports"`
+	DisabledLinks            []string          `json:"disabled_links"`
+	IPV4                     string            `json:"ipv4"`
+	IPV6                     string            `json:"ipv6"`
+	Region                   string            `json:"region"`
+	RegionManual             bool              `json:"region_manual"`
+	IPMode                   int               `json:"ip_mode"`
+	SortIndex                int               `json:"sort_index"`
+	Remark                   string            `json:"remark"`
+	TrafficUp                int64             `json:"traffic_up"`
+	TrafficDown              int64             `json:"traffic_down"`
+	TrafficLimit             int64             `json:"traffic_limit"`
+	TrafficLimitType         string            `json:"traffic_limit_type"`
+	TrafficThresholdEnabled  bool              `json:"traffic_threshold_enabled"`
+	TrafficThresholdPercent  int               `json:"traffic_threshold_percent"`
+	TrafficThresholdReached  bool              `json:"traffic_threshold_reached"`
+	ResetDay                 int               `json:"reset_day"`
+	TrafficResetMode         string            `json:"traffic_reset_mode"`
+	TrafficResetIntervalDays int               `json:"traffic_reset_interval_days"`
+	TrafficResetAnchorAt     *time.Time        `json:"traffic_reset_anchor_at"`
+	TrafficResetAt           *time.Time        `json:"traffic_reset_at"`
+	TrafficUpdateAt          *time.Time        `json:"traffic_update_at"`
+	AgentVersion             string            `json:"agent_version"`
+	TrafficHistoryCount      *int64            `json:"traffic_history_count"`
+	TunnelEnabled            bool              `json:"tunnel_enabled"`
+	TunnelID                 string            `json:"tunnel_id"`
+	TunnelName               string            `json:"tunnel_name"`
+	TunnelDomain             string            `json:"tunnel_domain"`
+	CreatedAt                time.Time         `json:"created_at"`
+	UpdatedAt                time.Time         `json:"updated_at"`
+}
+
+func toNodeResponseItem(node database.NodePool, isSecure bool) nodeResponseItem {
+	var links map[string]string
+	if node.Links != nil {
+		links = make(map[string]string, len(node.Links))
+		for k, v := range node.Links {
+			if isSecure {
+				links[k] = v
+			} else {
+				links[k] = "🔒 安全保护: 仅 HTTPS 可见"
+			}
+		}
+	}
+	return nodeResponseItem{
+		UUID:                     node.UUID,
+		InstallID:                node.InstallID,
+		Name:                     node.Name,
+		OfflineNotifyEnabled:     node.OfflineNotifyEnabled,
+		OfflineNotifyGraceSec:    node.OfflineNotifyGraceSec,
+		OfflineLastNotifyAt:      node.OfflineLastNotifyAt,
+		RoutingType:              node.RoutingType,
+		IsBlocked:                node.IsBlocked,
+		Links:                    links,
+		LinkIPModes:              node.LinkIPModes,
+		LinkPorts:                node.LinkPorts,
+		DisabledLinks:            node.DisabledLinks,
+		IPV4:                     node.IPV4,
+		IPV6:                     node.IPV6,
+		Region:                   node.Region,
+		RegionManual:             node.RegionManual,
+		IPMode:                   node.IPMode,
+		SortIndex:                node.SortIndex,
+		Remark:                   node.Remark,
+		TrafficUp:                node.TrafficUp,
+		TrafficDown:              node.TrafficDown,
+		TrafficLimit:             node.TrafficLimit,
+		TrafficLimitType:         node.TrafficLimitType,
+		TrafficThresholdEnabled:  node.TrafficThresholdEnabled,
+		TrafficThresholdPercent:  node.TrafficThresholdPercent,
+		TrafficThresholdReached:  node.TrafficThresholdReached,
+		ResetDay:                 node.ResetDay,
+		TrafficResetMode:         node.TrafficResetMode,
+		TrafficResetIntervalDays: node.TrafficResetIntervalDays,
+		TrafficResetAnchorAt:     node.TrafficResetAnchorAt,
+		TrafficResetAt:           node.TrafficResetAt,
+		TrafficUpdateAt:          node.TrafficUpdateAt,
+		AgentVersion:             node.AgentVersion,
+		TrafficHistoryCount:      node.TrafficHistoryCount,
+		TunnelEnabled:            node.TunnelEnabled,
+		TunnelID:                 node.TunnelID,
+		TunnelName:               node.TunnelName,
+		TunnelDomain:             node.TunnelDomain,
+		CreatedAt:                node.CreatedAt,
+		UpdatedAt:                node.UpdatedAt,
+	}
+}
+
 // buildNodesResponseData 组装首页与 /api/get-nodes 共用的节点列表数据（含安全环境脱敏与 WG 配对摘要）
 func buildNodesResponseData(r *http.Request, preloaded []database.NodePool) (map[string]interface{}, error) {
 	var nodes []database.NodePool
@@ -751,26 +856,16 @@ func buildNodesResponseData(r *http.Request, preloaded []database.NodePool) (map
 		isSecure = true
 	}
 
-	// 如果依然不安全，则脱敏(隐藏)真实链接
-	if !isSecure {
-		for i := range nodes {
-			maskedLinks := make(map[string]string, len(nodes[i].Links))
-			for k := range nodes[i].Links {
-				maskedLinks[k] = "🔒 安全保护: 仅 HTTPS 可见"
-			}
-			nodes[i].Links = maskedLinks
-		}
-	}
-
-	// 将节点分类为直连和落地，适配前端展示需求
-	directNodes := make([]database.NodePool, 0)
-	landNodes := make([]database.NodePool, 0)
+	// 将节点分类为直连和落地，使用显式响应结构避免敏感凭据透出
+	directNodes := make([]nodeResponseItem, 0)
+	landNodes := make([]nodeResponseItem, 0)
 
 	for _, node := range nodes {
+		item := toNodeResponseItem(node, isSecure)
 		if node.RoutingType == 1 {
-			directNodes = append(directNodes, node)
+			directNodes = append(directNodes, item)
 		} else if node.RoutingType == 2 {
-			landNodes = append(landNodes, node)
+			landNodes = append(landNodes, item)
 		}
 	}
 

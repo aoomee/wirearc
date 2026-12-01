@@ -411,6 +411,18 @@
             <div class="cmd-box">
                 <div class="cmd-text" id="installCmdDisplay"></div>
             </div>
+
+            <!-- 独立身份凭据自动绑定控制（Plan A） -->
+            <div id="enrollTokenWrap" style="margin-top: 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+                <label class="variant-check-item" style="padding: 6px 10px;">
+                    <input type="checkbox" id="includeEnrollTokenToggle" onchange="onEnrollToggleChanged()" />
+                    <span>自动绑定独立凭据（WG 专线必需，需 HTTPS）</span>
+                </label>
+                <button type="button" id="btnRotateEnrollToken" onclick="mintInstallEnrollToken(true)" style="display: none; border: 1px solid rgba(0, 122, 255, 0.28); background: #eef6ff; color: #0062cc; border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 600; cursor: pointer;">
+                    换绑新凭据
+                </button>
+            </div>
+            <div id="enrollTokenHint" style="display: none; margin-top: 6px; font-size: 12px; line-height: 1.5; color: #6e6e73;"></div>
         </div>
 
         <div class="script-footer">
@@ -432,6 +444,71 @@
     const scriptModal = document.getElementById("installScriptModal");
     const cmdDisplay = document.getElementById("installCmdDisplay");
     let currentScriptNode = null;
+    let currentInstallEnrollToken = "";
+
+    async function mintInstallEnrollToken(rotate = false) {
+        if (!currentScriptNode) return;
+        const hintEl = document.getElementById("enrollTokenHint");
+        const rotateBtn = document.getElementById("btnRotateEnrollToken");
+        const toggleEl = document.getElementById("includeEnrollTokenToggle");
+        if (hintEl) {
+            hintEl.style.display = "block";
+            hintEl.style.color = "#0055b3";
+            hintEl.textContent = rotate ? "正在签发换绑令牌…" : "正在签发一次性自动绑定令牌…";
+        }
+        try {
+            const resp = await fetch("/api/node/agent/enrollment", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-WireArc-WG": "1" },
+                body: JSON.stringify({ node_uuid: currentScriptNode.uuid, rotate: !!rotate }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok || !data.token) {
+                currentInstallEnrollToken = "";
+                if (resp.status === 409 && !rotate) {
+                    if (rotateBtn) rotateBtn.style.display = "inline-flex";
+                    if (hintEl) {
+                        hintEl.style.color = "#ad6800";
+                        hintEl.textContent = "该节点已绑定独立凭据；如需重装并替换旧凭据，请点击右侧「换绑新凭据」。";
+                    }
+                } else {
+                    if (toggleEl) toggleEl.checked = false;
+                    if (hintEl) {
+                        hintEl.style.color = "#cf1322";
+                        hintEl.textContent = data.error || "签发绑定令牌失败（请确认通过 HTTPS 访问面板）";
+                    }
+                }
+                updateScriptCmd();
+                return;
+            }
+            currentInstallEnrollToken = data.token;
+            if (rotateBtn) rotateBtn.style.display = "inline-flex";
+            if (hintEl) {
+                hintEl.style.color = "#16803d";
+                hintEl.textContent = "已附带 10 分钟内一次性绑定令牌：安装脚本将自动完成 wirearc-agent enroll。";
+            }
+            updateScriptCmd();
+        } catch (_) {
+            currentInstallEnrollToken = "";
+            if (hintEl) {
+                hintEl.style.color = "#cf1322";
+                hintEl.textContent = "签发绑定令牌请求失败";
+            }
+            updateScriptCmd();
+        }
+    }
+
+    function onEnrollToggleChanged() {
+        const toggleEl = document.getElementById("includeEnrollTokenToggle");
+        const hintEl = document.getElementById("enrollTokenHint");
+        if (toggleEl && toggleEl.checked) {
+            mintInstallEnrollToken(false);
+        } else {
+            currentInstallEnrollToken = "";
+            if (hintEl) hintEl.style.display = "none";
+            updateScriptCmd();
+        }
+    }
 
     // 点击遮罩层关闭
     scriptModal.addEventListener('click', function(e) {
@@ -529,8 +606,21 @@
                     : "none";
         }
 
+        currentInstallEnrollToken = "";
+        const toggleEl = document.getElementById("includeEnrollTokenToggle");
+        const rotateBtn = document.getElementById("btnRotateEnrollToken");
+        const hintEl = document.getElementById("enrollTokenHint");
+        if (rotateBtn) rotateBtn.style.display = "none";
+        if (hintEl) hintEl.style.display = "none";
+        const isHTTPSPage = window.location.protocol === "https:";
+        if (toggleEl) {
+            toggleEl.checked = isHTTPSPage;
+        }
         updateScriptCmd();
         scriptModal.classList.add("active");
+        if (isHTTPSPage) {
+            mintInstallEnrollToken(false);
+        }
     }
 
     // ─── 生成命令（新版极简模式：无需指定协议） ───
@@ -571,17 +661,23 @@
         // 新版使用 /api/public/new-install-script 端点
         const installScriptUrl = `${host}/api/public/new-install-script?id=${currentScriptNode.install_id}`;
 
-        // 构造命令：新版极简命令不需要协议参数
-        let cmdHtml, rawCmd;
+        // 构造命令：新版极简命令，支持 --report-url 与自动绑定 --enroll-token
+        let cmdHtml = `<span class="hl-cmd">bash</span> <span class="hl-param">-c</span> <span class="hl-string">"$(curl -fsSL ${installScriptUrl})"</span>`;
+        let rawCmd = `bash -c "$(curl -fsSL ${installScriptUrl})"`;
+        const extraHtml = [];
+        const extraRaw = [];
 
         if (useTunnel) {
-            // 使用 Tunnel 回调地址时，追加 --report-url 参数
-            cmdHtml = `<span class="hl-cmd">bash</span> <span class="hl-param">-c</span> <span class="hl-string">"$(curl -fsSL ${installScriptUrl})"</span> <span class="hl-param">--report-url</span> <span class="hl-string">${host}</span>`;
-            rawCmd = `bash -c "$(curl -fsSL ${installScriptUrl})" --report-url ${host}`;
-        } else {
-            // 基础用法：极简，无需任何额外参数
-            cmdHtml = `<span class="hl-cmd">bash</span> <span class="hl-param">-c</span> <span class="hl-string">"$(curl -fsSL ${installScriptUrl})"</span>`;
-            rawCmd = `bash -c "$(curl -fsSL ${installScriptUrl})"`;
+            extraHtml.push(`<span class="hl-param">--report-url</span> <span class="hl-string">${host}</span>`);
+            extraRaw.push(`--report-url ${host}`);
+        }
+        if (currentInstallEnrollToken) {
+            extraHtml.push(`<span class="hl-param">--enroll-token</span> <span class="hl-string">${currentInstallEnrollToken}</span>`);
+            extraRaw.push(`--enroll-token ${currentInstallEnrollToken}`);
+        }
+        if (extraRaw.length > 0) {
+            cmdHtml += ` <span class="hl-param">--</span> ${extraHtml.join(" ")}`;
+            rawCmd += ` -- ${extraRaw.join(" ")}`;
         }
 
         cmdDisplay.innerHTML = cmdHtml;

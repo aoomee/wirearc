@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"wirearc/internal/logger"
 
 	"gopkg.in/yaml.v3"
+	"gorm.io/gorm"
 )
 
 // ClashProvider 是用于生成 0.yaml / 1.yaml 的根结构
@@ -27,39 +29,58 @@ const (
 	SubNodeVisibilityKey      = "sub_node_visibility"
 )
 
+var ErrSubscriptionVisibilityConfig = errors.New("订阅显隐配置读取失败")
+
 // SubscriptionVisibilityConfig 控制订阅中节点的显隐规则（与节点运行态/WG 解耦）
 type SubscriptionVisibilityConfig struct {
 	V2RayIncludeLanding bool            `json:"v2ray_include_landing"`
 	NodeOverrides       map[string]bool `json:"node_overrides"`
 }
 
-// LoadSubscriptionVisibilityConfig 从 SysConfig 读取订阅显隐配置
-func LoadSubscriptionVisibilityConfig() SubscriptionVisibilityConfig {
+// LoadSubscriptionVisibilityConfig 从 SysConfig 读取订阅显隐配置。
+// 首次使用、配置项尚不存在时返回产品默认值；数据库读取失败或已有 JSON 损坏时
+// 返回明确错误，防止 fail-open 泄露管理员已隐藏的节点。
+func LoadSubscriptionVisibilityConfig() (SubscriptionVisibilityConfig, error) {
+	return LoadSubscriptionVisibilityConfigWithDB(database.DB)
+}
+
+// LoadSubscriptionVisibilityConfigWithDB 使用指定数据库连接/事务读取订阅显隐配置。
+func LoadSubscriptionVisibilityConfigWithDB(db *gorm.DB) (SubscriptionVisibilityConfig, error) {
 	cfg := SubscriptionVisibilityConfig{
 		V2RayIncludeLanding: false,
 		NodeOverrides:       make(map[string]bool),
 	}
-	if database.DB == nil {
-		return cfg
+	if db == nil {
+		return cfg, fmt.Errorf("%w: database unavailable", ErrSubscriptionVisibilityConfig)
 	}
 	var rows []database.SysConfig
-	if err := database.DB.Where("key IN ?", []string{SubV2RayIncludeLandingKey, SubNodeVisibilityKey}).Find(&rows).Error; err != nil {
-		return cfg
+	if err := db.Where("key IN ?", []string{SubV2RayIncludeLandingKey, SubNodeVisibilityKey}).Find(&rows).Error; err != nil {
+		return cfg, fmt.Errorf("%w: %v", ErrSubscriptionVisibilityConfig, err)
 	}
 	for _, row := range rows {
 		switch row.Key {
 		case SubV2RayIncludeLandingKey:
-			cfg.V2RayIncludeLanding = strings.EqualFold(strings.TrimSpace(row.Value), "true")
+			val := strings.TrimSpace(row.Value)
+			switch strings.ToLower(val) {
+			case "", "false":
+				cfg.V2RayIncludeLanding = false
+			case "true":
+				cfg.V2RayIncludeLanding = true
+			default:
+				return cfg, fmt.Errorf("%w: invalid %s value", ErrSubscriptionVisibilityConfig, SubV2RayIncludeLandingKey)
+			}
 		case SubNodeVisibilityKey:
-			if strings.TrimSpace(row.Value) != "" {
+			raw := strings.TrimSpace(row.Value)
+			if raw != "" {
 				var parsed map[string]bool
-				if err := json.Unmarshal([]byte(row.Value), &parsed); err == nil && parsed != nil {
-					cfg.NodeOverrides = parsed
+				if err := json.Unmarshal([]byte(raw), &parsed); err != nil || parsed == nil {
+					return cfg, fmt.Errorf("%w: invalid %s json", ErrSubscriptionVisibilityConfig, SubNodeVisibilityKey)
 				}
+				cfg.NodeOverrides = parsed
 			}
 		}
 	}
-	return cfg
+	return cfg, nil
 }
 
 // ShouldIncludeNodeInV2RaySub 判断节点是否应出现在通用 V2Ray / 小火箭订阅中。
@@ -131,7 +152,11 @@ func GenerateRawNodesYAML(routingType int, useFlag bool) (string, error) {
 		return "", err
 	}
 
-	visCfg := LoadSubscriptionVisibilityConfig()
+	visCfg, err := LoadSubscriptionVisibilityConfig()
+	if err != nil {
+		logger.Log.Error("读取订阅显隐配置失败，拒绝生成 Raw 节点列表", "error", err, "routing_type", routingType)
+		return "", err
+	}
 
 	var strategyConfig database.SysConfig
 	database.DB.Where("key = ?", "pref_ip_strategy").First(&strategyConfig)
@@ -349,7 +374,11 @@ func GenerateV2RaySubBase64WithOptions(useFlag bool, includeLandingOverride *boo
 		return "", err
 	}
 
-	visCfg := LoadSubscriptionVisibilityConfig()
+	visCfg, err := LoadSubscriptionVisibilityConfig()
+	if err != nil {
+		logger.Log.Error("读取订阅显隐配置失败，拒绝生成 V2Ray 订阅", "error", err)
+		return "", err
+	}
 	includeLandingEffective := visCfg.V2RayIncludeLanding
 	if includeLandingOverride != nil {
 		includeLandingEffective = *includeLandingOverride

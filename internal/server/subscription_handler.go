@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"wirearc/internal/requestmeta"
 	"wirearc/internal/service"
 
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -110,6 +112,10 @@ func apiSubV2ray(w http.ResponseWriter, r *http.Request) {
 	b64Content, err := service.GenerateV2RaySubBase64WithOptions(useFlag, includeLandingOverride)
 	if err != nil {
 		logger.Log.Error("生成 V2Ray Base64 订阅失败", "error", err, "ip", clientIP, "path", reqPath)
+		if errors.Is(err, service.ErrSubscriptionVisibilityConfig) {
+			http.Error(w, "订阅显隐配置不可用", http.StatusServiceUnavailable)
+			return
+		}
 		http.Error(w, "订阅生成失败", http.StatusInternalServerError)
 		return
 	}
@@ -159,6 +165,10 @@ func apiSubRaw(w http.ResponseWriter, r *http.Request) {
 	yamlContent, err := service.GenerateRawNodesYAML(routingType, useFlag)
 	if err != nil {
 		logger.Log.Error("生成 Raw 节点列表失败", "error", err, "routing_type", routingType, "ip", clientIP, "path", reqPath)
+		if errors.Is(err, service.ErrSubscriptionVisibilityConfig) {
+			http.Error(w, "订阅显隐配置不可用", http.StatusServiceUnavailable)
+			return
+		}
 		http.Error(w, "节点生成失败", http.StatusInternalServerError)
 		return
 	}
@@ -184,7 +194,13 @@ func apiGetSubNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	visCfg := service.LoadSubscriptionVisibilityConfig()
+	visCfg, err := service.LoadSubscriptionVisibilityConfig()
+	if err != nil {
+		logger.Log.Error("读取订阅节点显隐配置失败", "error", err)
+		w.WriteHeader(http.StatusServiceUnavailable)
+		sendJSON(w, "error", "订阅显隐配置读取失败，请检查数据库或配置完整性")
+		return
+	}
 	wgSummaries := service.WGNodePairSummaries()
 	nameByUUID := make(map[string]string, len(nodes))
 	for _, n := range nodes {
@@ -258,54 +274,73 @@ func apiUpdateSubVisibility(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cur := service.LoadSubscriptionVisibilityConfig()
-	if req.Reset {
-		cur.V2RayIncludeLanding = false
-		cur.NodeOverrides = make(map[string]bool)
-	}
-	if req.V2RayIncludeLanding != nil {
-		cur.V2RayIncludeLanding = *req.V2RayIncludeLanding
-	}
-	if req.NodeOverrides != nil {
-		clean := make(map[string]bool, len(req.NodeOverrides))
-		for k, v := range req.NodeOverrides {
-			id := strings.TrimSpace(k)
-			if id != "" && len(id) <= 64 {
-				clean[id] = v
+	var saved service.SubscriptionVisibilityConfig
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		cur := service.SubscriptionVisibilityConfig{
+			V2RayIncludeLanding: false,
+			NodeOverrides:       make(map[string]bool),
+		}
+		if !req.Reset {
+			loaded, loadErr := service.LoadSubscriptionVisibilityConfigWithDB(tx)
+			if loadErr != nil {
+				return loadErr
+			}
+			cur = loaded
+		}
+		if req.V2RayIncludeLanding != nil {
+			cur.V2RayIncludeLanding = *req.V2RayIncludeLanding
+		}
+		if req.NodeOverrides != nil {
+			clean := make(map[string]bool, len(req.NodeOverrides))
+			for k, v := range req.NodeOverrides {
+				id := strings.TrimSpace(k)
+				if id != "" && len(id) <= 64 {
+					clean[id] = v
+				}
+			}
+			cur.NodeOverrides = clean
+		}
+
+		overridesJSON, marshalErr := json.Marshal(cur.NodeOverrides)
+		if marshalErr != nil {
+			return fmt.Errorf("序列化订阅配置失败: %w", marshalErr)
+		}
+
+		includeVal := "false"
+		if cur.V2RayIncludeLanding {
+			includeVal = "true"
+		}
+
+		rows := []database.SysConfig{
+			{Key: service.SubV2RayIncludeLandingKey, Value: includeVal, Description: "V2Ray/Base64 订阅默认是否包含落地节点"},
+			{Key: service.SubNodeVisibilityKey, Value: string(overridesJSON), Description: "订阅分发中心节点显隐覆盖配置"},
+		}
+		for _, row := range rows {
+			if writeErr := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "key"}},
+				DoUpdates: clause.AssignmentColumns([]string{"value", "description"}),
+			}).Create(&row).Error; writeErr != nil {
+				return writeErr
 			}
 		}
-		cur.NodeOverrides = clean
-	}
-
-	overridesJSON, err := json.Marshal(cur.NodeOverrides)
+		saved = cur
+		return nil
+	})
 	if err != nil {
-		sendJSON(w, "error", "序列化订阅配置失败")
+		logger.Log.Error("保存订阅节点显隐配置失败", "error", err)
+		if errors.Is(err, service.ErrSubscriptionVisibilityConfig) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			sendJSON(w, "error", "读取现有订阅显隐配置失败，已中止保存以防覆盖原设置")
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		sendJSON(w, "error", "保存订阅配置失败")
 		return
 	}
 
-	includeVal := "false"
-	if cur.V2RayIncludeLanding {
-		includeVal = "true"
-	}
-
-	rows := []database.SysConfig{
-		{Key: service.SubV2RayIncludeLandingKey, Value: includeVal, Description: "V2Ray/Base64 订阅默认是否包含落地节点"},
-		{Key: service.SubNodeVisibilityKey, Value: string(overridesJSON), Description: "订阅分发中心节点显隐覆盖配置"},
-	}
-	for _, row := range rows {
-		if err := database.DB.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "key"}},
-			DoUpdates: clause.AssignmentColumns([]string{"value", "description"}),
-		}).Create(&row).Error; err != nil {
-			logger.Log.Error("保存订阅节点显隐配置失败", "key", row.Key, "error", err)
-			sendJSON(w, "error", "保存订阅配置失败")
-			return
-		}
-	}
-
 	sendJSON(w, "success", map[string]interface{}{
-		"v2ray_include_landing": cur.V2RayIncludeLanding,
-		"node_overrides":        cur.NodeOverrides,
+		"v2ray_include_landing": saved.V2RayIncludeLanding,
+		"node_overrides":        saved.NodeOverrides,
 	})
 }
 

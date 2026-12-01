@@ -44,11 +44,13 @@ type Runtime struct {
 	singboxMgr        *singbox.Manager
 	linkGen           *links.Generator
 	commandMu         sync.Mutex
-	wgManager         *wgrelay.Manager
+	wgManager         wgRelayManager
 	commandCtx        context.Context
-	wgRouteLease      *time.Timer
+	wgRouteLease      wgLeaseTimer
 	wgLeaseGeneration uint64
 	wgLeaseDeadline   time.Time
+	nowFn             func() time.Time
+	afterFunc         func(time.Duration, func()) wgLeaseTimer
 }
 
 // NewRuntime 创建运行时实例

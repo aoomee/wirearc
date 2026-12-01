@@ -255,7 +255,7 @@ func (m *Manager) configureKernel(ctx context.Context, r *record) error {
 	if _, err := m.run(ctx, "ip", "address", "replace", r.Config.LocalAddress, "dev", r.Interface); err != nil {
 		return err
 	}
-	if _, err := m.run(ctx, "ip", "link", "set", "dev", r.Interface, "up"); err != nil {
+	if _, err := m.run(ctx, "ip", "link", "set", "dev", r.Interface, "mtu", "1280", "up"); err != nil {
 		return err
 	}
 	// Never use route replace: that could overwrite an unrelated route.
