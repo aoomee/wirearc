@@ -168,6 +168,10 @@ window.waConfirm = async (msg, opts) => {
       return {
         groupDrawerHidden: document.getElementById('pfGroupDrawer').hidden,
         routeDrawerHidden: document.getElementById('pfRouteDrawer').hidden,
+        modalRadius: getComputedStyle(document.querySelector('.pf-modal-card')).borderRadius,
+        tabsRadius: getComputedStyle(document.querySelector('.pf-tabs')).borderRadius,
+        hasFooterHint: !!document.querySelector('.pf-footer-hint'),
+        hasEmptyCta: !!document.querySelector('.pf-empty-cta'),
         headH: Math.round(headBtn.height),
         headR: getComputedStyle(document.getElementById('pfRefresh')).borderRadius,
         footH: Math.round(footBtn.height),
@@ -178,6 +182,10 @@ window.waConfirm = async (msg, opts) => {
     });
     assert.equal(metrics.groupDrawerHidden, true, 'create group drawer must start collapsed');
     assert.equal(metrics.routeDrawerHidden, true, 'create route drawer must start collapsed');
+    assert.equal(metrics.modalRadius, '26px', 'modal card must use WireArc 26px rounded corners');
+    assert.equal(metrics.tabsRadius, '999px', 'segmented tabs must use pill corners');
+    assert.equal(metrics.hasFooterHint, false, 'footer must stay clean without redundant hint text');
+    assert.equal(metrics.hasEmptyCta, true, 'empty state must provide a direct action button');
     assert.equal(metrics.headH, 30, 'header action button must be 30px tall');
     assert.equal(metrics.headR, '9px', 'header action button must have 9px radius');
     assert.equal(metrics.footH, 34, 'footer button must be 34px tall');
