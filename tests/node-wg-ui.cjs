@@ -82,6 +82,8 @@ const makeNode=(uuid,landing=false)=>({uuid,name:uuid==='a'?'入口 A':'落地 B
    const selectWG=async(peer='b')=>{if(!(await page.locator('#nodeWGCard').isVisible()))await page.locator('#nodeWGToggle').click();await page.locator('#nodeWGMode').selectOption('wg');await page.locator('#nodeWGPeer').selectOption(peer);};
    const complete=async(status='ok')=>{await page.waitForFunction(()=>streams.length>0);await page.evaluate(status=>streams.at(-1).onmessage({data:JSON.stringify({type:'result',status})}),status);};
    await page.goto('https://wg-editor.test/');await open();
+   assert.equal(await page.locator('#editNodeModal .edit-disclosure.is-open').count(),0,'all disclosure cards start collapsed on modal open');
+   assert.equal(await page.locator('#protocolListContainer .protocol-card.expanded').count(),0,'existing protocol cards start collapsed on modal open');
    await page.locator('.segment-option[data-type="1"]').focus();await page.keyboard.press('Space');
    assert.equal(await page.locator('.segment-option[data-type="1"]').getAttribute('aria-pressed'),'true');
    assert.equal(await page.locator('.segment-option[data-ipmode="0"]').getAttribute('aria-pressed'),'true','routing selection must preserve the independent IP mode');
