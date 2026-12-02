@@ -1,6 +1,6 @@
-// Verify the upgraded port-forward / ForwardGroup DDNS modal UI layout, responsiveness,
-// centered empty/loading states, AGENTS.md button geometry, default-collapsed drawers,
-// plain-text error safety, and create/member/remove flows.
+// Verify the smart-relay + global DNS providers modal UI: single-row 7-tile quick actions,
+// rounded geometry, AGENTS.md button sizes, default-collapsed drawers, global DNS provider CRUD,
+// group DDNS provider selection, XSS-safe errors, no-flicker DOM reuse, and responsive overflow.
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
@@ -51,6 +51,7 @@ window.waConfirm = async (msg, opts) => {
 
     let groups = [];
     let routes = [];
+    let dnsProviders = [];
     const nodes = [
       { uuid: 'entry-1', name: '香港前置 A', role: 1, ipv4: '198.51.100.1', protocols: ['reality'], binding_status: 'bound' },
       { uuid: 'entry-2', name: '新加坡前置 B', role: 1, ipv4: '198.51.100.3', protocols: ['reality'], binding_status: 'bound' },
@@ -64,14 +65,32 @@ window.waConfirm = async (msg, opts) => {
         return route.fulfill({ contentType: 'text/html', body: html });
       }
       if (url.pathname === '/api/forwards' && route.request().method() === 'GET') {
-        return route.fulfill({ status: 200, json: { routes, groups, nodes } });
+        return route.fulfill({
+          status: 200,
+          json: { routes, groups, nodes, dns_providers: dnsProviders, global_cf_configured: false }
+        });
+      }
+      if (url.pathname === '/api/dns-providers' && route.request().method() === 'POST') {
+        const body = route.request().postDataJSON();
+        const created = {
+          id: 'dns-1',
+          name: body.name,
+          provider: body.provider,
+          key_id_hint: body.key_id ? 'zon***123' : '',
+          secret_configured: true,
+          in_use_count: 0
+        };
+        dnsProviders = [created];
+        return route.fulfill({ status: 201, json: { saved: true, provider: created } });
       }
       if (url.pathname === '/api/forward-groups' && route.request().method() === 'POST') {
         if (failNextCreate) {
           failNextCreate = false;
-          return route.fulfill({ status: 409, json: { status: 'error', message: '域名无效 <img src=x onerror=alert(1)>' } });
+          return route.fulfill({ status: 409, json: { status: 'error', message: '入口域名冲突 <img src=x onerror=alert(1)>' } });
         }
         const body = route.request().postDataJSON();
+        const dp = dnsProviders.find(p => p.id === body.ddns_provider_id);
+        if (dp) dp.in_use_count = 1;
         groups = [{
           id: 'grp-1',
           name: body.name,
@@ -83,6 +102,8 @@ window.waConfirm = async (msg, opts) => {
           switchback: body.switchback,
           cooldown_sec: body.cooldown_sec,
           ddns_enabled: body.ddns_enabled,
+          ddns_provider_id: body.ddns_provider_id,
+          ddns_provider_name: dp ? dp.name : '',
           ddns_provider: body.ddns_provider,
           ddns_domain: body.ddns_domain,
           ddns_ttl: body.ddns_ttl,
@@ -125,12 +146,14 @@ window.waConfirm = async (msg, opts) => {
     });
 
     await page.goto('https://portforward.test/');
-    // Wait for entrance animations to settle before checking single-row desktop layout for all 7 quick-action tiles.
-    await page.evaluate(() => Promise.all(
+    const waitFiniteAnimations = () => page.evaluate(() => Promise.all(
       document.getAnimations()
         .filter(a => a.effect && a.effect.getComputedTiming && a.effect.getComputedTiming().iterations !== Infinity)
         .map(a => a.finished.catch(() => {}))
     ));
+    await waitFiniteAnimations();
+
+    // Verify all 7 quick-action tiles stay on one single desktop row with zero overflow.
     for (const width of [1280, 900]) {
       await page.setViewportSize({ width, height: 800 });
       const rowCheck = await page.evaluate(() => {
@@ -148,30 +171,27 @@ window.waConfirm = async (msg, opts) => {
       assert.ok(rowCheck.gridOverflow <= 1, `quick-actions grid overflow at ${width}px: ${rowCheck.gridOverflow}`);
       assert.ok(rowCheck.docOverflow <= 1, `document overflow at ${width}px: ${rowCheck.docOverflow}`);
     }
+
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.click('#pfOpen');
     await page.waitForSelector('#portForwardModal.active');
-    await page.waitForSelector('.pf-state-center');
-    // Wait for modal spring animation (scale 0.975 -> 1) to settle before measuring layout geometry.
-    await page.evaluate(() => Promise.all(
-      document.getAnimations()
-        .filter(a => a.effect && a.effect.getComputedTiming && a.effect.getComputedTiming().iterations !== Infinity)
-        .map(a => a.finished.catch(() => {}))
-    ));
+    await page.waitForSelector('#pfGroupsList .pf-state-center');
+    await waitFiniteAnimations();
 
-    // Verify collapsible drawers start collapsed on open, centered empty state, and AGENTS.md button dimensions.
+    // Verify default-collapsed drawers, rounded corners, clean footer, and AGENTS.md button geometry.
     const metrics = await page.evaluate(() => {
       const headBtn = document.getElementById('pfRefresh').getBoundingClientRect();
       const footBtn = document.getElementById('pfClose').getBoundingClientRect();
-      const empty = document.querySelector('.pf-state-center');
+      const empty = document.querySelector('#pfGroupsList .pf-state-center');
       const emptyStyle = getComputedStyle(empty);
       return {
         groupDrawerHidden: document.getElementById('pfGroupDrawer').hidden,
         routeDrawerHidden: document.getElementById('pfRouteDrawer').hidden,
+        dnsDrawerHidden: document.getElementById('pfDNSDrawer').hidden,
         modalRadius: getComputedStyle(document.querySelector('.pf-modal-card')).borderRadius,
         tabsRadius: getComputedStyle(document.querySelector('.pf-tabs')).borderRadius,
         hasFooterHint: !!document.querySelector('.pf-footer-hint'),
-        hasEmptyCta: !!document.querySelector('.pf-empty-cta'),
+        hasEmptyCta: !!document.querySelector('#pfGroupsList .pf-empty-cta'),
         headH: Math.round(headBtn.height),
         headR: getComputedStyle(document.getElementById('pfRefresh')).borderRadius,
         footH: Math.round(footBtn.height),
@@ -182,6 +202,7 @@ window.waConfirm = async (msg, opts) => {
     });
     assert.equal(metrics.groupDrawerHidden, true, 'create group drawer must start collapsed');
     assert.equal(metrics.routeDrawerHidden, true, 'create route drawer must start collapsed');
+    assert.equal(metrics.dnsDrawerHidden, true, 'create DNS provider drawer must start collapsed');
     assert.equal(metrics.modalRadius, '26px', 'modal card must use WireArc 26px rounded corners');
     assert.equal(metrics.tabsRadius, '999px', 'segmented tabs must use pill corners');
     assert.equal(metrics.hasFooterHint, false, 'footer must stay clean without redundant hint text');
@@ -193,7 +214,23 @@ window.waConfirm = async (msg, opts) => {
     assert.equal(metrics.alignItems, 'center');
     assert.equal(metrics.justifyContent, 'center');
 
-    // Open group drawer, verify plain-text XSS-safe error handling.
+    // Add a global DNS provider in Tab 3 and verify it renders without leaking secrets.
+    await page.click('#pfTabDNS');
+    await page.waitForSelector('#pfDNSList .pf-empty-cta');
+    await page.click('#pfDNSList .pf-empty-cta');
+    await page.waitForSelector('#pfDNSDrawer:not([hidden])');
+    await page.fill('#pfDNSName', '我的 CF');
+    await page.selectOption('#pfDNSVendor', 'cloudflare');
+    await page.fill('#pfDNSKeySecret', 'secret-cf-token-value');
+    await page.click('#pfDNSSubmit');
+    await page.waitForSelector('.pf-dns-card');
+    const dnsCardText = await page.locator('.pf-dns-card').innerText();
+    assert.match(dnsCardText, /我的 CF/);
+    assert.match(dnsCardText, /Cloudflare/);
+    assert.ok(!dnsCardText.includes('secret-cf-token-value'), 'DNS provider card must never render raw secrets');
+
+    // Switch back to Groups tab, select global DNS provider, test XSS-safe error, then create group.
+    await page.click('#pfTabGroups');
     await page.click('#pfNewBtn');
     await page.waitForSelector('#pfGroupDrawer:not([hidden])');
     failNextCreate = true;
@@ -202,18 +239,19 @@ window.waConfirm = async (msg, opts) => {
     await page.selectOption('#pfGroupStrategy', 'reset_cycle');
     await page.check('#pfGroupDDNSEnabled');
     await page.waitForSelector('#pfDDNSFields:not([hidden])');
+    await page.selectOption('#pfDDNSProviderSelect', 'id:dns-1');
     await page.fill('#pfDDNSDomain', 'hk-relay.example.com');
     await page.click('#pfGroupSubmit');
-    await page.waitForFunction(() => document.getElementById('pfMsg').textContent.includes('域名无效'));
+    await page.waitForFunction(() => document.getElementById('pfMsg').textContent.includes('入口域名冲突'));
     assert.equal(await page.locator('#pfMsg img').count(), 0);
 
-    // Submit valid DDNS ForwardGroup and verify topology card renders latency, conns, reset days, and active pill.
     await page.click('#pfGroupSubmit');
     await page.waitForSelector('.pf-group-card');
     const cardText = await page.locator('.pf-group-card').innerText();
     assert.match(cardText, /香港主力中转/);
     assert.match(cardText, /按重置周期/);
     assert.match(cardText, /hk-relay\.example\.com → 198\.51\.100\.1/);
+    assert.match(cardText, /我的 CF/);
     assert.match(cardText, /主用中/);
     assert.match(cardText, /延迟 24ms/);
     assert.match(cardText, /距重置 3 天/);
@@ -248,7 +286,7 @@ window.waConfirm = async (msg, opts) => {
     // Delete group uses waConfirm (never native confirm).
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.click('.pf-group-head .pf-mini-btn-danger');
-    await page.waitForSelector('.pf-state-center');
+    await page.waitForSelector('#pfGroupsList .pf-state-center');
     const confirmCalls = await page.evaluate(() => window.__waConfirmCalls.length);
     assert.equal(confirmCalls, 1, 'must use window.waConfirm for group deletion');
 
@@ -257,7 +295,7 @@ window.waConfirm = async (msg, opts) => {
     await page.waitForFunction(() => !document.getElementById('portForwardModal').classList.contains('active'));
 
     assert.deepEqual(pageErrors, []);
-    console.log('PASS: smart relay group + DDNS modal UI meets layout, responsive overflow, button geometry, XSS safety, and CRUD requirements.');
+    console.log('PASS: smart relay + global DNS providers modal meets rounded UI, responsive overflow, secret isolation, no-flicker, and CRUD requirements.');
   } finally {
     await browser.close();
   }

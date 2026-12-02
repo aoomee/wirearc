@@ -25,6 +25,11 @@ func apiForwards(w http.ResponseWriter, r *http.Request) {
 			wgPairError(w, 500, "读取中转调度组失败")
 			return
 		}
+		dnsProviders, err := service.ListDNSProviders()
+		if err != nil {
+			wgPairError(w, 500, "读取 DNS 提供商失败")
+			return
+		}
 		type option struct {
 			UUID          string   `json:"uuid"`
 			Name          string   `json:"name"`
@@ -56,9 +61,11 @@ func apiForwards(w http.ResponseWriter, r *http.Request) {
 			options = append(options, o)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"routes": routes,
-			"groups": groups,
-			"nodes":  options,
+			"routes":               routes,
+			"groups":               groups,
+			"nodes":                options,
+			"dns_providers":        dnsProviders,
+			"global_cf_configured": service.HasGlobalCFToken(),
 		})
 	case r.URL.Path == "/api/forwards":
 		var q service.ForwardRequest
@@ -170,6 +177,60 @@ func apiForwardGroups(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": msg})
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func apiDNSProviders(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/api/dns-providers":
+		items, err := service.ListDNSProviders()
+		if err != nil {
+			wgPairError(w, 500, "读取 DNS 提供商失败")
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"providers":            items,
+			"global_cf_configured": service.HasGlobalCFToken(),
+		})
+	case r.URL.Path == "/api/dns-providers":
+		var q service.DNSProviderRequest
+		if !wgPairDecodeRequest(w, r, &q) {
+			return
+		}
+		item, err := service.CreateDNSProvider(q)
+		if err != nil {
+			wgPairError(w, 409, err.Error())
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"saved": true, "provider": item})
+	case r.URL.Path == "/api/dns-providers/update":
+		var q service.DNSProviderRequest
+		if !wgPairDecodeRequest(w, r, &q) {
+			return
+		}
+		item, err := service.UpdateDNSProvider(q)
+		if err != nil {
+			wgPairError(w, 409, err.Error())
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"updated": true, "provider": item})
+	case r.URL.Path == "/api/dns-providers/delete":
+		var q struct {
+			ID string `json:"id"`
+		}
+		if !wgPairDecodeRequest(w, r, &q) {
+			return
+		}
+		if err := service.DeleteDNSProvider(q.ID); err != nil {
+			wgPairError(w, 409, err.Error())
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]bool{"deleted": true})
 	default:
 		http.NotFound(w, r)
 	}

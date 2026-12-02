@@ -2,6 +2,20 @@ package database
 
 import "time"
 
+// DNSProvider stores reusable DNS provider credentials (Cloudflare, AliDNS,
+// DNSPod, HuaweiCloud) managed once and shared across ForwardGroup DDNS entries.
+type DNSProvider struct {
+	ID        string    `gorm:"primaryKey;column:id;size:32" json:"id"`
+	Name      string    `gorm:"column:name;size:64;not null" json:"name"`
+	Provider  string    `gorm:"column:provider;size:32;not null" json:"provider"`
+	KeyID     string    `gorm:"column:key_id;type:text;default:''" json:"-"`
+	KeySecret string    `gorm:"column:key_secret;type:text;default:''" json:"-"`
+	CreatedAt time.Time `gorm:"column:created_at" json:"created_at"`
+	UpdatedAt time.Time `gorm:"column:updated_at" json:"updated_at"`
+}
+
+func (DNSProvider) TableName() string { return "dns_providers" }
+
 // ForwardGroup groups multiple front-end relay routes sharing one VLESS landing
 // and one unified listening port so the scheduler can dynamically switch the
 // active entry IP via DDNS and order subscription fallbacks.
@@ -16,6 +30,7 @@ type ForwardGroup struct {
 	QuotaRelayPercent int        `gorm:"column:quota_relay_percent;not null;default:80" json:"quota_relay_percent"`
 	CooldownSec       int        `gorm:"column:cooldown_sec;not null;default:120" json:"cooldown_sec"`
 	DDNSEnabled       bool       `gorm:"column:ddns_enabled;not null;default:false" json:"ddns_enabled"`
+	DDNSProviderID    string     `gorm:"column:ddns_provider_id;index;size:32;default:''" json:"ddns_provider_id"`
 	DDNSProvider      string     `gorm:"column:ddns_provider;size:32;default:'cloudflare'" json:"ddns_provider"`
 	DDNSDomain        string     `gorm:"column:ddns_domain;size:255;default:''" json:"ddns_domain"`
 	DDNSTTL           int        `gorm:"column:ddns_ttl;not null;default:60" json:"ddns_ttl"`

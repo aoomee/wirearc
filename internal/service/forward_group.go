@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,6 +37,7 @@ type ForwardGroupRequest struct {
 	QuotaRelayPercent int    `json:"quota_relay_percent,omitempty"`
 	CooldownSec       int    `json:"cooldown_sec,omitempty"`
 	DDNSEnabled       bool   `json:"ddns_enabled"`
+	DDNSProviderID    string `json:"ddns_provider_id,omitempty"`
 	DDNSProvider      string `json:"ddns_provider,omitempty"`
 	DDNSDomain        string `json:"ddns_domain,omitempty"`
 	DDNSTTL           int    `json:"ddns_ttl,omitempty"`
@@ -47,6 +49,7 @@ type ForwardGroupRequest struct {
 type ForwardGroupView struct {
 	database.ForwardGroup
 	PeerName             string        `json:"peer_name"`
+	DDNSProviderName     string        `json:"ddns_provider_name,omitempty"`
 	DDNSKeyIDHint        string        `json:"ddns_key_id_hint,omitempty"`
 	DDNSSecretConfigured bool          `json:"ddns_secret_configured"`
 	DDNSUsesGlobalCF     bool          `json:"ddns_uses_global_cf"`
@@ -107,8 +110,15 @@ func validateForwardGroupReq(tx *gorm.DB, req *ForwardGroupRequest) error {
 	}
 
 	req.DDNSDomain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(req.DDNSDomain), "."))
+	req.DDNSProviderID = strings.TrimSpace(req.DDNSProviderID)
 	req.DDNSProvider = strings.ToLower(strings.TrimSpace(req.DDNSProvider))
-	if req.DDNSProvider == "" {
+	if req.DDNSProviderID != "" {
+		var dp database.DNSProvider
+		if err := tx.First(&dp, "id = ?", req.DDNSProviderID).Error; err != nil {
+			return errors.New("所选 DNS 提供商不存在")
+		}
+		req.DDNSProvider = dp.Provider
+	} else if req.DDNSProvider == "" {
 		req.DDNSProvider = ddns.ProviderCloudflare
 	}
 	if req.DDNSEnabled {
@@ -120,6 +130,58 @@ func validateForwardGroupReq(tx *gorm.DB, req *ForwardGroupRequest) error {
 		default:
 			return errors.New("不支持的 DDNS 服务商")
 		}
+		if err := checkForwardDomainConflict(tx, req.DDNSDomain, strings.TrimSpace(req.ID)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func extractDomainHost(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if strings.Contains(raw, "://") {
+		if u, err := url.Parse(raw); err == nil {
+			raw = u.Hostname()
+		}
+	} else if h, _, err := net.SplitHostPort(raw); err == nil {
+		raw = h
+	}
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+}
+
+// checkForwardDomainConflict prevents a ForwardGroup DDNS entry domain from
+// colliding with panel/tunnel domains, node tunnel domains, or another group's
+// entry domain so automatic IP switching can never overwrite unrelated DNS.
+func checkForwardDomainConflict(tx *gorm.DB, domain, excludeGroupID string) error {
+	if domain == "" {
+		return nil
+	}
+	// 1. Protect panel & CF tunnel domains.
+	var cfgs []database.SysConfig
+	if tx.Migrator().HasTable(&database.SysConfig{}) {
+		_ = tx.Where("key IN ?", []string{"panel_url", "cf_tunnel_subdomain"}).Find(&cfgs).Error
+		for _, c := range cfgs {
+			if host := extractDomainHost(c.Value); host != "" && host == domain {
+				return errors.New("入口域名不能与面板或 Tunnel 域名冲突")
+			}
+		}
+	}
+	// 2. Protect managed node tunnel domains.
+	var nodeMatch database.NodePool
+	if err := tx.Where("LOWER(tunnel_domain) = ?", domain).First(&nodeMatch).Error; err == nil {
+		return fmt.Errorf("入口域名与节点「%s」域名冲突", nodeMatch.Name)
+	}
+	// 3. Protect other ForwardGroup entry domains.
+	q := tx.Model(&database.ForwardGroup{}).Where("ddns_enabled = ? AND LOWER(ddns_domain) = ?", true, domain)
+	if excludeGroupID != "" {
+		q = q.Where("id <> ?", excludeGroupID)
+	}
+	var other database.ForwardGroup
+	if err := q.First(&other).Error; err == nil {
+		return fmt.Errorf("入口域名已被调度组「%s」占用", other.Name)
 	}
 	return nil
 }
@@ -145,6 +207,7 @@ func CreateForwardGroup(req ForwardGroupRequest) (database.ForwardGroup, error) 
 			QuotaRelayPercent: req.QuotaRelayPercent,
 			CooldownSec:       req.CooldownSec,
 			DDNSEnabled:       req.DDNSEnabled,
+			DDNSProviderID:    req.DDNSProviderID,
 			DDNSProvider:      req.DDNSProvider,
 			DDNSDomain:        req.DDNSDomain,
 			DDNSTTL:           req.DDNSTTL,
@@ -202,12 +265,17 @@ func UpdateForwardGroup(req ForwardGroupRequest) (database.ForwardGroup, error) 
 		}
 		cur.QuotaRelayPercent = req.QuotaRelayPercent
 		cur.CooldownSec = req.CooldownSec
-		providerChanged := cur.DDNSProvider != req.DDNSProvider
+		providerChanged := cur.DDNSProvider != req.DDNSProvider || cur.DDNSProviderID != req.DDNSProviderID
 		cur.DDNSEnabled = req.DDNSEnabled
+		cur.DDNSProviderID = req.DDNSProviderID
 		cur.DDNSProvider = req.DDNSProvider
 		cur.DDNSDomain = req.DDNSDomain
 		cur.DDNSTTL = req.DDNSTTL
-		if providerChanged {
+		if cur.DDNSProviderID != "" {
+			// When bound to a global DNSProvider, clear stale inline credentials.
+			cur.DDNSKeyID = ""
+			cur.DDNSKeySecret = ""
+		} else if providerChanged {
 			cur.DDNSKeyID = strings.TrimSpace(req.DDNSKeyID)
 			cur.DDNSKeySecret = strings.TrimSpace(req.DDNSKeySecret)
 		} else {
@@ -262,11 +330,19 @@ func DeleteForwardGroup(id string) error {
 
 func resolveGroupDDNSCreds(g database.ForwardGroup) (ddns.Credentials, bool) {
 	provider := strings.ToLower(strings.TrimSpace(g.DDNSProvider))
+	keyID := strings.TrimSpace(g.DDNSKeyID)
+	keySecret := strings.TrimSpace(g.DDNSKeySecret)
+	if pid := strings.TrimSpace(g.DDNSProviderID); pid != "" && database.DB != nil && database.DB.Migrator().HasTable(&database.DNSProvider{}) {
+		var dp database.DNSProvider
+		if err := database.DB.First(&dp, "id = ?", pid).Error; err == nil {
+			provider = strings.ToLower(strings.TrimSpace(dp.Provider))
+			keyID = strings.TrimSpace(dp.KeyID)
+			keySecret = strings.TrimSpace(dp.KeySecret)
+		}
+	}
 	if provider == "" {
 		provider = ddns.ProviderCloudflare
 	}
-	keyID := strings.TrimSpace(g.DDNSKeyID)
-	keySecret := strings.TrimSpace(g.DDNSKeySecret)
 	usedGlobalCF := false
 	if provider == ddns.ProviderCloudflare && keySecret == "" {
 		if globalToken := strings.TrimSpace(getCFConfig("cf_api_key")); globalToken != "" {
@@ -566,6 +642,15 @@ func ListForwardGroups() ([]ForwardGroupView, error) {
 		membersByGroup[fv.GroupID] = append(membersByGroup[fv.GroupID], fv)
 	}
 
+	dnsNames := map[string]string{}
+	if database.DB.Migrator().HasTable(&database.DNSProvider{}) {
+		var dps []database.DNSProvider
+		_ = database.DB.Find(&dps).Error
+		for _, dp := range dps {
+			dnsNames[dp.ID] = dp.Name
+		}
+	}
+
 	out := make([]ForwardGroupView, 0, len(groups))
 	for _, g := range groups {
 		creds, usesGlobalCF := resolveGroupDDNSCreds(g)
@@ -591,7 +676,8 @@ func ListForwardGroups() ([]ForwardGroupView, error) {
 		out = append(out, ForwardGroupView{
 			ForwardGroup:         g,
 			PeerName:             nodeByUUID[g.PeerUUID].Name,
-			DDNSKeyIDHint:        maskCredentialHint(g.DDNSKeyID),
+			DDNSProviderName:     dnsNames[g.DDNSProviderID],
+			DDNSKeyIDHint:        maskCredentialHint(creds.KeyID),
 			DDNSSecretConfigured: creds.KeySecret != "",
 			DDNSUsesGlobalCF:     usesGlobalCF,
 			HealthyCount:         healthy,

@@ -84,10 +84,11 @@
         border-radius: 999px;
         background: #ebebf0;
         gap: 2px;
+        max-width: 100%;
     }
     .pf-tab-btn {
         height: 26px;
-        padding: 0 13px;
+        padding: 0 12px;
         border: none;
         border-radius: 999px;
         background: transparent;
@@ -98,9 +99,7 @@
         white-space: nowrap;
         transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
     }
-    .pf-tab-btn:hover:not(.active) {
-        color: #1d1d1f;
-    }
+    .pf-tab-btn:hover:not(.active) { color: #1d1d1f; }
     .pf-tab-btn.active {
         background: #ffffff;
         color: #1d1d1f;
@@ -135,9 +134,7 @@
         border-color: rgba(0, 0, 0, 0.14);
         color: #1d1d1f;
     }
-    .pf-head-btn:active:not(:disabled) {
-        transform: scale(0.96);
-    }
+    .pf-head-btn:active:not(:disabled) { transform: scale(0.96); }
     .pf-head-btn-primary {
         background: linear-gradient(180deg, #1a8cff 0%, #007aff 100%);
         border-color: rgba(0, 98, 204, 0.14);
@@ -178,7 +175,7 @@
         background: #f6f7fa;
         padding: 16px 18px;
         flex-shrink: 0;
-        animation: pfDrawerIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+        animation: pfDrawerIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
     }
     @keyframes pfDrawerIn {
         from { opacity: 0; transform: translateY(-6px); }
@@ -206,12 +203,29 @@
         gap: 5px;
         min-width: 0;
     }
+    .pf-field-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+    }
     .pf-field label {
         font-size: 11.5px;
         font-weight: 600;
         color: #6e6e73;
         padding-left: 2px;
     }
+    .pf-inline-link {
+        border: none;
+        background: transparent;
+        color: #007aff;
+        font-size: 11.5px;
+        font-weight: 600;
+        cursor: pointer;
+        padding: 0 2px;
+        white-space: nowrap;
+    }
+    .pf-inline-link:hover { text-decoration: underline; }
     .pf-field select,
     .pf-field input[type="text"],
     .pf-field input[type="number"],
@@ -240,7 +254,7 @@
         align-items: center;
         flex-wrap: wrap;
         gap: 10px 18px;
-        padding: 8px 12px;
+        padding: 9px 14px;
         border-radius: 14px;
         background: #ffffff;
         border: 1px solid rgba(0, 0, 0, 0.055);
@@ -280,20 +294,16 @@
         box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
         transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
     }
-    .pf-switch:checked {
-        background: #007aff;
-    }
-    .pf-switch:checked::after {
-        transform: translateX(14px);
-    }
+    .pf-switch:checked { background: #007aff; }
+    .pf-switch:checked::after { transform: translateX(14px); }
     .pf-switch:focus-visible {
         outline: none;
         box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.22);
     }
     .pf-ddns-box {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 11px 14px;
+        grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.3fr) 110px;
+        gap: 11px 12px;
         padding: 14px;
         border-radius: 16px;
         background: #ffffff;
@@ -522,9 +532,7 @@
         min-width: 0;
         transition: border-color 0.18s ease, background-color 0.18s ease;
     }
-    .pf-row:hover {
-        border-color: rgba(0, 0, 0, 0.09);
-    }
+    .pf-row:hover { border-color: rgba(0, 0, 0, 0.09); }
     .pf-row.is-active {
         background: #f2f8ff;
         border-color: rgba(0, 122, 255, 0.22);
@@ -569,6 +577,46 @@
         gap: 6px;
         flex-shrink: 0;
     }
+    .pf-dns-card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 14px 16px;
+        border: 1px solid rgba(0, 0, 0, 0.06);
+        border-radius: 18px;
+        background: #ffffff;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.015);
+        transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    .pf-dns-card:hover {
+        border-color: rgba(0, 122, 255, 0.24);
+        box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.06);
+    }
+    .pf-dns-left {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-width: 0;
+        flex: 1;
+    }
+    .pf-dns-badge {
+        width: 38px;
+        height: 38px;
+        border-radius: 13px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        font-weight: 700;
+        flex-shrink: 0;
+        background: #eef6ff;
+        color: #007aff;
+    }
+    .pf-dns-badge[data-vendor="cloudflare"] { background: #fff4e6; color: #d97706; }
+    .pf-dns-badge[data-vendor="alidns"] { background: #eef6ff; color: #007aff; }
+    .pf-dns-badge[data-vendor="dnspod"] { background: #e8f9fd; color: #0891b2; }
+    .pf-dns-badge[data-vendor="huaweicloud"] { background: #fff0f2; color: #e11d48; }
     .pf-pill {
         display: inline-flex;
         align-items: center;
@@ -632,7 +680,7 @@
         .pf-body { padding: 14px; }
         .pf-drawer { padding: 14px; border-radius: 18px; }
         .pf-form, .pf-ddns-box, .pf-inline-add { grid-template-columns: minmax(0, 1fr); }
-        .pf-row { flex-direction: column; align-items: stretch; gap: 8px; }
+        .pf-row, .pf-dns-card { flex-direction: column; align-items: stretch; gap: 8px; }
         .pf-row-actions { justify-content: flex-end; }
         .pf-footer { padding: 12px 14px; }
     }
@@ -654,8 +702,9 @@
                     智能中转
                 </h2>
                 <div class="pf-tabs" role="tablist">
-                    <button type="button" id="pfTabGroups" class="pf-tab-btn active" role="tab" aria-selected="true">调度组 / DDNS</button>
+                    <button type="button" id="pfTabGroups" class="pf-tab-btn active" role="tab" aria-selected="true">调度组</button>
                     <button type="button" id="pfTabRoutes" class="pf-tab-btn" role="tab" aria-selected="false">单条转发</button>
+                    <button type="button" id="pfTabDNS" class="pf-tab-btn" role="tab" aria-selected="false">DNS 提供商</button>
                 </div>
             </div>
             <div class="pf-header-actions">
@@ -678,11 +727,11 @@
                         <input type="hidden" id="pfGroupID">
                         <div class="pf-field">
                             <label for="pfGroupName">组名称</label>
-                            <input type="text" required id="pfGroupName" maxlength="64" placeholder="例如：香港主力中转">
+                            <input type="text" required id="pfGroupName" maxlength="64" placeholder="香港主力中转">
                         </div>
                         <div class="pf-field">
                             <label for="pfGroupPort">入口端口</label>
-                            <input type="number" required min="1" max="65535" id="pfGroupPort" placeholder="例如 8443">
+                            <input type="number" required min="1" max="65535" id="pfGroupPort" placeholder="18443">
                         </div>
                         <div class="pf-field">
                             <label for="pfGroupPeer">落地节点</label>
@@ -719,13 +768,11 @@
                         </div>
                         <div id="pfDDNSFields" class="pf-ddns-box pf-span-full" hidden>
                             <div class="pf-field">
-                                <label for="pfDDNSProvider">DNS 服务商</label>
-                                <select id="pfDDNSProvider">
-                                    <option value="cloudflare">Cloudflare</option>
-                                    <option value="alidns">阿里云 DNS</option>
-                                    <option value="dnspod">腾讯云 DNSPod</option>
-                                    <option value="huaweicloud">华为云 DNS</option>
-                                </select>
+                                <div class="pf-field-head">
+                                    <label for="pfDDNSProviderSelect">DNS 提供商</label>
+                                    <button type="button" id="pfManageDNSLink" class="pf-inline-link">+ 添加</button>
+                                </div>
+                                <select id="pfDDNSProviderSelect"></select>
                             </div>
                             <div class="pf-field">
                                 <label for="pfDDNSDomain">入口域名</label>
@@ -734,14 +781,6 @@
                             <div class="pf-field">
                                 <label for="pfDDNSTTL">TTL (秒)</label>
                                 <input type="number" min="60" max="86400" id="pfDDNSTTL" value="60">
-                            </div>
-                            <div class="pf-field" id="pfDDNSKeyIDWrap">
-                                <label for="pfDDNSKeyID" id="pfDDNSKeyIDLabel">Zone ID（可选）</label>
-                                <input type="text" id="pfDDNSKeyID" placeholder="留空自动查找">
-                            </div>
-                            <div class="pf-field pf-span-full">
-                                <label for="pfDDNSKeySecret" id="pfDDNSKeySecretLabel">API Token（留空复用全局 CF）</label>
-                                <input type="password" id="pfDDNSKeySecret" autocomplete="new-password" placeholder="留空自动复用全局 CF Token">
                             </div>
                         </div>
                         <div class="pf-form-actions pf-span-full">
@@ -775,7 +814,7 @@
                         </div>
                         <div class="pf-field">
                             <label for="pfPort">监听端口</label>
-                            <input type="number" required min="1" max="65535" id="pfPort" placeholder="例如 8443">
+                            <input type="number" required min="1" max="65535" id="pfPort" placeholder="18443">
                         </div>
                         <div class="pf-field">
                             <label for="pfMode">传输方式</label>
@@ -791,6 +830,45 @@
                 </div>
 
                 <div id="pfRows" class="pf-list-wrap"></div>
+            </div>
+
+            <!-- Tab 3: 全局 DNS 提供商 -->
+            <div id="pfPanelDNS" class="pf-panel" hidden>
+                <div id="pfDNSDrawer" class="pf-drawer" hidden>
+                    <div class="pf-drawer-title">
+                        <span id="pfDNSFormTitle">添加 DNS 提供商</span>
+                        <button type="button" id="pfDNSCancel" class="pf-mini-btn">收起</button>
+                    </div>
+                    <form id="pfDNSForm" class="pf-form">
+                        <input type="hidden" id="pfDNSID">
+                        <div class="pf-field">
+                            <label for="pfDNSName">名称</label>
+                            <input type="text" required id="pfDNSName" maxlength="64" placeholder="Cloudflare 主账号">
+                        </div>
+                        <div class="pf-field">
+                            <label for="pfDNSVendor">服务商</label>
+                            <select id="pfDNSVendor">
+                                <option value="cloudflare">Cloudflare</option>
+                                <option value="alidns">阿里云 DNS</option>
+                                <option value="dnspod">腾讯云 DNSPod</option>
+                                <option value="huaweicloud">华为云 DNS</option>
+                            </select>
+                        </div>
+                        <div class="pf-field">
+                            <label for="pfDNSKeyID" id="pfDNSKeyIDLabel">Zone ID（可选）</label>
+                            <input type="text" id="pfDNSKeyID" placeholder="留空自动查找">
+                        </div>
+                        <div class="pf-field">
+                            <label for="pfDNSKeySecret" id="pfDNSKeySecretLabel">API Token</label>
+                            <input type="password" id="pfDNSKeySecret" autocomplete="new-password" placeholder="API Token">
+                        </div>
+                        <div class="pf-form-actions pf-span-full">
+                            <button type="submit" id="pfDNSSubmit" class="pf-submit-btn">保存</button>
+                        </div>
+                    </form>
+                </div>
+
+                <div id="pfDNSList" class="pf-list-wrap"></div>
             </div>
         </div>
 
@@ -817,15 +895,26 @@
         weighted: '加权轮换'
     };
 
+    const VENDOR_META = {
+        cloudflare: { name: 'Cloudflare', short: 'CF' },
+        alidns: { name: '阿里云 DNS', short: 'ALI' },
+        dnspod: { name: 'DNSPod', short: 'TX' },
+        huaweicloud: { name: '华为云 DNS', short: 'HW' }
+    };
+
     let nodes = [];
     let groups = [];
     let routes = [];
+    let dnsProviders = [];
+    let globalCFConfigured = false;
+    let editingLegacyProvider = '';
     let activeTab = 'groups';
     let timer = null;
     let loading = false;
     let loadedOnce = false;
     let lastGroupsSig = '';
     let lastRoutesSig = '';
+    let lastDNSSig = '';
     const openAddMemberFor = new Set();
 
     function setMsg(text, tone = '') {
@@ -843,7 +932,7 @@
         selectEl.dataset.optSig = sig;
         const old = selectEl.value;
         if (!items.length) {
-            selectEl.replaceChildren(new Option(emptyText || '暂无可选节点', ''));
+            selectEl.replaceChildren(new Option(emptyText || '暂无可选项', ''));
             selectEl.disabled = true;
             return;
         }
@@ -866,33 +955,50 @@
         setOptions(el(protoSelectId), (peer?.protocols || []).map(p => [p, p.toUpperCase()]), '无可用协议');
     }
 
-    function syncDDNSLabels() {
-        const prov = el('pfDDNSProvider')?.value || 'cloudflare';
-        const idLabel = el('pfDDNSKeyIDLabel');
-        const secretLabel = el('pfDDNSKeySecretLabel');
-        const idInput = el('pfDDNSKeyID');
-        const secretInput = el('pfDDNSKeySecret');
-        if (prov === 'cloudflare') {
+    function syncDNSFormLabels(isEdit = false) {
+        const vendor = el('pfDNSVendor')?.value || 'cloudflare';
+        const idLabel = el('pfDNSKeyIDLabel');
+        const secretLabel = el('pfDNSKeySecretLabel');
+        const idInput = el('pfDNSKeyID');
+        const secretInput = el('pfDNSKeySecret');
+        if (vendor === 'cloudflare') {
             idLabel.textContent = 'Zone ID（可选）';
             idInput.placeholder = '留空自动查找';
-            secretLabel.textContent = 'API Token（留空复用全局 CF）';
-            secretInput.placeholder = '留空自动复用全局 CF Token';
-        } else if (prov === 'alidns') {
+            secretLabel.textContent = globalCFConfigured ? 'API Token（留空复用全局 CF）' : 'API Token';
+            secretInput.placeholder = isEdit ? '留空保持原密钥' : (globalCFConfigured ? '留空自动复用全局 CF Token' : 'Cloudflare API Token');
+        } else if (vendor === 'alidns') {
             idLabel.textContent = 'AccessKey ID';
-            idInput.placeholder = '阿里云 AccessKey ID';
+            idInput.placeholder = 'AccessKey ID';
             secretLabel.textContent = 'AccessKey Secret';
-            secretInput.placeholder = '留空保持原密钥';
-        } else if (prov === 'dnspod') {
+            secretInput.placeholder = isEdit ? '留空保持原密钥' : 'AccessKey Secret';
+        } else if (vendor === 'dnspod') {
             idLabel.textContent = 'SecretId';
-            idInput.placeholder = '腾讯云 SecretId';
+            idInput.placeholder = 'SecretId';
             secretLabel.textContent = 'SecretKey';
-            secretInput.placeholder = '留空保持原密钥';
+            secretInput.placeholder = isEdit ? '留空保持原密钥' : 'SecretKey';
         } else {
             idLabel.textContent = 'Access Key (AK)';
-            idInput.placeholder = '华为云 AK';
+            idInput.placeholder = 'AK';
             secretLabel.textContent = 'Secret Key (SK)';
-            secretInput.placeholder = '留空保持原密钥';
+            secretInput.placeholder = isEdit ? '留空保持原密钥' : 'SK';
         }
+    }
+
+    function syncGroupDNSOptions() {
+        const sel = el('pfDDNSProviderSelect');
+        if (!sel) return;
+        const opts = dnsProviders.map(p => {
+            const vName = VENDOR_META[p.provider]?.name || p.provider;
+            return [`id:${p.id}`, `${p.name} · ${vName}`];
+        });
+        if (globalCFConfigured) {
+            opts.push(['global:cloudflare', '全局 CF 配置']);
+        }
+        if (editingLegacyProvider) {
+            const vName = VENDOR_META[editingLegacyProvider]?.name || editingLegacyProvider;
+            opts.push([`legacy:${editingLegacyProvider}`, `当前独立配置 · ${vName}`]);
+        }
+        setOptions(sel, opts, '请先添加 DNS 提供商');
     }
 
     function syncGroupFormVisibility() {
@@ -901,10 +1007,9 @@
         if (relayWrap) relayWrap.hidden = st !== 'quota_relay';
         const ddnsBox = el('pfDDNSFields');
         if (ddnsBox) ddnsBox.hidden = !el('pfGroupDDNSEnabled')?.checked;
-        syncDDNSLabels();
     }
 
-    function createRelayIconSvg(size = 22) {
+    function createIconSvg(kind = 'relay', size = 22) {
         const ns = 'http://www.w3.org/2000/svg';
         const svg = document.createElementNS(ns, 'svg');
         svg.setAttribute('width', String(size));
@@ -915,12 +1020,18 @@
         svg.setAttribute('stroke-width', '2');
         svg.setAttribute('stroke-linecap', 'round');
         svg.setAttribute('stroke-linejoin', 'round');
-        const elems = [
-            ['polyline', { points: '17 1 21 5 17 9' }],
-            ['path', { d: 'M3 11V9a4 4 0 0 1 4-4h14' }],
-            ['polyline', { points: '7 23 3 19 7 15' }],
-            ['path', { d: 'M21 13v2a4 4 0 0 1-4 4H3' }]
-        ];
+        const elems = kind === 'dns'
+            ? [
+                ['circle', { cx: '12', cy: '12', r: '10' }],
+                ['line', { x1: '2', y1: '12', x2: '22', y2: '12' }],
+                ['path', { d: 'M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z' }]
+            ]
+            : [
+                ['polyline', { points: '17 1 21 5 17 9' }],
+                ['path', { d: 'M3 11V9a4 4 0 0 1 4-4h14' }],
+                ['polyline', { points: '7 23 3 19 7 15' }],
+                ['path', { d: 'M21 13v2a4 4 0 0 1-4 4H3' }]
+            ];
         for (const [tag, attrs] of elems) {
             const node = document.createElementNS(ns, tag);
             for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
@@ -931,7 +1042,7 @@
 
     function renderCentered(container, text, options = {}) {
         if (!container) return;
-        const { showSpinner = false, actionText = '', onAction = null } = options;
+        const { showSpinner = false, actionText = '', onAction = null, icon = 'relay' } = options;
         const box = document.createElement('div');
         box.className = 'pf-state-center';
         if (showSpinner) {
@@ -943,7 +1054,7 @@
             const iconWrap = document.createElement('div');
             iconWrap.className = 'pf-empty-icon';
             iconWrap.setAttribute('aria-hidden', 'true');
-            iconWrap.appendChild(createRelayIconSvg(22));
+            iconWrap.appendChild(createIconSvg(icon, 22));
             box.appendChild(iconWrap);
         }
         const span = document.createElement('span');
@@ -983,15 +1094,18 @@
 
     function switchTab(tab) {
         activeTab = tab;
-        const isGroups = tab === 'groups';
-        el('pfTabGroups')?.classList.toggle('active', isGroups);
-        el('pfTabGroups')?.setAttribute('aria-selected', String(isGroups));
-        el('pfTabRoutes')?.classList.toggle('active', !isGroups);
-        el('pfTabRoutes')?.setAttribute('aria-selected', String(!isGroups));
-        if (el('pfPanelGroups')) el('pfPanelGroups').hidden = !isGroups;
-        if (el('pfPanelRoutes')) el('pfPanelRoutes').hidden = isGroups;
-        const newBtn = el('pfNewBtn');
-        if (newBtn) newBtn.textContent = isGroups ? '+ 新建组' : '+ 添加线路';
+        const tabs = [
+            ['groups', 'pfTabGroups', 'pfPanelGroups', '+ 新建组'],
+            ['routes', 'pfTabRoutes', 'pfPanelRoutes', '+ 添加线路'],
+            ['dns', 'pfTabDNS', 'pfPanelDNS', '+ 添加 DNS']
+        ];
+        for (const [key, btnId, panelId, label] of tabs) {
+            const active = tab === key;
+            el(btnId)?.classList.toggle('active', active);
+            el(btnId)?.setAttribute('aria-selected', String(active));
+            if (el(panelId)) el(panelId).hidden = !active;
+            if (active && el('pfNewBtn')) el('pfNewBtn').textContent = label;
+        }
     }
 
     function resetGroupForm(editing = null) {
@@ -1004,11 +1118,25 @@
         el('pfGroupRelayPct').value = editing?.quota_relay_percent || 80;
         el('pfGroupSwitchback').checked = editing ? !!editing.switchback : true;
         el('pfGroupDDNSEnabled').checked = !!editing?.ddns_enabled;
-        el('pfDDNSProvider').value = editing?.ddns_provider || 'cloudflare';
         el('pfDDNSDomain').value = editing?.ddns_domain || '';
         el('pfDDNSTTL').value = editing?.ddns_ttl || 60;
-        el('pfDDNSKeyID').value = '';
-        el('pfDDNSKeySecret').value = '';
+
+        editingLegacyProvider = (editing && editing.ddns_enabled && !editing.ddns_provider_id && !editing.ddns_uses_global_cf)
+            ? (editing.ddns_provider || 'cloudflare')
+            : '';
+        syncGroupDNSOptions();
+        const sel = el('pfDDNSProviderSelect');
+        if (sel) {
+            if (editing?.ddns_provider_id && dnsProviders.some(p => p.id === editing.ddns_provider_id)) {
+                sel.value = `id:${editing.ddns_provider_id}`;
+            } else if (editingLegacyProvider) {
+                sel.value = `legacy:${editingLegacyProvider}`;
+            } else if (editing?.ddns_uses_global_cf && globalCFConfigured) {
+                sel.value = 'global:cloudflare';
+            } else if (sel.options.length > 0) {
+                sel.selectedIndex = 0;
+            }
+        }
         if (editing?.peer_uuid) {
             el('pfGroupPeer').value = editing.peer_uuid;
             syncPeerProtos('pfGroupPeer', 'pfGroupProto');
@@ -1019,6 +1147,16 @@
         el('pfGroupProto').disabled = hasMembers;
         el('pfGroupPort').disabled = hasMembers;
         syncGroupFormVisibility();
+    }
+
+    function resetDNSForm(editing = null) {
+        el('pfDNSID').value = editing?.id || '';
+        el('pfDNSFormTitle').textContent = editing ? `编辑：${editing.name}` : '添加 DNS 提供商';
+        el('pfDNSName').value = editing?.name || '';
+        el('pfDNSVendor').value = editing?.provider || 'cloudflare';
+        el('pfDNSKeyID').value = '';
+        el('pfDNSKeySecret').value = '';
+        syncDNSFormLabels(!!editing);
     }
 
     function renderGroups(force = false) {
@@ -1074,7 +1212,8 @@
             metaLine.append(targetSpan);
             if (g.ddns_enabled && g.ddns_domain) {
                 const ddnsSpan = document.createElement('span');
-                ddnsSpan.textContent = `${g.ddns_domain} → ${g.active_ip || '待选路'}`;
+                const provLabel = g.ddns_provider_name || (g.ddns_uses_global_cf ? '全局 CF' : (VENDOR_META[g.ddns_provider]?.name || g.ddns_provider));
+                ddnsSpan.textContent = `${g.ddns_domain} → ${g.active_ip || '待选路'} (${provLabel})`;
                 metaLine.append(ddnsSpan);
             }
             if (g.last_switch_reason) {
@@ -1415,10 +1554,103 @@
         }));
     }
 
+    function renderDNSProviders(force = false) {
+        const listEl = el('pfDNSList');
+        if (!listEl) return;
+        const sig = JSON.stringify([dnsProviders, globalCFConfigured]);
+        if (!force && sig === lastDNSSig) return;
+        lastDNSSig = sig;
+        if (!dnsProviders.length) {
+            renderCentered(listEl, globalCFConfigured ? '已复用全局 CF，也可添加更多 DNS' : '暂无 DNS 提供商', {
+                icon: 'dns',
+                actionText: '+ 添加 DNS',
+                onAction: () => { resetDNSForm(null); el('pfDNSDrawer').hidden = false; }
+            });
+            return;
+        }
+        listEl.replaceChildren(...dnsProviders.map(p => {
+            const card = document.createElement('div');
+            card.className = 'pf-dns-card';
+
+            const left = document.createElement('div');
+            left.className = 'pf-dns-left';
+
+            const badge = document.createElement('div');
+            badge.className = 'pf-dns-badge';
+            badge.dataset.vendor = p.provider;
+            badge.textContent = VENDOR_META[p.provider]?.short || 'DNS';
+
+            const info = document.createElement('div');
+            info.className = 'pf-row-info';
+
+            const title = document.createElement('div');
+            title.className = 'pf-row-title';
+            const nameSpan = document.createElement('span');
+            nameSpan.textContent = p.name;
+            const vendorPill = document.createElement('span');
+            vendorPill.className = 'pf-pill';
+            vendorPill.dataset.tone = 'wg';
+            vendorPill.textContent = VENDOR_META[p.provider]?.name || p.provider;
+            const usePill = document.createElement('span');
+            usePill.className = 'pf-pill';
+            if (p.in_use_count > 0) {
+                usePill.dataset.tone = 'success';
+                usePill.textContent = `${p.in_use_count} 个调度组`;
+            } else {
+                usePill.textContent = '未使用';
+            }
+            title.append(nameSpan, vendorPill, usePill);
+
+            const meta = document.createElement('div');
+            meta.className = 'pf-row-meta';
+            const parts = [];
+            if (p.key_id_hint) parts.push(`ID ${p.key_id_hint}`);
+            parts.push(p.uses_global_cf ? '复用全局 CF Token' : (p.secret_configured ? '密钥已加密保存' : '未配置密钥'));
+            const detail = document.createElement('span');
+            detail.textContent = parts.join(' · ');
+            meta.append(detail);
+            info.append(title, meta);
+
+            left.append(badge, info);
+
+            const actions = document.createElement('div');
+            actions.className = 'pf-row-actions';
+
+            const editBtn = document.createElement('button');
+            editBtn.type = 'button';
+            editBtn.className = 'pf-mini-btn';
+            editBtn.textContent = '编辑';
+            editBtn.onclick = () => {
+                resetDNSForm(p);
+                el('pfDNSDrawer').hidden = false;
+            };
+
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'pf-mini-btn pf-mini-btn-danger';
+            delBtn.textContent = '删除';
+            delBtn.onclick = async () => {
+                if (!await confirmAction('删除 DNS 提供商', `确定删除「${p.name}」？`, '确认删除')) return;
+                delBtn.disabled = true;
+                try {
+                    await post('/api/dns-providers/delete', { id: p.id });
+                    setMsg(`已删除「${p.name}」`, 'info');
+                    await refresh(false);
+                } catch (err) {
+                    setMsg(err.message, 'error');
+                    delBtn.disabled = false;
+                }
+            };
+            actions.append(editBtn, delBtn);
+            card.append(left, actions);
+            return card;
+        }));
+    }
+
     async function refresh(showLoading = false, opts = {}) {
         const { manual = false, isPoll = false } = opts;
         if (loading) return;
-        if (isPoll && (openAddMemberFor.size > 0 || el('pfGroupsList')?.contains(document.activeElement) || el('pfRows')?.contains(document.activeElement))) {
+        if (isPoll && (openAddMemberFor.size > 0 || !el('pfDNSDrawer')?.hidden || el('pfGroupsList')?.contains(document.activeElement) || el('pfRows')?.contains(document.activeElement) || el('pfDNSList')?.contains(document.activeElement))) {
             return;
         }
         loading = true;
@@ -1427,8 +1659,10 @@
         if (showLoading && !loadedOnce) {
             lastGroupsSig = '';
             lastRoutesSig = '';
+            lastDNSSig = '';
             renderCentered(el('pfGroupsList'), '加载中…', { showSpinner: true });
             renderCentered(el('pfRows'), '加载中…', { showSpinner: true });
+            renderCentered(el('pfDNSList'), '加载中…', { showSpinner: true });
         }
         try {
             const response = await fetch('/api/forwards', { cache: 'no-store' });
@@ -1438,6 +1672,8 @@
             nodes = data.nodes || [];
             groups = data.groups || [];
             routes = data.routes || [];
+            dnsProviders = data.dns_providers || [];
+            globalCFConfigured = !!data.global_cf_configured;
 
             const entryOpts = nodes.filter(n => n.role === 1).map(n => [n.uuid, formatNodeLabel(n)]);
             const peerOpts = nodes.filter(n => n.role === 2 && n.protocols?.length).map(n => [n.uuid, formatNodeLabel(n)]);
@@ -1446,16 +1682,20 @@
             syncPeerProtos('pfPeer', 'pfProto');
             setOptions(el('pfGroupPeer'), peerOpts, '暂无可用落地');
             syncPeerProtos('pfGroupPeer', 'pfGroupProto');
+            syncGroupDNSOptions();
 
             renderGroups();
             renderStandaloneRoutes();
+            renderDNSProviders();
         } catch (err) {
             setMsg(err.message || '读取中转配置失败', 'error');
             if (!loadedOnce) {
                 lastGroupsSig = '';
                 lastRoutesSig = '';
+                lastDNSSig = '';
                 renderCentered(el('pfGroupsList'), '加载失败，请刷新重试');
                 renderCentered(el('pfRows'), '加载失败，请刷新重试');
+                renderCentered(el('pfDNSList'), '加载失败，请刷新重试', { icon: 'dns' });
             }
         } finally {
             loading = false;
@@ -1467,6 +1707,7 @@
         setMsg('');
         el('pfGroupDrawer').hidden = true;
         el('pfRouteDrawer').hidden = true;
+        el('pfDNSDrawer').hidden = true;
         openAddMemberFor.clear();
         switchTab('groups');
         modal.classList.add('active');
@@ -1488,23 +1729,34 @@
     el('pfRefresh')?.addEventListener('click', () => refresh(false, { manual: true }));
     el('pfTabGroups')?.addEventListener('click', () => switchTab('groups'));
     el('pfTabRoutes')?.addEventListener('click', () => switchTab('routes'));
+    el('pfTabDNS')?.addEventListener('click', () => switchTab('dns'));
+    el('pfManageDNSLink')?.addEventListener('click', () => {
+        switchTab('dns');
+        resetDNSForm(null);
+        el('pfDNSDrawer').hidden = false;
+    });
     el('pfNewBtn')?.addEventListener('click', () => {
         if (activeTab === 'groups') {
             const drawer = el('pfGroupDrawer');
             if (drawer.hidden) resetGroupForm(null);
             drawer.hidden = !drawer.hidden;
-        } else {
+        } else if (activeTab === 'routes') {
             const drawer = el('pfRouteDrawer');
+            drawer.hidden = !drawer.hidden;
+        } else {
+            const drawer = el('pfDNSDrawer');
+            if (drawer.hidden) resetDNSForm(null);
             drawer.hidden = !drawer.hidden;
         }
     });
     el('pfGroupCancel')?.addEventListener('click', () => { el('pfGroupDrawer').hidden = true; });
     el('pfRouteCancel')?.addEventListener('click', () => { el('pfRouteDrawer').hidden = true; });
+    el('pfDNSCancel')?.addEventListener('click', () => { el('pfDNSDrawer').hidden = true; });
     el('pfPeer')?.addEventListener('change', () => syncPeerProtos('pfPeer', 'pfProto'));
     el('pfGroupPeer')?.addEventListener('change', () => syncPeerProtos('pfGroupPeer', 'pfGroupProto'));
     el('pfGroupStrategy')?.addEventListener('change', syncGroupFormVisibility);
     el('pfGroupDDNSEnabled')?.addEventListener('change', syncGroupFormVisibility);
-    el('pfDDNSProvider')?.addEventListener('change', syncDDNSLabels);
+    el('pfDNSVendor')?.addEventListener('change', () => syncDNSFormLabels(!!el('pfDNSID').value));
 
     modal.addEventListener('click', e => { if (e.target === modal) closeModal(); });
     document.addEventListener('keydown', e => {
@@ -1516,6 +1768,26 @@
         const btn = el('pfGroupSubmit');
         btn.disabled = true;
         const id = el('pfGroupID').value;
+        const ddnsEnabled = el('pfGroupDDNSEnabled').checked;
+        let ddnsProviderID = '';
+        let ddnsProvider = 'cloudflare';
+        if (ddnsEnabled) {
+            const rawSel = el('pfDDNSProviderSelect')?.value || '';
+            if (!rawSel) {
+                setMsg('请先在「DNS 提供商」中添加 DNS 账号', 'error');
+                btn.disabled = false;
+                return;
+            }
+            if (rawSel.startsWith('id:')) {
+                ddnsProviderID = rawSel.slice(3);
+                const found = dnsProviders.find(p => p.id === ddnsProviderID);
+                if (found) ddnsProvider = found.provider;
+            } else if (rawSel.startsWith('legacy:')) {
+                ddnsProvider = rawSel.slice(7);
+            } else if (rawSel.startsWith('global:')) {
+                ddnsProvider = rawSel.slice(7);
+            }
+        }
         try {
             const payload = {
                 id,
@@ -1527,12 +1799,11 @@
                 switchback: el('pfGroupSwitchback').checked,
                 quota_relay_percent: Number(el('pfGroupRelayPct').value) || 80,
                 cooldown_sec: Number(el('pfGroupCooldown').value) || 120,
-                ddns_enabled: el('pfGroupDDNSEnabled').checked,
-                ddns_provider: el('pfDDNSProvider').value,
+                ddns_enabled: ddnsEnabled,
+                ddns_provider_id: ddnsProviderID,
+                ddns_provider: ddnsProvider,
                 ddns_domain: el('pfDDNSDomain').value.trim(),
-                ddns_ttl: Number(el('pfDDNSTTL').value) || 60,
-                ddns_key_id: el('pfDDNSKeyID').value.trim(),
-                ddns_key_secret: el('pfDDNSKeySecret').value.trim()
+                ddns_ttl: Number(el('pfDDNSTTL').value) || 60
             };
             await post(id ? '/api/forward-groups/update' : '/api/forward-groups', payload);
             el('pfGroupDrawer').hidden = true;
@@ -1560,6 +1831,29 @@
             el('pfRouteDrawer').hidden = true;
             el('pfPort').value = '';
             setMsg('转发已保存，等待确认', 'success');
+            await refresh(false);
+        } catch (err) {
+            setMsg(err.message, 'error');
+        } finally {
+            btn.disabled = false;
+        }
+    });
+
+    el('pfDNSForm')?.addEventListener('submit', async e => {
+        e.preventDefault();
+        const btn = el('pfDNSSubmit');
+        btn.disabled = true;
+        const id = el('pfDNSID').value;
+        try {
+            await post(id ? '/api/dns-providers/update' : '/api/dns-providers', {
+                id,
+                name: el('pfDNSName').value.trim(),
+                provider: el('pfDNSVendor').value,
+                key_id: el('pfDNSKeyID').value.trim(),
+                key_secret: el('pfDNSKeySecret').value.trim()
+            });
+            el('pfDNSDrawer').hidden = true;
+            setMsg(id ? 'DNS 提供商已更新' : 'DNS 提供商已保存', 'success');
             await refresh(false);
         } catch (err) {
             setMsg(err.message, 'error');
