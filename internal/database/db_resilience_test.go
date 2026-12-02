@@ -169,6 +169,9 @@ func TestInitDBCorruptConfigFailsWithoutFallbackOrOverwrite(t *testing.T) {
 	}{
 		{name: "corrupt JSON", content: `{"type":"postgres", BROKEN`},
 		{name: "unknown type", content: `{"type":"mysql","host":"127.0.0.1"}`},
+		{name: "null JSON", content: `null`},
+		{name: "empty object missing type", content: `{}`},
+		{name: "postgres fields without type", content: `{"host":"pg.internal","port":5432,"dbname":"wirearc"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			saveInitDBHooks(t)
@@ -427,6 +430,83 @@ func TestMigrateSQLiteToTargetRollbackAndRetry(t *testing.T) {
 	srcDB := openIsolatedSQLite(t, filepath.Join(dir, "src.db"))
 	dstDB := openIsolatedSQLite(t, filepath.Join(dir, "dst.db"))
 	verifyRollbackAndRetry(t, srcDB, dstDB)
+}
+
+func TestSwitchDatabaseConfigWriteFailureKeepsOldDBAlive(t *testing.T) {
+	saveInitDBHooks(t)
+	dir := t.TempDir()
+	oldDB := openIsolatedSQLite(t, filepath.Join(dir, "old.db"))
+	if err := autoMigrateAll(oldDB); err != nil {
+		t.Fatal(err)
+	}
+	if err := oldDB.Create(&SysConfig{Key: "panel_url", Value: "https://old-db.example.com"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	DB = oldDB
+
+	// Point dbConfigPath to an existing directory so atomic rename fails deterministically.
+	blockingDir := filepath.Join(dir, "dbconfig.json")
+	if err := os.Mkdir(blockingDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dbConfigPath = blockingDir
+
+	openSQLiteFn = func() (*gorm.DB, error) {
+		return openIsolatedSQLite(t, filepath.Join(dir, "new.db")), nil
+	}
+	err := SwitchDatabase(DBConfig{Type: "sqlite"})
+	if err == nil {
+		t.Fatal("expected SwitchDatabase to fail when dbconfig.json cannot be saved")
+	}
+	if DB != oldDB {
+		t.Fatal("DB must remain on oldDB when config persistence fails")
+	}
+	var got SysConfig
+	if qErr := DB.First(&got, "key = ?", "panel_url").Error; qErr != nil || got.Value != "https://old-db.example.com" {
+		t.Fatalf("oldDB must stay open and readable after failed switch, err=%v got=%q", qErr, got.Value)
+	}
+}
+
+func TestMigrateSQLiteToTargetIdempotentDNSProviders(t *testing.T) {
+	saveInitDBHooks(t)
+	dir := t.TempDir()
+	srcDB := openIsolatedSQLite(t, filepath.Join(dir, "src-dns.db"))
+	dstDB := openIsolatedSQLite(t, filepath.Join(dir, "dst-dns.db"))
+	if err := autoMigrateAll(srcDB); err != nil {
+		t.Fatal(err)
+	}
+	if err := autoMigrateAll(dstDB); err != nil {
+		t.Fatal(err)
+	}
+	if err := srcDB.Create(&SysConfig{Key: "panel_url", Value: "https://src.example.com"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := srcDB.Create(&DNSProvider{ID: "dp-1", Name: "CF主号", Provider: "cloudflare", KeySecret: "tok-1"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// First and second migration must both succeed cleanly without dns_providers PK conflict.
+	if err := migrateSQLiteToTarget(srcDB, dstDB, 10); err != nil {
+		t.Fatalf("first migration failed: %v", err)
+	}
+	if err := migrateSQLiteToTarget(srcDB, dstDB, 10); err != nil {
+		t.Fatalf("repeated migration with existing dns_providers failed: %v", err)
+	}
+	var cnt int64
+	if err := dstDB.Model(&DNSProvider{}).Count(&cnt).Error; err != nil || cnt != 1 {
+		t.Fatalf("expected 1 migrated dns_provider, got %d err=%v", cnt, err)
+	}
+
+	// Empty source dns_providers must clear target dns_providers on re-migration.
+	if err := srcDB.Exec("DELETE FROM dns_providers").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateSQLiteToTarget(srcDB, dstDB, 10); err != nil {
+		t.Fatalf("migration with empty source dns_providers failed: %v", err)
+	}
+	if err := dstDB.Model(&DNSProvider{}).Count(&cnt).Error; err != nil || cnt != 0 {
+		t.Fatalf("expected 0 target dns_providers after empty-source migration, got %d err=%v", cnt, err)
+	}
 }
 
 func TestMigrateToRealPostgresIfConfigured(t *testing.T) {

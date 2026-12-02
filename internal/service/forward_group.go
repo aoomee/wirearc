@@ -217,6 +217,14 @@ func CreateForwardGroup(req ForwardGroupRequest) (database.ForwardGroup, error) 
 		if err := tx.Create(&g).Error; err != nil {
 			return err
 		}
+		// GORM omits zero-value booleans on fields tagged `default:true` during INSERT;
+		// explicitly persist false inside the same transaction when requested.
+		if !switchback {
+			if err := tx.Model(&database.ForwardGroup{}).Where("id = ?", g.ID).Update("switchback", false).Error; err != nil {
+				return err
+			}
+			g.Switchback = false
+		}
 		created = g
 		return nil
 	})
@@ -266,6 +274,12 @@ func UpdateForwardGroup(req ForwardGroupRequest) (database.ForwardGroup, error) 
 		cur.QuotaRelayPercent = req.QuotaRelayPercent
 		cur.CooldownSec = req.CooldownSec
 		providerChanged := cur.DDNSProvider != req.DDNSProvider || cur.DDNSProviderID != req.DDNSProviderID
+		ddnsConfigChanged := cur.DDNSEnabled != req.DDNSEnabled ||
+			providerChanged ||
+			cur.DDNSDomain != req.DDNSDomain ||
+			cur.DDNSTTL != req.DDNSTTL ||
+			strings.TrimSpace(req.DDNSKeyID) != "" ||
+			strings.TrimSpace(req.DDNSKeySecret) != ""
 		cur.DDNSEnabled = req.DDNSEnabled
 		cur.DDNSProviderID = req.DDNSProviderID
 		cur.DDNSProvider = req.DDNSProvider
@@ -285,6 +299,9 @@ func UpdateForwardGroup(req ForwardGroupRequest) (database.ForwardGroup, error) 
 			if strings.TrimSpace(req.DDNSKeySecret) != "" {
 				cur.DDNSKeySecret = strings.TrimSpace(req.DDNSKeySecret)
 			}
+		}
+		if !cur.DDNSEnabled || ddnsConfigChanged {
+			cur.DDNSSyncedSpec = ""
 		}
 		cur.LastDDNSError = ""
 		if err := tx.Save(&cur).Error; err != nil {
@@ -357,6 +374,24 @@ func resolveGroupDDNSCreds(g database.ForwardGroup) (ddns.Credentials, bool) {
 	}, usedGlobalCF
 }
 
+func forwardGroupDDNSSpec(g database.ForwardGroup, ip string) string {
+	if !g.DDNSEnabled {
+		return ""
+	}
+	domain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(g.DDNSDomain), "."))
+	ip = strings.TrimSpace(ip)
+	if domain == "" || ip == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s|%s|%s|%d|%s",
+		strings.TrimSpace(g.DDNSProviderID),
+		strings.ToLower(strings.TrimSpace(g.DDNSProvider)),
+		domain,
+		g.DDNSTTL,
+		ip,
+	)
+}
+
 func applyGroupDDNS(ctx context.Context, g database.ForwardGroup, ip string) error {
 	if !g.DDNSEnabled || strings.TrimSpace(g.DDNSDomain) == "" {
 		return nil
@@ -416,6 +451,8 @@ func ForceSwitchForwardGroup(ctx context.Context, groupID, routeID string) error
 	}
 	if ddnsErr != nil {
 		updates["last_ddns_error"] = ddnsErr.Error()
+	} else if spec := forwardGroupDDNSSpec(g, ip); spec != "" {
+		updates["ddns_synced_spec"] = spec
 	}
 	if err := database.DB.Model(&database.ForwardGroup{}).Where("id = ?", g.ID).Updates(updates).Error; err != nil {
 		return err
@@ -449,8 +486,36 @@ func TestForwardGroupDDNS(ctx context.Context, groupID string) (string, error) {
 		_ = database.DB.Model(&database.ForwardGroup{}).Where("id = ?", g.ID).Update("last_ddns_error", err.Error()).Error
 		return "", err
 	}
-	_ = database.DB.Model(&database.ForwardGroup{}).Where("id = ?", g.ID).Update("last_ddns_error", "").Error
+	updates := map[string]interface{}{"last_ddns_error": ""}
+	if spec := forwardGroupDDNSSpec(g, targetIP); spec != "" {
+		updates["ddns_synced_spec"] = spec
+	}
+	_ = database.DB.Model(&database.ForwardGroup{}).Where("id = ?", g.ID).Updates(updates).Error
 	return fmt.Sprintf("已将 %s 解析同步至 %s", g.DDNSDomain, targetIP), nil
+}
+
+func dispatchForwardGroupReconciles(ctx context.Context, groupBusy *sync.Map, workers *sync.WaitGroup) {
+	if database.DB == nil || !database.DB.Migrator().HasTable(&database.ForwardGroup{}) {
+		return
+	}
+	var groups []database.ForwardGroup
+	if err := database.DB.Order("created_at ASC").Find(&groups).Error; err != nil || len(groups) == 0 {
+		return
+	}
+	for _, grp := range groups {
+		g := grp
+		if _, loaded := groupBusy.LoadOrStore(g.ID, true); loaded {
+			continue
+		}
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			defer groupBusy.Delete(g.ID)
+			c, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			reconcileOneForwardGroup(c, g, time.Now())
+		}()
+	}
 }
 
 func reconcileForwardGroups(ctx context.Context) {
@@ -515,7 +580,8 @@ func reconcileOneForwardGroup(ctx context.Context, g database.ForwardGroup, now 
 	}
 
 	chosen := decision.Selected
-	needDDNSSync := g.DDNSEnabled && g.DDNSDomain != "" && (decision.Switched || g.ActiveIP != chosen.EntryIP || g.AllDown || g.LastDDNSError != "")
+	desiredSpec := forwardGroupDDNSSpec(g, chosen.EntryIP)
+	needDDNSSync := desiredSpec != "" && (g.DDNSSyncedSpec != desiredSpec || decision.Switched || g.ActiveIP != chosen.EntryIP || g.AllDown || g.LastDDNSError != "")
 	var ddnsErr error
 	if needDDNSSync {
 		ddnsErr = applyGroupDDNS(ctx, g, chosen.EntryIP)
@@ -547,6 +613,7 @@ func reconcileOneForwardGroup(ctx context.Context, g database.ForwardGroup, now 
 		}
 	} else if needDDNSSync {
 		updates["last_ddns_error"] = ""
+		updates["ddns_synced_spec"] = desiredSpec
 	}
 	_ = database.DB.Model(&database.ForwardGroup{}).Where("id = ?", g.ID).Updates(updates).Error
 

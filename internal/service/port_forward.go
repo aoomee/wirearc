@@ -225,45 +225,75 @@ func UpdateForwardMember(u ForwardMemberUpdate) error {
 	if id == "" {
 		return errors.New("缺少线路 ID")
 	}
-	updates := map[string]interface{}{}
-	if u.Priority != nil {
-		p := *u.Priority
-		if p < 1 {
-			p = 1
+	var wake bool
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		var cur database.PortForward
+		if err := tx.Where("id = ? AND removing = ?", id, false).First(&cur).Error; err != nil {
+			return errors.New("线路不存在或正在清理")
 		}
-		if p > 999 {
-			p = 999
+		updates := map[string]interface{}{}
+		if u.Priority != nil {
+			p := *u.Priority
+			if p < 1 {
+				p = 1
+			}
+			if p > 999 {
+				p = 999
+			}
+			updates["priority"] = p
 		}
-		updates["priority"] = p
-	}
-	if u.Weight != nil {
-		w := *u.Weight
-		if w < 1 {
-			w = 1
+		if u.Weight != nil {
+			w := *u.Weight
+			if w < 1 {
+				w = 1
+			}
+			if w > 20 {
+				w = 20
+			}
+			updates["weight"] = w
 		}
-		if w > 20 {
-			w = 20
+		if u.Enabled != nil {
+			updates["enabled"] = *u.Enabled
+			if *u.Enabled != cur.Enabled {
+				updates["revision"] = forwardRevision(cur) + 1
+				wake = true
+			}
 		}
-		updates["weight"] = w
-	}
-	if u.Enabled != nil {
-		updates["enabled"] = *u.Enabled
-		if !*u.Enabled {
-			forwardHealth.Delete(id)
+		if len(updates) == 0 {
+			return nil
 		}
-	}
-	if len(updates) == 0 {
+		res := tx.Model(&database.PortForward{}).Where("id = ? AND removing = ?", id, false).Updates(updates)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return errors.New("线路不存在或正在清理")
+		}
 		return nil
+	})
+	if err != nil {
+		return err
 	}
-	res := database.DB.Model(&database.PortForward{}).Where("id = ? AND removing = ?", id, false).Updates(updates)
-	if res.Error != nil {
-		return res.Error
+	if u.Enabled != nil && !*u.Enabled {
+		forwardHealth.Store(id, forwardObservation{
+			at:      time.Now(),
+			message: "停用中，等待 Agent 停止监听",
+		})
 	}
-	if res.RowsAffected == 0 {
-		return errors.New("线路不存在或正在清理")
+	if wake {
+		select {
+		case forwardWakeCh <- struct{}{}:
+		default:
+		}
 	}
 	return nil
 }
+
+var (
+	forwardWakeCh       = make(chan struct{}, 1)
+	forwardReadyCheckFn = forwardAgentReady
+	forwardSendFn       = sendBoundCommand
+)
 
 type forwardObservation struct {
 	at               time.Time
@@ -500,16 +530,48 @@ func TriggerPortForwardQuotaStop(nodeUUID string) {
 			at:      time.Now(),
 			message: "节点已触发流量阈值停机，已暂停转发",
 		})
-		if r.Mode == "public" && !r.EntryRemoved && forwardAgentReady(r.EntryInstallID, r.EntryIdentity) {
+		if r.Mode == "public" && !r.EntryRemoved && forwardReadyCheckFn(r.EntryInstallID, r.EntryIdentity) {
 			route := r
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 				defer cancel()
 				ref := wgrelay.Payload{PairID: route.ID, Revision: forwardRevision(route) + 1}
-				_, _ = forwardCommand(ctx, sendBoundCommand, route.EntryInstallID, route.EntryIdentity, "stop", ref)
+				_, _ = forwardCommand(ctx, forwardSendFn, route.EntryInstallID, route.EntryIdentity, "stop", ref)
 			}()
 		}
 	}
+}
+
+func stopDisabledForward(ctx context.Context, r database.PortForward) {
+	rev := forwardRevision(r)
+	ref := wgrelay.Payload{PairID: r.ID, Revision: rev}
+	stopSide := func(id, hash, action, field string) bool {
+		if id == "" {
+			return true
+		}
+		s, err := forwardCommand(ctx, forwardSendFn, id, hash, action, ref)
+		if err != nil || s.Phase != "removed" {
+			return false
+		}
+		res := database.DB.Model(&database.PortForward{}).
+			Where("id = ? AND enabled = ? AND removing = ? AND revision = ?", r.ID, false, false, r.Revision).
+			Update(field, true)
+		return res.Error == nil && res.RowsAffected == 1
+	}
+	action := "stop"
+	if r.Mode == "wireguard" {
+		action = "remove"
+	}
+	entryDone := r.EntryRemoved || stopSide(r.EntryInstallID, r.EntryIdentity, action, "entry_removed")
+	peerDone := r.Mode == "public" || r.PeerRemoved || stopSide(r.PeerInstallID, r.PeerIdentity, "remove", "peer_removed")
+	msg := "停用中，等待 Agent 停止监听"
+	if entryDone && peerDone {
+		msg = "已手动停用"
+	}
+	forwardHealth.Store(r.ID, forwardObservation{
+		at:      time.Now(),
+		message: msg,
+	})
 }
 
 func runForward(ctx context.Context, r database.PortForward) {
@@ -519,10 +581,7 @@ func runForward(ctx context.Context, r database.PortForward) {
 		return
 	}
 	if !r.Enabled {
-		forwardHealth.Store(r.ID, forwardObservation{
-			at:      time.Now(),
-			message: "已手动停用",
-		})
+		stopDisabledForward(ctx, r)
 		return
 	}
 	now := time.Now()
@@ -539,10 +598,10 @@ func runForward(ctx context.Context, r database.PortForward) {
 		hardFailure = true
 	} else {
 		switch {
-		case !forwardAgentReady(r.EntryInstallID, r.EntryIdentity):
+		case !forwardReadyCheckFn(r.EntryInstallID, r.EntryIdentity):
 			err = errors.New("前置 Agent 离线或尚未升级到支持端口转发的版本")
 			hardFailure = true
-		case r.Mode == "wireguard" && !forwardAgentReady(r.PeerInstallID, r.PeerIdentity):
+		case r.Mode == "wireguard" && !forwardReadyCheckFn(r.PeerInstallID, r.PeerIdentity):
 			err = errors.New("落地 Agent 离线或尚未升级到支持端口转发的版本")
 			hardFailure = true
 		default:
@@ -556,9 +615,11 @@ func runForward(ctx context.Context, r database.PortForward) {
 					untouched = r.PeerRemoved
 				}
 				if untouched {
-					result := database.DB.Model(&r).Where("removing = ?", false).Update(field, false)
+					result := database.DB.Model(&database.PortForward{}).
+						Where("id = ? AND removing = ? AND enabled = ? AND revision = ?", r.ID, false, true, r.Revision).
+						Update(field, false)
 					if result.Error != nil || result.RowsAffected != 1 {
-						return nil, errors.New("线路已进入清理阶段")
+						return nil, errors.New("线路状态已变更")
 					}
 					if id == r.EntryInstallID {
 						r.EntryRemoved = false
@@ -566,13 +627,13 @@ func runForward(ctx context.Context, r database.PortForward) {
 						r.PeerRemoved = false
 					}
 				}
-				return sendBoundCommand(c, id, hash, action, p)
+				return forwardSendFn(c, id, hash, action, p)
 			}
 			syncedStatus, err = syncForwardWithFastPath(ctx, r, t, send, prev.activeRev == rev && prev.link != "")
 			if err != nil && forwardNeedsRevisionBump(err) {
 				// Self-heal from agent-side failed/conflict state by advancing revision for next cycle.
 				_ = database.DB.Model(&database.PortForward{}).
-					Where("id = ? AND revision = ? AND removing = ?", r.ID, r.Revision, false).
+					Where("id = ? AND revision = ? AND removing = ? AND enabled = ?", r.ID, r.Revision, false, true).
 					Update("revision", rev+1).Error
 				hardFailure = true
 			}
@@ -580,6 +641,11 @@ func runForward(ctx context.Context, r database.PortForward) {
 	}
 
 	if err == nil {
+		// Fence against concurrent disable/removal while renewal was in flight.
+		var latest database.PortForward
+		if dbErr := database.DB.First(&latest, "id = ?", r.ID).Error; dbErr != nil || latest.Removing || !latest.Enabled || forwardRevision(latest) != rev {
+			return
+		}
 		forwardHealth.Store(r.ID, forwardObservation{
 			at:               now,
 			confirmedAt:      now,
@@ -608,17 +674,26 @@ func runForward(ctx context.Context, r database.PortForward) {
 	forwardHealth.Store(r.ID, obs)
 }
 
-// Each route has at most one command chain in flight. A slow peer cannot stall renewals on unrelated entries.
+var portForwardTickInterval = 10 * time.Second
+
+// Each route and each group has at most one worker in flight. Slow DNS APIs or
+// unresponsive peers cannot stall renewals on unrelated routes.
 func RunPortForwards(ctx context.Context) {
-	ticker := time.NewTicker(10 * time.Second)
+	interval := portForwardTickInterval
+	if interval <= 0 {
+		interval = 10 * time.Second
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	var busy sync.Map
+	var groupBusy sync.Map
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	for {
 		var rows []database.PortForward
 		if database.DB.Find(&rows).Error == nil {
-			for _, r := range rows {
+			for _, row := range rows {
+				r := row
 				if _, ok := busy.LoadOrStore(r.ID, true); ok {
 					continue
 				}
@@ -632,10 +707,11 @@ func RunPortForwards(ctx context.Context) {
 				}()
 			}
 		}
-		reconcileForwardGroups(ctx)
+		dispatchForwardGroupReconciles(ctx, &groupBusy, &workers)
 		select {
 		case <-ctx.Done():
 			return
+		case <-forwardWakeCh:
 		case <-ticker.C:
 		}
 	}

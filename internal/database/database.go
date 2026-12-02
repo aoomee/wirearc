@@ -85,13 +85,17 @@ func loadDBConfigStrictFrom(path string) (DBConfig, error) {
 		}
 		return DBConfig{}, fmt.Errorf("读取数据库配置文件 %s 失败: %w", path, err)
 	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil || raw == nil {
+		return DBConfig{}, fmt.Errorf("数据库配置文件 %s 已损坏或不是有效的 JSON 对象", path)
+	}
 	var cfg DBConfig
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return DBConfig{}, fmt.Errorf("数据库配置文件 %s 已损坏或格式无效: %w", path, err)
 	}
 	cfg.Type = strings.ToLower(strings.TrimSpace(cfg.Type))
 	if cfg.Type == "" {
-		cfg.Type = "sqlite"
+		return DBConfig{}, fmt.Errorf("数据库配置文件 %s 缺少有效的 type 数据库引擎字段", path)
 	}
 	if cfg.Type != "sqlite" && cfg.Type != "postgres" {
 		return DBConfig{}, fmt.Errorf("数据库配置文件 %s 包含不支持的数据库类型 %q", path, cfg.Type)
@@ -111,16 +115,49 @@ func LoadDBConfig() DBConfig {
 	return cfg
 }
 
-// SaveDBConfig 保存数据库配置到文件
+// SaveDBConfig 原子保存数据库配置到文件（写临时文件 + fsync + rename）
 func SaveDBConfig(cfg DBConfig) error {
-	if err := os.MkdirAll("data", os.ModePerm); err != nil {
-		return fmt.Errorf("创建 data 目录失败: %w", err)
+	dir := filepath.Dir(dbConfigPath)
+	if dir == "" || dir == "." {
+		dir = "data"
+	}
+	if err := os.MkdirAll(dir, os.ModePerm); err != nil {
+		return fmt.Errorf("创建配置目录失败: %w", err)
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return fmt.Errorf("序列化配置失败: %w", err)
 	}
-	return os.WriteFile(dbConfigPath, data, 0600)
+	tmp, err := os.CreateTemp(dir, ".dbconfig-*.tmp")
+	if err != nil {
+		return fmt.Errorf("创建临时配置文件失败: %w", err)
+	}
+	tmpName := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}
+	if err := tmp.Chmod(0600); err != nil {
+		cleanup()
+		return fmt.Errorf("设置配置文件权限失败: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		cleanup()
+		return fmt.Errorf("写入临时配置文件失败: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return fmt.Errorf("刷盘临时配置文件失败: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("关闭临时配置文件失败: %w", err)
+	}
+	if err := os.Rename(tmpName, dbConfigPath); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("原子替换配置文件失败: %w", err)
+	}
+	return nil
 }
 
 // GetCurrentDBConfig 获取当前数据库配置 (密码脱敏)
@@ -740,44 +777,49 @@ func SwitchDatabase(cfg DBConfig) error {
 		return fmt.Errorf("打开新数据库失败: %w", err)
 	}
 
-	// 自动迁移表结构
-	if err := autoMigrateAll(newDB); err != nil {
-		return fmt.Errorf("新数据库表结构迁移失败: %w", err)
-	}
-
-	// 初始化默认配置 (使用新的DB)
-	oldDB := DB
-	DB = newDB
-
-	// 初始化默认系统设置到新数据库
-	if err := initDefaultConfigs(); err != nil {
-		DB = oldDB
+	closeNewDB := func() {
 		if sqlDB, closeErr := newDB.DB(); closeErr == nil {
 			_ = sqlDB.Close()
 		}
+	}
+
+	// 自动迁移表结构（全部初始化完成后再原子落盘配置并切换全局连接）
+	if err := autoMigrateAll(newDB); err != nil {
+		closeNewDB()
+		return fmt.Errorf("新数据库表结构迁移失败: %w", err)
+	}
+
+	// 初始化默认系统设置到新数据库（不提前污染全局 DB）
+	if err := initDefaultConfigsWithDB(newDB); err != nil {
+		closeNewDB()
 		return fmt.Errorf("初始化新数据库安全配置失败: %w", err)
 	}
 
-	// PostgreSQL: 切换后主动对齐序列
+	// PostgreSQL: 切换前在新连接上主动对齐序列
 	if strings.EqualFold(cfg.Type, "postgres") {
-		if err := SyncNodeTrafficStatSequence(); err != nil {
+		if err := syncNodeTrafficStatSequenceForDB(newDB); err != nil && logger.Log != nil {
 			logger.Log.Warn("切换后同步 node_traffic_stats 序列失败", "err", err.Error())
 		}
 	}
 
-	// 关闭旧连接
-	if oldDB != nil {
-		if sqlDB, err := oldDB.DB(); err == nil {
-			sqlDB.Close()
-		}
-	}
-
-	// 保存配置
+	// 先原子保存配置，失败时保留旧库持续可用
 	if err := SaveDBConfig(cfg); err != nil {
+		closeNewDB()
 		return fmt.Errorf("保存配置文件失败: %w", err)
 	}
 
-	logger.Log.Info("数据库引擎已切换", "type", cfg.Type)
+	// 发布新连接并关闭旧连接
+	oldDB := DB
+	DB = newDB
+	if oldDB != nil {
+		if sqlDB, err := oldDB.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	}
+
+	if logger.Log != nil {
+		logger.Log.Info("数据库引擎已切换", "type", cfg.Type)
+	}
 	return nil
 }
 
@@ -842,6 +884,7 @@ func migrateSQLiteToTarget(srcDB, dstDB *gorm.DB, batchSize int) error {
 			"wg_pair_nodes",
 			"port_forwards",
 			"forward_groups",
+			"dns_providers",
 			"wg_pairs",
 			"agent_identities",
 			"node_pool",

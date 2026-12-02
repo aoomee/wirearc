@@ -111,7 +111,7 @@ func managedGroupSubscriptionLinks(vis SubscriptionVisibilityConfig, g database.
 			continue
 		}
 		t, err := forwardNodes(db, r)
-		if err != nil || !forwardAgentReady(r.EntryInstallID, r.EntryIdentity) || (r.Mode == "wireguard" && !forwardAgentReady(r.PeerInstallID, r.PeerIdentity)) {
+		if err != nil || !forwardReadyCheckFn(r.EntryInstallID, r.EntryIdentity) || (r.Mode == "wireguard" && !forwardReadyCheckFn(r.PeerInstallID, r.PeerIdentity)) {
 			continue
 		}
 		link := forwardedLink(t, r)
@@ -126,9 +126,11 @@ func managedGroupSubscriptionLinks(vis SubscriptionVisibilityConfig, g database.
 		return nil
 	}
 
-	// DDNS-enabled group exports one clean unified entry domain node pointing to the active IP.
+	// DDNS-enabled group exports one clean unified entry domain node only after
+	// DDNS has confirmed syncing the current domain/provider/TTL/active IP.
 	if g.DDNSEnabled && strings.TrimSpace(g.DDNSDomain) != "" {
-		if g.AllDown {
+		desiredSpec := forwardGroupDDNSSpec(g, g.ActiveIP)
+		if g.AllDown || desiredSpec == "" || g.DDNSSyncedSpec != desiredSpec {
 			return nil
 		}
 		if unified, err := groupUnifiedDDNSLink(peer, g); err == nil {
