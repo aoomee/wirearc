@@ -219,8 +219,8 @@
     border-radius: 0;
     background: #fafbfd;
 }
-.protocol-card > .node-wg-outbound:not([hidden]) {
-    animation: nodeWGPanelReveal 0.24s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+.protocol-card > .node-wg-outbound.is-revealing:not([hidden]) {
+    animation: nodeWGPanelReveal 0.22s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 @keyframes nodeWGPanelReveal {
     from { opacity: 0; filter: blur(4px); transform: translateY(-3px); }
@@ -891,29 +891,33 @@ function renderNodeWGCard() {
     if (showSetup && setupMsg && setupTone) setupStatusEl.dataset.tone = setupTone;
     else delete setupStatusEl.dataset.tone;
     const checkList = setup.querySelector('#nodeWGChecks');
-    checkList.replaceChildren();
     const visibleChecks = showSetup ? failedChecks : [];
+    const checksSig = JSON.stringify(visibleChecks.map(c => [c.label || '', c.detail || '']));
     checkList.hidden = visibleChecks.length === 0;
-    for (const check of visibleChecks) {
-        const item = document.createElement('div'); item.className = 'node-wg-check';
-        const dot = document.createElement('span'); dot.className = 'node-wg-check-dot'; dot.setAttribute('aria-hidden', 'true');
-        const content = document.createElement('div'); content.className = 'node-wg-check-content';
-        const head = document.createElement('div'); head.className = 'node-wg-check-head';
-        const label = document.createElement('strong'); label.textContent = check.label;
-        head.append(label);
-        content.append(head);
-        if (check.detail) { const detail = document.createElement('p'); detail.textContent = check.detail; content.append(detail); }
-        item.append(dot, content);
-        checkList.append(item);
+    if (checkList.dataset.sig !== checksSig) {
+        checkList.dataset.sig = checksSig;
+        checkList.replaceChildren();
+        for (const check of visibleChecks) {
+            const item = document.createElement('div'); item.className = 'node-wg-check';
+            const dot = document.createElement('span'); dot.className = 'node-wg-check-dot'; dot.setAttribute('aria-hidden', 'true');
+            const content = document.createElement('div'); content.className = 'node-wg-check-content';
+            const head = document.createElement('div'); head.className = 'node-wg-check-head';
+            const label = document.createElement('strong'); label.textContent = check.label;
+            head.append(label);
+            content.append(head);
+            if (check.detail) { const detail = document.createElement('p'); detail.textContent = check.detail; content.append(detail); }
+            item.append(dot, content);
+            checkList.append(item);
+        }
     }
 
     const existingToggle = document.getElementById('nodeWGToggle');
     if (!reality || landing) existingToggle?.remove();
 
-    const peerIssuesOpen = document.getElementById('nodeWGPeerIssues')?.open || false;
-    const focusedControl = document.activeElement?.closest('#nodeWGCard') ? document.activeElement.id : '';
-    document.getElementById('nodeWGCard')?.remove();
-    if ((!reality || landing) && !p) return;
+    if ((!reality || landing) && !p) {
+        document.getElementById('nodeWGCard')?.remove();
+        return;
+    }
 
     const blocked = p?.topology_version === 2 && !p.enabled && !p.restore_direct;
     const hasBlockingNotice = !!nodeWGEditor.error && (nodeWGEditor.errorTone === 'error' || nodeWGEditor.errorTone === 'warning' || nodeWGEditor.errorTone === 'progress');
@@ -946,27 +950,43 @@ function renderNodeWGCard() {
         updateNodeWGToggleChip(cardOpen);
     }
 
-    const card = document.createElement('div'); card.id = 'nodeWGCard'; card.className = 'node-wg-outbound';
-    card.hidden = !cardOpen;
-    card.innerHTML = `<div class="node-wg-setup-head">
-            <div class="node-wg-head-left">${reality && !landing ? '' : '<strong>WG 配对清理</strong>'}<span id="nodeWGPairBadge" class="node-wg-badge"></span></div>
-            <div class="node-wg-actions node-wg-head-actions" id="nodeWGCleanupRow"><button type="button" id="nodeWGRetry" class="node-editor-button node-wg-inline-btn">重试原隧道</button><button type="button" id="nodeWGCleanup" class="node-editor-button node-editor-button-danger node-wg-inline-btn" title="停用 WG 并恢复直连">停用 WG</button></div>
-        </div>
-        <div id="nodeWGChoices" class="node-wg-fields">
-            <div><label for="nodeWGMode">出站方式</label><select id="nodeWGMode"><option value="direct">直连</option><option value="wg">经 WG → SS 出站</option></select></div>
-            <div id="nodeWGPeerField"><label for="nodeWGPeer">落地节点</label><select id="nodeWGPeer"></select></div>
-        </div>
-        <div id="nodeWGTopology" class="node-wg-route"></div>
-        <details id="nodeWGPeerIssues" class="node-wg-peer-issues"><summary id="nodeWGPeerIssuesSummary"></summary><ul></ul></details>
-        <p id="nodeWGStatus" role="status" aria-live="polite"></p>
-        <div id="nodeWGCardCred" class="node-wg-card-cred" hidden>
-            <span id="nodeWGCardCredText">独立凭据已绑定</span>
-            <div class="node-wg-card-cred-actions">
-                <button type="button" id="nodeWGCardRotate" class="node-editor-button node-wg-inline-btn">换绑</button>
-                <button type="button" id="nodeWGCardRevoke" class="node-editor-button node-editor-button-danger node-wg-inline-btn">撤销</button>
+    const mountInReality = !!(reality && !landing);
+    let card = document.getElementById('nodeWGCard');
+    const wasVisible = !!(card && !card.hidden);
+    if (!card) {
+        card = document.createElement('div');
+        card.id = 'nodeWGCard';
+        card.className = 'node-wg-outbound';
+        card.innerHTML = `<div class="node-wg-setup-head">
+                <div class="node-wg-head-left"><strong id="nodeWGCleanupTitle">WG 配对清理</strong><span id="nodeWGPairBadge" class="node-wg-badge"></span></div>
+                <div class="node-wg-actions node-wg-head-actions" id="nodeWGCleanupRow"><button type="button" id="nodeWGRetry" class="node-editor-button node-wg-inline-btn">重试原隧道</button><button type="button" id="nodeWGCleanup" class="node-editor-button node-editor-button-danger node-wg-inline-btn" title="停用 WG 并恢复直连">停用 WG</button></div>
             </div>
-        </div>`;
-    if (reality && !landing) reality.appendChild(card); else list.insertAdjacentElement('afterend', card);
+            <div id="nodeWGChoices" class="node-wg-fields">
+                <div><label for="nodeWGMode">出站方式</label><select id="nodeWGMode"><option value="direct">直连</option><option value="wg">经 WG → SS 出站</option></select></div>
+                <div id="nodeWGPeerField"><label for="nodeWGPeer">落地节点</label><select id="nodeWGPeer"></select></div>
+            </div>
+            <div id="nodeWGTopology" class="node-wg-route"></div>
+            <details id="nodeWGPeerIssues" class="node-wg-peer-issues"><summary id="nodeWGPeerIssuesSummary"></summary><ul></ul></details>
+            <p id="nodeWGStatus" role="status" aria-live="polite"></p>
+            <div id="nodeWGCardCred" class="node-wg-card-cred" hidden>
+                <span id="nodeWGCardCredText">独立凭据已绑定</span>
+                <div class="node-wg-card-cred-actions">
+                    <button type="button" id="nodeWGCardRotate" class="node-editor-button node-wg-inline-btn">换绑</button>
+                    <button type="button" id="nodeWGCardRevoke" class="node-editor-button node-editor-button-danger node-wg-inline-btn">撤销</button>
+                </div>
+            </div>`;
+        card.addEventListener('animationend', () => card.classList.remove('is-revealing'));
+    }
+    const mountedRight = mountInReality ? card.parentElement === reality : card.previousElementSibling === list;
+    if (!mountedRight) {
+        if (mountInReality) reality.appendChild(card);
+        else list.insertAdjacentElement('afterend', card);
+    }
+    const cleanupTitle = card.querySelector('#nodeWGCleanupTitle');
+    if (cleanupTitle) cleanupTitle.hidden = mountInReality;
+    card.hidden = !cardOpen;
+    if (!wasVisible && cardOpen) card.classList.add('is-revealing');
+    else if (!cardOpen) card.classList.remove('is-revealing');
 
     card.querySelector('#nodeWGChoices').hidden = !reality || landing;
     const topology = card.querySelector('#nodeWGTopology');
@@ -982,37 +1002,50 @@ function renderNodeWGCard() {
         pairBadge.textContent = (p && nodeWGBlocksOrdinary()) ? (labels[p.status] || '处理中') : (mode.value === 'wg' ? '待推送' : '直连');
         pairBadge.dataset.tone = blocked || p?.status === 'failed' ? 'danger' : p?.status === 'active' ? 'success' : p && p.status !== 'disabled' ? 'progress' : mode.value === 'wg' ? 'progress' : '';
     };
-    issues.open = peerIssuesOpen;
     const unavailable = nodeWGEditor.peers.filter(peer => !peer.ready);
     issues.querySelector('summary').textContent = unavailable.length ? `${unavailable.length} 个落地未就绪` : '暂无可用落地节点';
-    if (!nodeWGEditor.peers.length) {
-        const li = document.createElement('li'); li.textContent = '请先添加落地节点并推送 SS 协议'; issues.querySelector('ul').append(li);
-    }
-    for (const peer of unavailable) {
-        const li = document.createElement('li');
-        const headRow = document.createElement('div');
-        headRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;';
-        const left = document.createElement('span');
-        const name = document.createElement('strong'); name.textContent = peer.name;
-        const pBindStatus = peer.readiness?.binding_status || (peer.readiness?.bound ? 'bound' : 'unbound');
-        const pBadge = document.createElement('span');
-        pBadge.className = 'node-wg-badge';
-        pBadge.style.marginLeft = '6px';
-        pBadge.textContent = pBindStatus === 'bound' ? '已绑定' : (pBindStatus === 'revoked' ? '已撤销' : '未绑定');
-        pBadge.dataset.tone = pBindStatus === 'bound' ? 'success' : (pBindStatus === 'revoked' ? 'danger' : 'warning');
-        left.append(name, pBadge);
-        headRow.append(left);
-        if (pBindStatus !== 'bound') {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'node-editor-button node-wg-inline-btn';
-            btn.textContent = pBindStatus === 'revoked' ? '换绑落地' : '绑定落地';
-            btn.onclick = () => issueNodeWGEnrollment(peer.uuid, pBindStatus === 'revoked', peer.name || '落地节点');
-            headRow.append(btn);
+    const issuesListEl = issues.querySelector('ul');
+    const issuesSig = JSON.stringify([
+        nodeWGEditor.peers.length === 0,
+        unavailable.map(peer => [
+            peer.uuid,
+            peer.name,
+            peer.readiness?.binding_status || (peer.readiness?.bound ? 'bound' : 'unbound'),
+            (peer.readiness?.checks || []).filter(c => !c.ready).map(c => c.detail || '')
+        ])
+    ]);
+    if (issuesListEl.dataset.sig !== issuesSig) {
+        issuesListEl.dataset.sig = issuesSig;
+        issuesListEl.replaceChildren();
+        if (!nodeWGEditor.peers.length) {
+            const li = document.createElement('li'); li.textContent = '请先添加落地节点并推送 SS 协议'; issuesListEl.append(li);
         }
-        li.append(headRow);
-        const failures = peer.readiness?.checks?.filter(check => !check.ready) || [];
-        const detail = document.createElement('p'); detail.textContent = failures.length ? failures.map(check => check.detail).join(' ') : '请检查 SS 协议与 Agent 在线状态'; li.append(detail); issues.querySelector('ul').append(li);
+        for (const peer of unavailable) {
+            const li = document.createElement('li');
+            const headRow = document.createElement('div');
+            headRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;';
+            const left = document.createElement('span');
+            const name = document.createElement('strong'); name.textContent = peer.name;
+            const pBindStatus = peer.readiness?.binding_status || (peer.readiness?.bound ? 'bound' : 'unbound');
+            const pBadge = document.createElement('span');
+            pBadge.className = 'node-wg-badge';
+            pBadge.style.marginLeft = '6px';
+            pBadge.textContent = pBindStatus === 'bound' ? '已绑定' : (pBindStatus === 'revoked' ? '已撤销' : '未绑定');
+            pBadge.dataset.tone = pBindStatus === 'bound' ? 'success' : (pBindStatus === 'revoked' ? 'danger' : 'warning');
+            left.append(name, pBadge);
+            headRow.append(left);
+            if (pBindStatus !== 'bound') {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'node-editor-button node-wg-inline-btn';
+                btn.textContent = pBindStatus === 'revoked' ? '换绑落地' : '绑定落地';
+                btn.onclick = () => issueNodeWGEnrollment(peer.uuid, pBindStatus === 'revoked', peer.name || '落地节点');
+                headRow.append(btn);
+            }
+            li.append(headRow);
+            const failures = peer.readiness?.checks?.filter(check => !check.ready) || [];
+            const detail = document.createElement('p'); detail.textContent = failures.length ? failures.map(check => check.detail).join(' ') : '请检查 SS 协议与 Agent 在线状态'; li.append(detail); issuesListEl.append(li);
+        }
     }
 
     mode.value = nodeWGEditor.mode || 'direct';
@@ -1035,17 +1068,25 @@ function renderNodeWGCard() {
         renderNodeWGStatusOnly();
     };
 
-    const placeholder = document.createElement('option'); placeholder.value = ''; placeholder.textContent = '选择落地节点'; select.append(placeholder);
+    const optSpec = [['', '选择落地节点', false]];
     for (const peer of nodeWGEditor.peers) {
         const reason = peer.readiness?.checks?.find(check => !check.ready)?.label;
-        const option = document.createElement('option');
-        option.value = peer.uuid;
-        option.textContent = peer.name + (peer.ready ? '' : `（${reason || '未就绪'}）`);
-        option.disabled = !peer.ready;
-        select.append(option);
+        optSpec.push([peer.uuid, peer.name + (peer.ready ? '' : `（${reason || '未就绪'}）`), !peer.ready]);
     }
-    if (nodeWGEditor.peer && !Array.from(select.options).some(o => o.value === nodeWGEditor.peer)) {
-        const option = document.createElement('option'); option.value = nodeWGEditor.peer; option.textContent = nodeWGEditor.peer + '（需重新检查）'; select.append(option);
+    if (nodeWGEditor.peer && !optSpec.some(([v]) => v === nodeWGEditor.peer)) {
+        optSpec.push([nodeWGEditor.peer, nodeWGEditor.peer + '（需重新检查）', false]);
+    }
+    const peerOptSig = JSON.stringify(optSpec);
+    if (select.dataset.sig !== peerOptSig) {
+        select.dataset.sig = peerOptSig;
+        select.replaceChildren();
+        for (const [val, labelText, dis] of optSpec) {
+            const option = document.createElement('option');
+            option.value = val;
+            option.textContent = labelText;
+            option.disabled = dis;
+            select.append(option);
+        }
     }
     select.value = nodeWGEditor.peer || '';
     syncPeerVisibility();
@@ -1076,7 +1117,6 @@ function renderNodeWGCard() {
         if (cardRotate) cardRotate.onclick = () => issueNodeWGEnrollment(nodeWGEditor.uuid, true, '当前节点');
         if (cardRevoke) cardRevoke.onclick = () => revokeNodeWGIdentity(nodeWGEditor.uuid, '当前节点');
     }
-    if (focusedControl && cardOpen) card.querySelector('#'+focusedControl)?.focus({preventScroll:true});
 }
 function renderNodeWGStatusOnly() {
     const statusEl = document.getElementById('nodeWGStatus');

@@ -824,6 +824,8 @@
     let timer = null;
     let loading = false;
     let loadedOnce = false;
+    let lastGroupsSig = '';
+    let lastRoutesSig = '';
     const openAddMemberFor = new Set();
 
     function setMsg(text, tone = '') {
@@ -836,6 +838,9 @@
 
     function setOptions(selectEl, items, emptyText) {
         if (!selectEl) return;
+        const sig = items.length ? JSON.stringify(items) : ('empty:' + (emptyText || ''));
+        if (selectEl.dataset.optSig === sig && selectEl.disabled === (!items.length)) return;
+        selectEl.dataset.optSig = sig;
         const old = selectEl.value;
         if (!items.length) {
             selectEl.replaceChildren(new Option(emptyText || '暂无可选节点', ''));
@@ -1016,9 +1021,13 @@
         syncGroupFormVisibility();
     }
 
-    function renderGroups() {
+    function renderGroups(force = false) {
         const wrap = el('pfGroupsList');
         if (!wrap) return;
+        const entryNodes = nodes.filter(n => n.role === 1);
+        const sig = JSON.stringify([groups, entryNodes.map(n => [n.uuid, n.name, n.binding_status]), Array.from(openAddMemberFor).sort()]);
+        if (!force && sig === lastGroupsSig) return;
+        lastGroupsSig = sig;
         if (!groups.length) {
             renderCentered(wrap, '暂无调度组', {
                 actionText: '+ 新建调度组',
@@ -1026,7 +1035,6 @@
             });
             return;
         }
-        const entryNodes = nodes.filter(n => n.role === 1);
         const cards = groups.map(g => {
             const card = document.createElement('div');
             card.className = 'pf-group-card';
@@ -1337,10 +1345,13 @@
         wrap.replaceChildren(...cards);
     }
 
-    function renderStandaloneRoutes() {
+    function renderStandaloneRoutes(force = false) {
         const rowsEl = el('pfRows');
         if (!rowsEl) return;
         const standalone = routes.filter(r => !r.group_id);
+        const sig = JSON.stringify([standalone, nodes.map(n => [n.uuid, n.name])]);
+        if (!force && sig === lastRoutesSig) return;
+        lastRoutesSig = sig;
         if (!standalone.length) {
             renderCentered(rowsEl, '暂无单条转发', {
                 actionText: '+ 添加转发',
@@ -1404,12 +1415,18 @@
         }));
     }
 
-    async function refresh(showLoading = false) {
+    async function refresh(showLoading = false, opts = {}) {
+        const { manual = false, isPoll = false } = opts;
         if (loading) return;
+        if (isPoll && (openAddMemberFor.size > 0 || el('pfGroupsList')?.contains(document.activeElement) || el('pfRows')?.contains(document.activeElement))) {
+            return;
+        }
         loading = true;
         const refreshBtn = el('pfRefresh');
-        if (refreshBtn) refreshBtn.disabled = true;
+        if (manual && refreshBtn) refreshBtn.disabled = true;
         if (showLoading && !loadedOnce) {
+            lastGroupsSig = '';
+            lastRoutesSig = '';
             renderCentered(el('pfGroupsList'), '加载中…', { showSpinner: true });
             renderCentered(el('pfRows'), '加载中…', { showSpinner: true });
         }
@@ -1435,12 +1452,14 @@
         } catch (err) {
             setMsg(err.message || '读取中转配置失败', 'error');
             if (!loadedOnce) {
+                lastGroupsSig = '';
+                lastRoutesSig = '';
                 renderCentered(el('pfGroupsList'), '加载失败，请刷新重试');
                 renderCentered(el('pfRows'), '加载失败，请刷新重试');
             }
         } finally {
             loading = false;
-            if (refreshBtn) refreshBtn.disabled = false;
+            if (manual && refreshBtn) refreshBtn.disabled = false;
         }
     }
 
@@ -1454,7 +1473,7 @@
         modal.setAttribute('aria-hidden', 'false');
         refresh(true);
         clearInterval(timer);
-        timer = setInterval(() => refresh(false), 5000);
+        timer = setInterval(() => refresh(false, { isPoll: true }), 5000);
     }
 
     function closeModal() {
@@ -1466,7 +1485,7 @@
 
     el('pfOpen')?.addEventListener('click', openModal);
     el('pfClose')?.addEventListener('click', closeModal);
-    el('pfRefresh')?.addEventListener('click', () => refresh(false));
+    el('pfRefresh')?.addEventListener('click', () => refresh(false, { manual: true }));
     el('pfTabGroups')?.addEventListener('click', () => switchTab('groups'));
     el('pfTabRoutes')?.addEventListener('click', () => switchTab('routes'));
     el('pfNewBtn')?.addEventListener('click', () => {

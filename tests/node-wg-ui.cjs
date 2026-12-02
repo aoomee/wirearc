@@ -220,9 +220,12 @@ const makeNode=(uuid,landing=false)=>({uuid,name:uuid==='a'?'入口 A':'落地 B
    assert.equal(await page.locator('#nodeWGCleanup').isVisible(),true);
    await push();assert.equal(requests.length,3);assert.equal(ordinary.length,3);
    await page.locator('#nodeWGPeer').selectOption('c');await page.locator('#nodeWGMode').selectOption('direct');
+   await page.evaluate(()=>{window.__wgCardRef=document.getElementById('nodeWGCard');window.__wgCardRef.classList.remove('is-revealing');});
    const pollRequest=await page.evaluate(()=>nodeWGEditor.request);
    pair={...pair,status:'active',phase:'active'};
    await page.waitForFunction(n=>nodeWGEditor.request>n && nodeWGEditor.pair.status==='active',pollRequest);
+   assert.equal(await page.evaluate(()=>document.getElementById('nodeWGCard')===window.__wgCardRef),true,'poll must reuse #nodeWGCard in place without DOM teardown flicker');
+   assert.equal(await page.evaluate(()=>document.getElementById('nodeWGCard').classList.contains('is-revealing')),false,'poll must not replay reveal animation on already-visible #nodeWGCard');
    assert.equal(await page.locator('#nodeWGPeer').inputValue(),'c');assert.equal(await page.locator('#nodeWGMode').inputValue(),'direct');
    await selectWG('b');
 
