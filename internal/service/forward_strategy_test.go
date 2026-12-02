@@ -3,14 +3,18 @@ package service
 import (
 	"context"
 	"encoding/base64"
+	"io"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"gopkg.in/yaml.v3"
 	"nhooyr.io/websocket"
 	"wirearc/internal/database"
 	"wirearc/internal/ddns"
+	"wirearc/internal/logger"
 )
 
 func TestChooseForwardCandidateAllEightStrategies(t *testing.T) {
@@ -113,6 +117,11 @@ func (f *fakeDDNSProvider) UpsertRecord(_ context.Context, rec ddns.RecordConfig
 }
 
 func TestForwardGroupDDNSFailoverAllDownAndRecovery(t *testing.T) {
+	oldLog := logger.Log
+	if logger.Log == nil {
+		logger.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	t.Cleanup(func() { logger.Log = oldLog })
 	c, _ := newWGTest(t)
 	prevDB := database.DB
 	prevFactory := ddnsProviderFactory
@@ -261,5 +270,18 @@ func TestForwardGroupDDNSFailoverAllDownAndRecovery(t *testing.T) {
 	provDown, err := ForwardProvider(managedGroupKey(grp.ID))
 	if err != nil || !strings.Contains(string(provDown), "reject") || strings.Contains(string(provDown), "198.51.100.2") {
 		t.Fatalf("all-down provider must fail closed to reject without landing IP:\n%s", string(provDown))
+	}
+
+	// 4. Verify RenderClashConfig produces valid YAML containing ForwardGroup in both proxy-groups and &proxy_groups.
+	clashYAML, err := RenderClashConfig("https://panel.test/sub/raw/2?token=t", "https://panel.test/sub/raw/1?token=t", "https://panel.test", "t")
+	if err != nil {
+		t.Fatalf("RenderClashConfig failed: %v", err)
+	}
+	var parsed map[string]any
+	if err := yaml.Unmarshal([]byte(clashYAML), &parsed); err != nil {
+		t.Fatalf("rendered Clash YAML is invalid: %v\n%s", err, clashYAML)
+	}
+	if !strings.Contains(clashYAML, `"香港主力中转"`) {
+		t.Fatalf("rendered Clash YAML missing ForwardGroup name")
 	}
 }

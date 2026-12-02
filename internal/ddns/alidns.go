@@ -108,12 +108,6 @@ func (p *alidnsProvider) UpsertRecord(ctx context.Context, rec RecordConfig, ip 
 	}
 	root, sub := splitDomain(rec.Domain)
 	ttl := rec.TTL
-	if ttl < 600 {
-		ttl = 600 // AliDNS free tier minimum TTL is 600s; enterprise tiers allow lower if configured.
-	}
-	if rec.TTL >= 60 && rec.TTL < 600 {
-		ttl = rec.TTL
-	}
 
 	var listResp struct {
 		DomainRecords struct {

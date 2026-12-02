@@ -202,15 +202,21 @@ func UpdateForwardGroup(req ForwardGroupRequest) (database.ForwardGroup, error) 
 		}
 		cur.QuotaRelayPercent = req.QuotaRelayPercent
 		cur.CooldownSec = req.CooldownSec
+		providerChanged := cur.DDNSProvider != req.DDNSProvider
 		cur.DDNSEnabled = req.DDNSEnabled
 		cur.DDNSProvider = req.DDNSProvider
 		cur.DDNSDomain = req.DDNSDomain
 		cur.DDNSTTL = req.DDNSTTL
-		if strings.TrimSpace(req.DDNSKeyID) != "" {
+		if providerChanged {
 			cur.DDNSKeyID = strings.TrimSpace(req.DDNSKeyID)
-		}
-		if strings.TrimSpace(req.DDNSKeySecret) != "" {
 			cur.DDNSKeySecret = strings.TrimSpace(req.DDNSKeySecret)
+		} else {
+			if strings.TrimSpace(req.DDNSKeyID) != "" {
+				cur.DDNSKeyID = strings.TrimSpace(req.DDNSKeyID)
+			}
+			if strings.TrimSpace(req.DDNSKeySecret) != "" {
+				cur.DDNSKeySecret = strings.TrimSpace(req.DDNSKeySecret)
+			}
 		}
 		cur.LastDDNSError = ""
 		if err := tx.Save(&cur).Error; err != nil {
