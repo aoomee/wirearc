@@ -21,10 +21,12 @@ func apiForwards(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		type option struct {
-			UUID      string   `json:"uuid"`
-			Name      string   `json:"name"`
-			Role      int      `json:"role"`
-			Protocols []string `json:"protocols"`
+			UUID          string   `json:"uuid"`
+			Name          string   `json:"name"`
+			Role          int      `json:"role"`
+			IPV4          string   `json:"ipv4,omitempty"`
+			Protocols     []string `json:"protocols"`
+			BindingStatus string   `json:"binding_status,omitempty"`
 		}
 		var nodes []database.NodePool
 		if database.DB.Where("routing_type IN ?", []int{1, 2}).Order("sort_index,name").Find(&nodes).Error != nil {
@@ -33,7 +35,13 @@ func apiForwards(w http.ResponseWriter, r *http.Request) {
 		}
 		var options []option
 		for _, n := range nodes {
-			o := option{UUID: n.UUID, Name: n.Name, Role: n.RoutingType}
+			o := option{
+				UUID:          n.UUID,
+				Name:          n.Name,
+				Role:          n.RoutingType,
+				IPV4:          n.IPV4,
+				BindingStatus: service.AgentBindingStatusWithDB(database.DB, n.UUID, n.InstallID),
+			}
 			for proto, link := range n.Links {
 				if strings.HasPrefix(link, "vless://") {
 					o.Protocols = append(o.Protocols, proto)

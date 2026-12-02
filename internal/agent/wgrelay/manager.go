@@ -242,7 +242,7 @@ func (m *Manager) Execute(ctx context.Context, action string, raw json.RawMessag
 		// kernel interface; the panel coordinator owns bounded retries and
 		// explicit wg-remove on persistent failures.
 		preserveOnTimeout := (r.Config.Topology == "reality_ss_v2" || r.Config.Topology == TransparentTopology) && (prevPhase == "configured" || prevPhase == "verified" || prevPhase == "active")
-		wasVerified := r.Config.Topology == "reality_ss_v2" && (prevPhase == "verified" || prevPhase == "active")
+		wasVerified := (r.Config.Topology == "reality_ss_v2" || r.Config.Topology == TransparentTopology) && (prevPhase == "verified" || prevPhase == "active")
 		if !wasVerified {
 			r.Phase = "verifying"
 			r.LastAction = action

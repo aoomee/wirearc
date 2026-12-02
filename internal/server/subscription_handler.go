@@ -59,6 +59,10 @@ func apiSubClash(w http.ResponseWriter, r *http.Request) {
 	yamlContent, err := service.RenderClashConfig(relayURL, exitURL, baseURL, token)
 	if err != nil {
 		logger.Log.Error("生成 Clash 订阅模板失败", "error", err, "ip", clientIP, "path", reqPath)
+		if errors.Is(err, service.ErrSubscriptionVisibilityConfig) {
+			http.Error(w, "订阅显隐配置不可用", http.StatusServiceUnavailable)
+			return
+		}
 		http.Error(w, "模板生成失败", http.StatusInternalServerError)
 		return
 	}

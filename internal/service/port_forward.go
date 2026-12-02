@@ -20,6 +20,14 @@ import (
 	"wirearc/internal/database"
 )
 
+const (
+	// Disjoint from WGPair's UDP port ranges (20000..39999 & 40000..59999).
+	forwardWGPortBase       = 60000
+	forwardMaxSlots         = 5000
+	forwardFailureThreshold = 2
+	forwardFreshnessTTL     = 45 * time.Second
+)
+
 type ForwardRequest struct {
 	EntryUUID string `json:"entry_uuid"`
 	PeerUUID  string `json:"peer_uuid"`
@@ -33,6 +41,13 @@ type forwardTarget struct {
 	link                        *url.URL
 	port                        int
 	entryIdentity, peerIdentity string
+}
+
+func forwardRevision(r database.PortForward) uint64 {
+	if r.Revision == 0 {
+		return 1
+	}
+	return r.Revision
 }
 
 func forwardingLink(n database.NodePool, protocol string) (*url.URL, int, error) {
@@ -54,6 +69,31 @@ func forwardingLink(n database.NodePool, protocol string) (*url.URL, int, error)
 		return nil, 0, errors.New("此 VLESS 传输不支持 TCP 透传")
 	}
 	return u, port, nil
+}
+
+func entryPortConflict(db *gorm.DB, entry database.NodePool, port int) error {
+	for proto, raw := range entry.Links {
+		if strings.TrimSpace(raw) == "" || contains(entry.DisabledLinks, proto) {
+			continue
+		}
+		if lp := entry.LinkPorts[proto]; lp == port {
+			return fmt.Errorf("前置端口 %d 已被本机 %s 协议占用", port, strings.ToUpper(proto))
+		}
+		if u, err := url.Parse(raw); err == nil {
+			if parsed, err := strconv.Atoi(u.Port()); err == nil && parsed == port {
+				return fmt.Errorf("前置端口 %d 已被本机 %s 协议占用", port, strings.ToUpper(proto))
+			}
+		}
+	}
+	if db != nil && db.Migrator().HasTable(&database.WGPair{}) {
+		var wgCount int64
+		if err := db.Model(&database.WGPair{}).
+			Where("entry_uuid = ? AND entry_port = ? AND NOT (status = ? AND restore_direct = ?)", entry.UUID, port, "disabled", true).
+			Count(&wgCount).Error; err == nil && wgCount > 0 {
+			return fmt.Errorf("前置端口 %d 已被现有 WG 配对占用", port)
+		}
+	}
+	return nil
 }
 
 func forwardNodes(db *gorm.DB, r database.PortForward) (t forwardTarget, err error) {
@@ -93,13 +133,26 @@ func CreateForward(q ForwardRequest) error {
 	if q.EntryPort < 1 || q.EntryPort > 65535 || (q.Mode != "public" && q.Mode != "wireguard") || q.Protocol == "" {
 		return errors.New("端口、协议或传输方式无效")
 	}
-	unlock := WGAcquireNodeLocks()
+	unlock := WGAcquireNodeLocks(q.EntryUUID, q.PeerUUID)
 	defer unlock()
 	return database.DB.Transaction(func(tx *gorm.DB) error {
 		id := uuid.New()
-		r := database.PortForward{EntryRemoved: true, PeerRemoved: true, ID: strings.ReplaceAll(id.String(), "-", ""), EntryUUID: q.EntryUUID, PeerUUID: q.PeerUUID, EntryPort: q.EntryPort, Mode: q.Mode, Protocol: q.Protocol}
+		r := database.PortForward{
+			EntryRemoved: true,
+			PeerRemoved:  true,
+			Revision:     1,
+			ID:           strings.ReplaceAll(id.String(), "-", ""),
+			EntryUUID:    q.EntryUUID,
+			PeerUUID:     q.PeerUUID,
+			EntryPort:    q.EntryPort,
+			Mode:         q.Mode,
+			Protocol:     q.Protocol,
+		}
 		t, err := forwardNodes(tx, r)
 		if err != nil {
+			return err
+		}
+		if err := entryPortConflict(tx, t.entry, q.EntryPort); err != nil {
 			return err
 		}
 		r.EntryInstallID = t.entry.InstallID
@@ -115,16 +168,16 @@ func CreateForward(q ForwardRequest) error {
 			for _, v := range used {
 				slots[v] = true
 			}
-			first := int(id[0])<<6 | int(id[1])>>2
-			for i := 0; i < 16384; i++ {
-				slot := (first + i) % 16384
+			first := (int(id[0])<<8 | int(id[1])) % forwardMaxSlots
+			for i := 0; i < forwardMaxSlots; i++ {
+				slot := (first + i) % forwardMaxSlots
 				if !slots[slot] {
 					r.Slot = &slot
 					break
 				}
 			}
 			if r.Slot == nil {
-				return errors.New("没有可分配的 WG 地址")
+				return errors.New("没有可分配的 WG 端口与隧道地址")
 			}
 		}
 		if err = tx.Create(&r).Error; err != nil {
@@ -135,16 +188,33 @@ func CreateForward(q ForwardRequest) error {
 }
 
 type forwardObservation struct {
-	at            time.Time
-	message, link string
+	at               time.Time
+	confirmedAt      time.Time
+	message, link    string
+	activeRev        uint64
+	consecutiveFails int
 }
 
 var forwardHealth sync.Map // id -> forwardObservation; a process restart requires fresh confirmation.
+
 func forwardPayloads(r database.PortForward, t forwardTarget) (a, b wgrelay.Payload) {
 	slot := *r.Slot
 	host := slot * 2
+	rev := forwardRevision(r)
+	port := forwardWGPortBase + (slot % forwardMaxSlots)
 	addr := func(i int) string { return fmt.Sprintf("10.210.%d.%d/32", i>>8, i&255) }
-	a = wgrelay.Payload{PairID: r.ID, Revision: 1, Topology: wgrelay.TransparentTopology, Role: "entry", EntryPort: r.EntryPort, TargetPort: t.port, LocalAddress: addr(host), PeerAddress: addr(host + 1), ListenPort: 36000 + slot, PeerPort: 36000 + slot}
+	a = wgrelay.Payload{
+		PairID:       r.ID,
+		Revision:     rev,
+		Topology:     wgrelay.TransparentTopology,
+		Role:         "entry",
+		EntryPort:    r.EntryPort,
+		TargetPort:   t.port,
+		LocalAddress: addr(host),
+		PeerAddress:  addr(host + 1),
+		ListenPort:   port,
+		PeerPort:     port,
+	}
 	b = a
 	b.Role = "landing"
 	b.LocalAddress, b.PeerAddress = a.PeerAddress, a.LocalAddress
@@ -154,23 +224,70 @@ func forwardPayloads(r database.PortForward, t forwardTarget) (a, b wgrelay.Payl
 
 type forwardSender func(context.Context, string, string, string, interface{}) (json.RawMessage, error)
 
+type forwardCmdError struct {
+	action string
+	cause  error
+}
+
+func (e *forwardCmdError) Error() string {
+	return fmt.Sprintf("%s 未确认，请检查 Agent 版本、连通性和端口", e.action)
+}
+func (e *forwardCmdError) Unwrap() error { return e.cause }
+
+func forwardErrText(err error) string {
+	var parts []string
+	for cur := err; cur != nil; cur = errors.Unwrap(cur) {
+		parts = append(parts, strings.ToLower(cur.Error()))
+	}
+	return strings.Join(parts, " ")
+}
+
+func forwardNeedsRevisionBump(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := forwardErrText(err)
+	return strings.Contains(msg, "newer prepare revision") ||
+		strings.Contains(msg, "revision conflict") ||
+		strings.Contains(msg, "stale")
+}
+
+func forwardNeedsFullSetup(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := forwardErrText(err)
+	return strings.Contains(msg, "prepared first") ||
+		strings.Contains(msg, "not configured") ||
+		strings.Contains(msg, "verified before activation") ||
+		strings.Contains(msg, "newer prepare revision")
+}
+
 func forwardCommand(ctx context.Context, send forwardSender, id, identity, action string, p wgrelay.Payload) (wgrelay.Status, error) {
 	var s wgrelay.Status
 	data, err := send(ctx, id, identity, "wg-forward-"+action, p)
-	if err != nil || json.Unmarshal(data, &s) != nil || s.PairID != p.PairID || s.Revision != p.Revision {
-		return s, fmt.Errorf("%s 未确认，请检查 Agent 版本、连通性和端口", action)
+	if err != nil {
+		return s, &forwardCmdError{action: action, cause: err}
+	}
+	if json.Unmarshal(data, &s) != nil || s.PairID != p.PairID || s.Revision != p.Revision {
+		return s, &forwardCmdError{action: action, cause: errors.New("invalid agent status reply")}
 	}
 	return s, nil
 }
 
 func syncForward(ctx context.Context, r database.PortForward, t forwardTarget, send forwardSender) error {
+	return syncForwardWithFastPath(ctx, r, t, send, false)
+}
+
+func syncForwardWithFastPath(ctx context.Context, r database.PortForward, t forwardTarget, send forwardSender, alreadyActive bool) error {
 	entry := func(action string, p wgrelay.Payload) (wgrelay.Status, error) {
 		return forwardCommand(ctx, send, r.EntryInstallID, r.EntryIdentity, action, p)
 	}
 	peer := func(action string, p wgrelay.Payload) (wgrelay.Status, error) {
 		return forwardCommand(ctx, send, r.PeerInstallID, r.PeerIdentity, action, p)
 	}
-	ref := wgrelay.Payload{PairID: r.ID, Revision: 1}
+	rev := forwardRevision(r)
+	ref := wgrelay.Payload{PairID: r.ID, Revision: rev}
 	var status wgrelay.Status
 	var err error
 	if r.Mode == "public" {
@@ -181,6 +298,18 @@ func syncForward(ctx context.Context, r database.PortForward, t forwardTarget, s
 	} else {
 		if r.Slot == nil {
 			return errors.New("缺少 WG 隧道地址")
+		}
+		// Fast-path renewal for an already active WG route: only verify & renew lease (2 RPCs instead of 6).
+		if alreadyActive {
+			if _, e := entry("verify", ref); e == nil {
+				if st, e2 := entry("activate", ref); e2 == nil && st.Phase == "active" && st.ProxyListening && st.TargetTCPVerified {
+					return nil
+				} else if e2 != nil && !forwardNeedsFullSetup(e2) {
+					return e2
+				}
+			} else if !forwardNeedsFullSetup(e) {
+				return e
+			}
 		}
 		a, b := forwardPayloads(r, t)
 		pa, pb := a, b
@@ -228,8 +357,9 @@ func RequestForwardRemoval(id string) error {
 	forwardHealth.Delete(id)
 	return nil
 }
+
 func removeForward(ctx context.Context, r database.PortForward) {
-	ref := wgrelay.Payload{PairID: r.ID, Revision: 2}
+	ref := wgrelay.Payload{PairID: r.ID, Revision: forwardRevision(r) + 1}
 	remove := func(id, action, field string) bool {
 		s, err := forwardCommand(ctx, sendBoundCommand, id, "", action, ref)
 		return err == nil && s.Phase == "removed" && database.DB.Model(&r).Update(field, true).Error == nil
@@ -253,19 +383,72 @@ func forwardedLink(t forwardTarget, r database.PortForward) string {
 	return u.String()
 }
 
+// PortForwardNodeInUse reports whether nodeUUID participates in any port-forward route.
+func PortForwardNodeInUse(nodeUUID string) bool {
+	nodeUUID = strings.TrimSpace(nodeUUID)
+	if nodeUUID == "" || database.DB == nil || !database.DB.Migrator().HasTable(&database.PortForward{}) {
+		return false
+	}
+	var count int64
+	if err := database.DB.Model(&database.PortForward{}).Where("entry_uuid = ? OR peer_uuid = ?", nodeUUID, nodeUUID).Count(&count).Error; err != nil {
+		return true
+	}
+	return count > 0
+}
+
+// TriggerPortForwardQuotaStop immediately withdraws subscriptions and stops entry
+// forwarding for routes touching a quota-exceeded node without mutating landing VLESS links.
+func TriggerPortForwardQuotaStop(nodeUUID string) {
+	nodeUUID = strings.TrimSpace(nodeUUID)
+	if nodeUUID == "" || database.DB == nil || !database.DB.Migrator().HasTable(&database.PortForward{}) {
+		return
+	}
+	var rows []database.PortForward
+	if err := database.DB.Where("entry_uuid = ? OR peer_uuid = ?", nodeUUID, nodeUUID).Find(&rows).Error; err != nil {
+		return
+	}
+	for _, r := range rows {
+		forwardHealth.Store(r.ID, forwardObservation{
+			at:      time.Now(),
+			message: "节点已触发流量阈值停机，已暂停转发",
+		})
+		if r.Mode == "public" && !r.EntryRemoved && forwardAgentReady(r.EntryInstallID, r.EntryIdentity) {
+			route := r
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+				defer cancel()
+				ref := wgrelay.Payload{PairID: route.ID, Revision: forwardRevision(route) + 1}
+				_, _ = forwardCommand(ctx, sendBoundCommand, route.EntryInstallID, route.EntryIdentity, "stop", ref)
+			}()
+		}
+	}
+}
+
 func runForward(ctx context.Context, r database.PortForward) {
 	if r.Removing {
 		forwardHealth.Delete(r.ID)
 		removeForward(ctx, r)
 		return
 	}
+	now := time.Now()
+	var prev forwardObservation
+	if v, ok := forwardHealth.Load(r.ID); ok {
+		prev = v.(forwardObservation)
+	}
+	rev := forwardRevision(r)
+
 	t, err := forwardNodes(database.DB, r)
-	if err == nil {
+	hardFailure := false
+	if err != nil {
+		hardFailure = true
+	} else {
 		switch {
 		case !forwardAgentReady(r.EntryInstallID, r.EntryIdentity):
 			err = errors.New("前置 Agent 离线或尚未升级到支持端口转发的版本")
+			hardFailure = true
 		case r.Mode == "wireguard" && !forwardAgentReady(r.PeerInstallID, r.PeerIdentity):
 			err = errors.New("落地 Agent 离线或尚未升级到支持端口转发的版本")
+			hardFailure = true
 		default:
 			// Mark each attempted side before sending a command. Even a lost reply may
 			// have installed resources. Never require cleanup of an untouched endpoint.
@@ -289,14 +472,38 @@ func runForward(ctx context.Context, r database.PortForward) {
 				}
 				return sendBoundCommand(c, id, hash, action, p)
 			}
-			err = syncForward(ctx, r, t, send)
+			err = syncForwardWithFastPath(ctx, r, t, send, prev.activeRev == rev && prev.link != "")
+			if err != nil && forwardNeedsRevisionBump(err) {
+				// Self-heal from agent-side failed/conflict state by advancing revision for next cycle.
+				_ = database.DB.Model(&database.PortForward{}).
+					Where("id = ? AND revision = ? AND removing = ?", r.ID, r.Revision, false).
+					Update("revision", rev+1).Error
+				hardFailure = true
+			}
 		}
 	}
-	obs := forwardObservation{at: time.Now()}
-	if err != nil {
-		obs.message = err.Error()
-	} else {
-		obs.link = wgHash(forwardedLink(t, r))
+
+	if err == nil {
+		forwardHealth.Store(r.ID, forwardObservation{
+			at:               now,
+			confirmedAt:      now,
+			link:             wgHash(forwardedLink(t, r)),
+			activeRev:        rev,
+			consecutiveFails: 0,
+		})
+		return
+	}
+
+	obs := forwardObservation{
+		at:               now,
+		message:          err.Error(),
+		consecutiveFails: prev.consecutiveFails + 1,
+	}
+	// Debounce single transient probe blips while keeping strict fail-closed on hard errors or TTL expiry.
+	if !hardFailure && prev.link != "" && !prev.confirmedAt.IsZero() && now.Sub(prev.confirmedAt) < forwardFreshnessTTL && obs.consecutiveFails < forwardFailureThreshold {
+		obs.confirmedAt = prev.confirmedAt
+		obs.link = prev.link
+		obs.activeRev = prev.activeRev
 	}
 	forwardHealth.Store(r.ID, obs)
 }
@@ -336,6 +543,7 @@ func RunPortForwards(ctx context.Context) {
 type ForwardView struct {
 	database.PortForward
 	Status   string `json:"status"`
+	Healthy  bool   `json:"healthy"`
 	WGPort   int    `json:"wg_port,omitempty"`
 	WGTarget string `json:"wg_target,omitempty"`
 }
@@ -357,12 +565,14 @@ func ForwardList() ([]ForwardView, error) {
 			obs := value.(forwardObservation)
 			if obs.message != "" {
 				v.Status = obs.message
-			} else if time.Since(obs.at) < 45*time.Second {
+			} else if !obs.confirmedAt.IsZero() && time.Since(obs.confirmedAt) < forwardFreshnessTTL {
 				v.Status = "TCP 可达"
+				v.Healthy = true
 			}
 		}
 		if r.Removing {
 			v.Status = "等待 Agent 清理"
+			v.Healthy = false
 		}
 		out = append(out, v)
 	}
@@ -390,7 +600,7 @@ func forwardSubscriptions(vis SubscriptionVisibilityConfig) []forwardSubEntry {
 			continue
 		}
 		obs := v.(forwardObservation)
-		if obs.link == "" || time.Since(obs.at) > 45*time.Second || !vis.ShouldIncludeNodeInClashSub(r.EntryUUID) || !vis.ShouldIncludeNodeInClashSub(r.PeerUUID) {
+		if obs.link == "" || obs.confirmedAt.IsZero() || time.Since(obs.confirmedAt) > forwardFreshnessTTL || !vis.ShouldIncludeNodeInClashSub(r.EntryUUID) || !vis.ShouldIncludeNodeInClashSub(r.PeerUUID) {
 			continue
 		}
 		t, err := forwardNodes(db, r)

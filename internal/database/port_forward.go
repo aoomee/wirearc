@@ -9,6 +9,7 @@ type PortForward struct {
 	PeerUUID       string `gorm:"index;not null" json:"peer_uuid"`
 	Mode           string `json:"mode"`
 	Protocol       string `json:"protocol"`
+	Revision       uint64 `gorm:"not null;default:1" json:"revision"`
 	Slot           *int   `gorm:"uniqueIndex" json:"-"`
 	EntryInstallID string `json:"-"`
 	PeerInstallID  string `json:"-"`

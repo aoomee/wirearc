@@ -1,72 +1,633 @@
 {{define "port_forward_modal.html"}}
-<dialog id="portForwardDialog" aria-labelledby="pfTitle">
 <style>
-#portForwardDialog { width:min(560px,calc(100vw - 32px));box-sizing:border-box;border:1px solid #d6dbe3;border-radius:20px;padding:22px;color:#243047;background:#fff;box-shadow:0 18px 70px #17254126 }
-#portForwardDialog::backdrop {background:#17223766;backdrop-filter:blur(5px)}
-#portForwardDialog header,#portForwardDialog footer,.pf-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
-#pfTitle{margin:0;font-size:19px} #pfForm{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0}
-#pfForm label{display:grid;gap:5px;font-size:13px} #pfForm input,#pfForm select,#portForwardDialog button{font:inherit;color:inherit;border:1px solid #d5dae2;border-radius:10px;padding:7px 10px;background:#fff;min-width:0}
-#portForwardDialog button{cursor:pointer}#portForwardDialog button:disabled{opacity:.55} #pfForm button{color:white;background:#394e79;align-self:end}
-.pf-row{border-top:1px solid #e2e5ea;padding:10px 0}.pf-row small{display:block;margin-top:4px;color:#49576b}#pfMsg{font-size:13px;color:#96461d}
-@media(max-width:440px){#pfForm{grid-template-columns:1fr} #portForwardDialog{padding:16px}}
+    .pf-modal-overlay {
+        display: none;
+        position: fixed;
+        inset: 0;
+        background: rgba(15, 15, 20, 0.36);
+        backdrop-filter: saturate(180%) blur(12px);
+        -webkit-backdrop-filter: saturate(180%) blur(12px);
+        z-index: 3000;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+        box-sizing: border-box;
+        opacity: 0;
+        transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .pf-modal-overlay.active {
+        display: flex;
+        opacity: 1;
+    }
+    .pf-modal-card {
+        background: #ffffff;
+        width: 100%;
+        max-width: 720px;
+        max-height: min(86vh, 720px);
+        border-radius: 24px;
+        border: 1px solid rgba(255, 255, 255, 0.85);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.04);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        animation: pfModalSpring 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    @keyframes pfModalSpring {
+        from { opacity: 0; transform: translateY(10px) scale(0.975); }
+        to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .pf-header {
+        background: rgba(248, 248, 250, 0.92);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+        padding: 15px 22px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-shrink: 0;
+    }
+    .pf-header-left {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+    }
+    .pf-title {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 700;
+        color: #1d1d1f;
+        letter-spacing: -0.01em;
+    }
+    .pf-subtitle {
+        font-size: 11.5px;
+        color: #86868b;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .pf-header-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+    }
+    .pf-head-btn {
+        height: 30px;
+        padding: 0 11px;
+        border-radius: 9px;
+        border: 1px solid rgba(0, 0, 0, 0.08);
+        background: #ffffff;
+        color: #3a3a3c;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+    }
+    .pf-head-btn:hover:not(:disabled) {
+        background: #f2f3f7;
+        border-color: rgba(0, 0, 0, 0.14);
+        color: #1d1d1f;
+    }
+    .pf-head-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .pf-body {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        padding: 18px 22px;
+        overflow-y: auto;
+        background: #ffffff;
+    }
+    .pf-form {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px 12px;
+        padding: 14px;
+        border-radius: 16px;
+        background: #f5f6f8;
+        border: 1px solid rgba(0, 0, 0, 0.055);
+        flex-shrink: 0;
+    }
+    .pf-field {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        min-width: 0;
+    }
+    .pf-field label {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: #6e6e73;
+    }
+    .pf-field select,
+    .pf-field input {
+        width: 100%;
+        min-width: 0;
+        height: 36px;
+        box-sizing: border-box;
+        padding: 0 10px;
+        border-radius: 10px;
+        border: 1px solid rgba(0, 0, 0, 0.09);
+        background: #ffffff;
+        color: #1d1d1f;
+        font-size: 13px;
+        font-weight: 500;
+        transition: border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+    .pf-field select:focus,
+    .pf-field input:focus {
+        outline: none;
+        border-color: #007aff;
+        box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.14);
+    }
+    .pf-form-submit-wrap {
+        display: flex;
+        align-items: flex-end;
+        min-width: 0;
+    }
+    .pf-submit-btn {
+        width: 100%;
+        height: 36px;
+        border: none;
+        border-radius: 10px;
+        background: #007aff;
+        color: #ffffff;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background-color 0.18s ease, transform 0.15s ease;
+    }
+    .pf-submit-btn:hover:not(:disabled) { background: #0066d6; }
+    .pf-submit-btn:active:not(:disabled) { transform: scale(0.985); }
+    .pf-submit-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .pf-msg {
+        margin: 0;
+        padding: 8px 12px;
+        border-radius: 10px;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.45;
+        flex-shrink: 0;
+    }
+    .pf-msg:empty { display: none; }
+    .pf-msg[data-tone="error"] {
+        background: #fff1f0;
+        border: 1px solid #ffccc7;
+        color: #cf1322;
+    }
+    .pf-msg[data-tone="success"] {
+        background: #e8fdf0;
+        border: 1px solid #bbf7d0;
+        color: #16803d;
+    }
+    .pf-msg[data-tone="info"] {
+        background: #eaf4ff;
+        border: 1px solid #bfdbfe;
+        color: #0055b3;
+    }
+    .pf-list-wrap {
+        flex: 1;
+        min-height: 160px;
+        display: flex;
+        flex-direction: column;
+        border: 1px solid rgba(0, 0, 0, 0.06);
+        border-radius: 16px;
+        background: #fafbfc;
+        overflow: hidden;
+    }
+    .pf-rows {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        min-height: 160px;
+        overflow-y: auto;
+    }
+    .pf-state-center {
+        flex: 1;
+        min-height: 160px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 20px 16px;
+        text-align: center;
+        color: #86868b;
+        font-size: 12.5px;
+    }
+    .pf-spinner {
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        border: 2px solid rgba(0, 122, 255, 0.18);
+        border-top-color: #007aff;
+        animation: pfSpin 0.75s linear infinite;
+    }
+    @keyframes pfSpin {
+        to { transform: rotate(360deg); }
+    }
+    .pf-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 12px 14px;
+        background: #ffffff;
+        border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+        min-width: 0;
+    }
+    .pf-row:last-child { border-bottom: none; }
+    .pf-row-info {
+        min-width: 0;
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+    .pf-row-title {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        font-size: 13px;
+        font-weight: 600;
+        color: #1d1d1f;
+        word-break: break-word;
+    }
+    .pf-row-meta {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        font-size: 11.5px;
+        color: #6e6e73;
+    }
+    .pf-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1.35;
+        background: #eef1f6;
+        color: #6e6e73;
+        white-space: nowrap;
+    }
+    .pf-pill[data-tone="success"] { background: #e8fdf0; color: #16803d; }
+    .pf-pill[data-tone="warning"] { background: #fff4e5; color: #b45309; }
+    .pf-pill[data-tone="danger"] { background: #feeceb; color: #cf1322; }
+    .pf-pill[data-tone="wg"] { background: #eaf4ff; color: #0055b3; }
+    .pf-remove-btn {
+        height: 30px;
+        padding: 0 11px;
+        border-radius: 9px;
+        border: 1px solid rgba(255, 59, 48, 0.24);
+        background: #fff8f8;
+        color: #d93025;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background-color 0.18s ease, border-color 0.18s ease;
+    }
+    .pf-remove-btn:hover:not(:disabled) {
+        background: #ffecec;
+        border-color: rgba(255, 59, 48, 0.42);
+    }
+    .pf-remove-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .pf-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 12px 22px;
+        border-top: 1px solid rgba(0, 0, 0, 0.06);
+        background: rgba(248, 248, 250, 0.9);
+        flex-shrink: 0;
+    }
+    .pf-footer-hint {
+        font-size: 11.5px;
+        color: #86868b;
+        min-width: 0;
+    }
+    .pf-footer-btn {
+        height: 34px;
+        padding: 0 16px;
+        border-radius: 10px;
+        border: 1px solid rgba(0, 0, 0, 0.1);
+        background: #ffffff;
+        color: #1d1d1f;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background-color 0.18s ease;
+    }
+    .pf-footer-btn:hover { background: #f2f3f7; }
+    @media (max-width: 600px) {
+        .pf-modal-overlay { padding: 10px; }
+        .pf-modal-card { border-radius: 18px; max-height: 92vh; }
+        .pf-header { padding: 12px 14px; }
+        .pf-subtitle { display: none; }
+        .pf-body { padding: 12px 14px; }
+        .pf-form { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+        .pf-row { flex-direction: column; align-items: stretch; gap: 8px; }
+        .pf-remove-btn { align-self: flex-end; }
+        .pf-footer { padding: 10px 14px; }
+    }
 </style>
-<header><h2 id="pfTitle">端口转发</h2><button type="button" id="pfClose" aria-label="关闭">关闭</button></header>
-<form id="pfForm">
-<label>前置节点<select required id="pfEntry"></select></label>
-<label>落地节点<select required id="pfPeer"></select></label>
-<label>落地协议<select required id="pfProto"></select></label>
-<label>前置 TCP 监听端口<input type="number" required min="1" max="65535" id="pfPort" placeholder="例如 8443"></label>
-<label>前置到落地<select id="pfMode"><option value="public">公网 TCP</option><option value="wireguard">WireGuard</option></select></label>
-<button type="submit">添加线路</button>
-</form>
-<p role="status" id="pfMsg"></p><div id="pfRows"></div>
-</dialog>
+
+<div id="portForwardModal" class="pf-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="pfTitle" aria-hidden="true">
+    <div class="pf-modal-card">
+        <div class="pf-header">
+            <div class="pf-header-left">
+                <h2 id="pfTitle" class="pf-title">端口转发</h2>
+                <span class="pf-subtitle">多前置共享 VLESS 落地（公网 TCP / WireGuard）</span>
+            </div>
+            <div class="pf-header-actions">
+                <button type="button" id="pfRefresh" class="pf-head-btn">刷新</button>
+            </div>
+        </div>
+        <div class="pf-body">
+            <form id="pfForm" class="pf-form">
+                <div class="pf-field">
+                    <label for="pfEntry">前置节点</label>
+                    <select required id="pfEntry"></select>
+                </div>
+                <div class="pf-field">
+                    <label for="pfPeer">落地节点（VLESS）</label>
+                    <select required id="pfPeer"></select>
+                </div>
+                <div class="pf-field">
+                    <label for="pfProto">落地协议</label>
+                    <select required id="pfProto"></select>
+                </div>
+                <div class="pf-field">
+                    <label for="pfPort">前置 TCP 监听端口</label>
+                    <input type="number" required min="1" max="65535" id="pfPort" placeholder="例如 8443">
+                </div>
+                <div class="pf-field">
+                    <label for="pfMode">前置到落地链路</label>
+                    <select id="pfMode">
+                        <option value="public">公网 TCP</option>
+                        <option value="wireguard">WireGuard 隧道</option>
+                    </select>
+                </div>
+                <div class="pf-form-submit-wrap">
+                    <button type="submit" id="pfSubmit" class="pf-submit-btn">添加线路</button>
+                </div>
+            </form>
+            <p role="status" aria-live="polite" id="pfMsg" class="pf-msg"></p>
+            <div class="pf-list-wrap">
+                <div id="pfRows" class="pf-rows"></div>
+            </div>
+        </div>
+        <div class="pf-footer">
+            <span class="pf-footer-hint">同一落地可挂载多台前置，Clash 订阅自动生成主备切换组</span>
+            <button type="button" id="pfClose" class="pf-footer-btn">关闭</button>
+        </div>
+    </div>
+</div>
+
 <script>
 (() => {
- const el = id => document.getElementById(id);
- const dialog = el('portForwardDialog'), form = el('pfForm');
- let nodes = [], timer, loading = false;
- const options = (id, items) => {
-   const select = el(id), old = select.value;
-   select.replaceChildren(...items.map(([value,label]) => new Option(label,value)));
-   if (items.some(([value])=>value===old)) select.value=old;
- };
- function protocols() {
-   const node = nodes.find(n=>n.uuid===el('pfPeer').value);
-   options('pfProto',(node?.protocols||[]).map(p=>[p,p]));
- }
- async function post(path,data) {
-   const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-WireArc-WG':'1'},body:JSON.stringify(data)});
-   if(!response.ok) throw Error((await response.json()).message||'操作失败');
- }
- async function refresh() {
-   if(loading) return;
-   loading=true;
-   try {
-     const response=await fetch('/api/forwards',{cache:'no-store'});
-     if(!response.ok)throw Error('读取线路失败');
-     const data=await response.json();
-     nodes=data.nodes||[];
-     options('pfEntry',nodes.filter(n=>n.role===1).map(n=>[n.uuid,n.name]));
-     options('pfPeer',nodes.filter(n=>n.role===2 && n.protocols?.length).map(n=>[n.uuid,n.name]));protocols();
-     const name=id=>nodes.find(n=>n.uuid===id)?.name||id;
-     el('pfRows').replaceChildren(...data.routes.map(r=>{
-       const row=document.createElement('div'),info=document.createElement('div'),note=document.createElement('small'),btn=document.createElement('button');
-       row.className='pf-row';info.textContent=name(r.entry_uuid)+' : '+r.entry_port+' → '+name(r.peer_uuid);
-       note.textContent=(r.mode==='wireguard'?'WG · 前置 UDP '+r.wg_port+' · 落地 '+r.wg_target:'公网 TCP')+' · '+r.status;
-       btn.textContent=r.removing?'清理中':'移除';btn.disabled=r.removing;
-       btn.onclick=async()=>{if(!confirm('停用并清理这条转发线路？'))return;btn.disabled=true;try{await post('/api/forwards/remove',{id:r.id});await refresh()}catch(e){el('pfMsg').textContent=e.message;btn.disabled=false}};
-       info.append(note);row.append(info,btn);return row;
-     }));
-   }catch(e){el('pfMsg').textContent=e.message}finally{loading=false}
- }
- el('pfOpen').onclick=()=>{el('pfMsg').textContent='';dialog.showModal();refresh();timer=setInterval(refresh,5000)};
- el('pfClose').onclick=()=>dialog.close();dialog.addEventListener('close',()=>clearInterval(timer));
- el('pfPeer').onchange=protocols;
- form.onsubmit=async e=>{
-   e.preventDefault();const button=form.querySelector('button');button.disabled=true;
-   try{await post('/api/forwards',{entry_uuid:el('pfEntry').value,peer_uuid:el('pfPeer').value,protocol:el('pfProto').value,entry_port:Number(el('pfPort').value),mode:el('pfMode').value});el('pfMsg').textContent='已保存，等待 Agent 确认';await refresh()}catch(err){el('pfMsg').textContent=err.message}finally{button.disabled=false}
- };
+    const el = id => document.getElementById(id);
+    const modal = el('portForwardModal');
+    const form = el('pfForm');
+    if (!modal || !form) return;
+
+    let nodes = [];
+    let timer = null;
+    let loading = false;
+    let loadedOnce = false;
+
+    function setMsg(text, tone = '') {
+        const msg = el('pfMsg');
+        if (!msg) return;
+        msg.textContent = text || '';
+        if (text && tone) msg.dataset.tone = tone;
+        else delete msg.dataset.tone;
+    }
+
+    function setOptions(id, items, emptyText) {
+        const select = el(id);
+        if (!select) return;
+        const old = select.value;
+        if (!items.length) {
+            select.replaceChildren(new Option(emptyText || '暂无可选节点', ''));
+            select.disabled = true;
+            return;
+        }
+        select.disabled = false;
+        select.replaceChildren(...items.map(([value, label]) => new Option(label, value)));
+        if (items.some(([value]) => value === old)) select.value = old;
+    }
+
+    function formatNodeLabel(n) {
+        if (!n) return '';
+        const bind = n.binding_status;
+        if (bind && bind !== 'bound') {
+            return `${n.name}（${bind === 'revoked' ? '凭据已撤销' : '未绑定凭据'}）`;
+        }
+        return n.name;
+    }
+
+    function syncProtocols() {
+        const peer = nodes.find(n => n.uuid === el('pfPeer')?.value);
+        setOptions('pfProto', (peer?.protocols || []).map(p => [p, p.toUpperCase()]), '无可用 VLESS 协议');
+    }
+
+    function renderCenteredState(text, showSpinner = false) {
+        const rows = el('pfRows');
+        if (!rows) return;
+        const box = document.createElement('div');
+        box.className = 'pf-state-center';
+        if (showSpinner) {
+            const sp = document.createElement('div');
+            sp.className = 'pf-spinner';
+            sp.setAttribute('aria-hidden', 'true');
+            box.appendChild(sp);
+        }
+        const label = document.createElement('span');
+        label.textContent = text;
+        box.appendChild(label);
+        rows.replaceChildren(box);
+    }
+
+    async function post(path, data) {
+        const response = await fetch(path, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-WireArc-WG': '1' },
+            body: JSON.stringify(data)
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || payload.status === 'error' || payload.error) {
+            throw new Error(payload.message || payload.error || '操作失败');
+        }
+        return payload;
+    }
+
+    async function refresh(showLoading = false) {
+        if (loading) return;
+        loading = true;
+        const refreshBtn = el('pfRefresh');
+        if (refreshBtn) refreshBtn.disabled = true;
+        if (showLoading && !loadedOnce) {
+            renderCenteredState('正在加载转发线路…', true);
+        }
+        try {
+            const response = await fetch('/api/forwards', { cache: 'no-store' });
+            if (!response.ok) throw new Error('读取转发线路失败');
+            const data = await response.json();
+            loadedOnce = true;
+            nodes = data.nodes || [];
+            setOptions('pfEntry', nodes.filter(n => n.role === 1).map(n => [n.uuid, formatNodeLabel(n)]), '暂无可用前置节点');
+            setOptions('pfPeer', nodes.filter(n => n.role === 2 && n.protocols?.length).map(n => [n.uuid, formatNodeLabel(n)]), '暂无可用 VLESS 落地');
+            syncProtocols();
+
+            const routes = data.routes || [];
+            if (!routes.length) {
+                renderCenteredState('暂无端口转发线路，可在上方添加前置到落地的转发组合');
+                return;
+            }
+            const nameOf = id => nodes.find(n => n.uuid === id)?.name || id;
+            const rowsEl = el('pfRows');
+            rowsEl.replaceChildren(...routes.map(r => {
+                const row = document.createElement('div');
+                row.className = 'pf-row';
+
+                const info = document.createElement('div');
+                info.className = 'pf-row-info';
+
+                const title = document.createElement('div');
+                title.className = 'pf-row-title';
+                const routeText = document.createElement('span');
+                routeText.textContent = `${nameOf(r.entry_uuid)} : ${r.entry_port} → ${nameOf(r.peer_uuid)}`;
+
+                const modePill = document.createElement('span');
+                modePill.className = 'pf-pill';
+                if (r.mode === 'wireguard') {
+                    modePill.dataset.tone = 'wg';
+                    modePill.textContent = 'WireGuard';
+                } else {
+                    modePill.textContent = '公网 TCP';
+                }
+
+                const statusPill = document.createElement('span');
+                statusPill.className = 'pf-pill';
+                statusPill.textContent = r.status || '等待确认';
+                if (r.removing) statusPill.dataset.tone = 'warning';
+                else if (r.healthy || r.status === 'TCP 可达') statusPill.dataset.tone = 'success';
+                else if (r.status && r.status !== '等待 Agent 确认') statusPill.dataset.tone = 'danger';
+                else statusPill.dataset.tone = 'warning';
+
+                title.append(routeText, modePill, statusPill);
+
+                const meta = document.createElement('div');
+                meta.className = 'pf-row-meta';
+                const detail = document.createElement('span');
+                if (r.mode === 'wireguard' && r.wg_port) {
+                    detail.textContent = `协议 ${(r.protocol || 'vless').toUpperCase()} · 前置 UDP ${r.wg_port} · 落地 ${r.wg_target}`;
+                } else {
+                    detail.textContent = `协议 ${(r.protocol || 'vless').toUpperCase()} · 透明 TCP 转发`;
+                }
+                meta.append(detail);
+                info.append(title, meta);
+
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'pf-remove-btn';
+                btn.textContent = r.removing ? '清理中' : '移除';
+                btn.disabled = !!r.removing;
+                btn.onclick = async () => {
+                    const confirmText = `确定停用并清理「${nameOf(r.entry_uuid)}:${r.entry_port} → ${nameOf(r.peer_uuid)}」转发线路？`;
+                    const ok = typeof window.waConfirm === 'function'
+                        ? await window.waConfirm(confirmText, { title: '移除端口转发', confirmText: '确认移除', tone: 'danger' })
+                        : confirm(confirmText);
+                    if (!ok) return;
+                    btn.disabled = true;
+                    try {
+                        await post('/api/forwards/remove', { id: r.id });
+                        setMsg('已提交移除请求，等待 Agent 清理监听', 'info');
+                        await refresh();
+                    } catch (err) {
+                        setMsg(err.message, 'error');
+                        btn.disabled = false;
+                    }
+                };
+                row.append(info, btn);
+                return row;
+            }));
+        } catch (err) {
+            setMsg(err.message || '读取转发线路失败', 'error');
+            if (!loadedOnce) {
+                renderCenteredState('读取转发线路失败，请点击右上角刷新重试');
+            }
+        } finally {
+            loading = false;
+            if (refreshBtn) refreshBtn.disabled = false;
+        }
+    }
+
+    function openModal() {
+        setMsg('');
+        modal.classList.add('active');
+        modal.setAttribute('aria-hidden', 'false');
+        refresh(true);
+        clearInterval(timer);
+        timer = setInterval(() => refresh(false), 5000);
+    }
+
+    function closeModal() {
+        modal.classList.remove('active');
+        modal.setAttribute('aria-hidden', 'true');
+        clearInterval(timer);
+        timer = null;
+    }
+
+    el('pfOpen')?.addEventListener('click', openModal);
+    el('pfClose')?.addEventListener('click', closeModal);
+    el('pfRefresh')?.addEventListener('click', () => refresh(false));
+    modal.addEventListener('click', e => {
+        if (e.target === modal) closeModal();
+    });
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && modal.classList.contains('active')) closeModal();
+    });
+    el('pfPeer')?.addEventListener('change', syncProtocols);
+
+    form.onsubmit = async e => {
+        e.preventDefault();
+        const button = el('pfSubmit');
+        if (button) button.disabled = true;
+        setMsg('正在保存转发线路…', 'info');
+        try {
+            await post('/api/forwards', {
+                entry_uuid: el('pfEntry').value,
+                peer_uuid: el('pfPeer').value,
+                protocol: el('pfProto').value,
+                entry_port: Number(el('pfPort').value),
+                mode: el('pfMode').value
+            });
+            setMsg('线路已保存，等待 Agent 建链与探活确认', 'success');
+            el('pfPort').value = '';
+            await refresh(false);
+        } catch (err) {
+            setMsg(err.message, 'error');
+        } finally {
+            if (button) button.disabled = false;
+        }
+    };
 })();
 </script>
 {{end}}

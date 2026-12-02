@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 	"wirearc/internal/agent/wgrelay"
 	"wirearc/internal/database"
+	"wirearc/internal/logger"
 )
 
 func TestPortForwardSharedLandingAndVisibility(t *testing.T) {
@@ -107,5 +111,178 @@ func TestPortForwardWGFailureNeverUsesPublic(t *testing.T) {
 	got := strings.Join(actions, ",")
 	if len(actions) != 5 || strings.Contains(got, "public") || strings.Contains(got, "activate") {
 		t.Fatalf("unexpected commands %s", got)
+	}
+}
+
+func TestPortForwardEntryPortConflictAndDisjointWGPortPool(t *testing.T) {
+	c, _ := newWGTest(t)
+	prevDB := database.DB
+	database.DB = c.db
+	t.Cleanup(func() { database.DB = prevDB })
+	if err := c.db.AutoMigrate(&database.PortForward{}); err != nil {
+		t.Fatal(err)
+	}
+
+	var a, b database.NodePool
+	c.db.First(&a, "uuid = ?", "entry")
+	c.db.First(&b, "uuid = ?", "landing")
+	b.Links = a.Links
+	b.LinkPorts = a.LinkPorts
+	if err := c.db.Save(&b).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Entry node already has REALITY on port 8443 -> must reject conflicting forward port 8443.
+	if err := CreateForward(ForwardRequest{EntryUUID: "entry", PeerUUID: "landing", EntryPort: 8443, Mode: "wireguard", Protocol: "reality"}); err == nil {
+		t.Fatal("expected entry port conflict with existing REALITY protocol port 8443")
+	}
+
+	// Non-conflicting port 18443 succeeds and allocates a WG UDP port outside WGPair's 20000..59999 pool.
+	if err := CreateForward(ForwardRequest{EntryUUID: "entry", PeerUUID: "landing", EntryPort: 18443, Mode: "wireguard", Protocol: "reality"}); err != nil {
+		t.Fatalf("unexpected error on free port: %v", err)
+	}
+	var row database.PortForward
+	if err := c.db.First(&row, "entry_port = ?", 18443).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.Revision != 1 || row.Slot == nil {
+		t.Fatalf("unexpected initial revision/slot: %+v", row)
+	}
+	aPayload, bPayload := forwardPayloads(row, forwardTarget{entry: a, port: 8443})
+	if aPayload.ListenPort < 60000 || aPayload.ListenPort > 65535 || bPayload.ListenPort != aPayload.ListenPort {
+		t.Fatalf("PortForward WG UDP port %d overlaps WGPair 20000..59999 pool", aPayload.ListenPort)
+	}
+}
+
+func TestPortForwardFastPathRenewalAndDynamicRevisionSelfHeal(t *testing.T) {
+	c, _ := newWGTest(t)
+	prevDB := database.DB
+	database.DB = c.db
+	t.Cleanup(func() { database.DB = prevDB })
+	if err := c.db.AutoMigrate(&database.PortForward{}); err != nil {
+		t.Fatal(err)
+	}
+
+	slot := 7
+	r := database.PortForward{
+		ID:             "1122334455667788",
+		EntryUUID:      "entry",
+		PeerUUID:       "landing",
+		EntryPort:      18444,
+		Mode:           "wireguard",
+		Protocol:       "reality",
+		Revision:       1,
+		Slot:           &slot,
+		EntryInstallID: "aaaaaaaaaaaa",
+		PeerInstallID:  "bbbbbbbbbbbb",
+	}
+	target := forwardTarget{entry: database.NodePool{IPV4: "198.51.100.1"}, port: 8443}
+
+	// 1. Fast-path renewal when already active executes only verify + activate (2 RPCs instead of 6).
+	var fastCalls []string
+	fastSend := func(ctx context.Context, id, identity, action string, body interface{}) (json.RawMessage, error) {
+		fastCalls = append(fastCalls, id+"/"+action)
+		return json.Marshal(wgrelay.Status{PairID: r.ID, Revision: 1, Phase: "active", ProxyListening: true, TargetTCPVerified: true})
+	}
+	if err := syncForwardWithFastPath(context.Background(), r, target, fastSend, true); err != nil {
+		t.Fatalf("fast-path renewal failed: %v", err)
+	}
+	if got := strings.Join(fastCalls, ","); got != "aaaaaaaaaaaa/wg-forward-verify,aaaaaaaaaaaa/wg-forward-activate" {
+		t.Fatalf("expected 2-step fast-path renewal, got %s", got)
+	}
+
+	// 2. If fast-path reports agent restarted ("prepared first"), automatically falls back to full 6-step setup.
+	var fallbackCalls []string
+	firstVerify := true
+	fallbackSend := func(ctx context.Context, id, identity, action string, body interface{}) (json.RawMessage, error) {
+		fallbackCalls = append(fallbackCalls, id+"/"+action)
+		if firstVerify && action == "wg-forward-verify" {
+			firstVerify = false
+			return nil, errors.New("relay pair must be prepared first")
+		}
+		return json.Marshal(wgrelay.Status{PairID: r.ID, Revision: 1, Phase: "active", PublicKey: "fake-pub", ProxyListening: true, TargetTCPVerified: true})
+	}
+	if err := syncForwardWithFastPath(context.Background(), r, target, fallbackSend, true); err != nil {
+		t.Fatalf("fallback after agent restart failed: %v", err)
+	}
+	if len(fallbackCalls) != 7 {
+		t.Fatalf("expected 1 failed verify + 6 full setup calls, got %d: %v", len(fallbackCalls), fallbackCalls)
+	}
+
+	// 3. Revision bump detection matches wrapped cause errors so failed routes self-heal.
+	wrapped := &forwardCmdError{action: "prepare", cause: errors.New("relay requires a newer prepare revision")}
+	if !forwardNeedsRevisionBump(wrapped) {
+		t.Fatal("forwardNeedsRevisionBump failed to unwrap cause error")
+	}
+}
+
+func TestPortForwardQuotaDoesNotSendResetLinksAndWithdrawsHealth(t *testing.T) {
+	oldLog := logger.Log
+	if logger.Log == nil {
+		logger.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	c, _ := newWGTest(t)
+	prevDB := database.DB
+	database.DB = c.db
+	trafficThresholdMu.Lock()
+	oldCache := trafficThresholdCache
+	trafficThresholdCache = make(map[string]*trafficThresholdRuntimeConfig)
+	trafficThresholdMu.Unlock()
+	t.Cleanup(func() {
+		logger.Log = oldLog
+		database.DB = prevDB
+		trafficThresholdMu.Lock()
+		trafficThresholdCache = oldCache
+		trafficThresholdMu.Unlock()
+	})
+	if err := c.db.AutoMigrate(&database.PortForward{}); err != nil {
+		t.Fatal(err)
+	}
+
+	var a, b database.NodePool
+	c.db.First(&a, "uuid = ?", "entry")
+	c.db.First(&b, "uuid = ?", "landing")
+	b.Links = a.Links
+	b.LinkPorts = a.LinkPorts
+	b.TrafficLimit = 100
+	b.TrafficThresholdEnabled = true
+	b.TrafficThresholdPercent = 80
+	b.TrafficUp = 95
+	if err := c.db.Save(&b).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := CreateForward(ForwardRequest{EntryUUID: "entry", PeerUUID: "landing", EntryPort: 18445, Mode: "public", Protocol: "reality"}); err != nil {
+		t.Fatalf("CreateForward: %v", err)
+	}
+	var pf database.PortForward
+	c.db.First(&pf, "entry_port = ?", 18445)
+	t.Cleanup(func() { forwardHealth.Delete(pf.ID) })
+
+	// Seed healthy observation before quota breach.
+	forwardHealth.Store(pf.ID, forwardObservation{
+		at:          time.Now(),
+		confirmedAt: time.Now(),
+		link:        "fake-hash",
+		activeRev:   1,
+	})
+
+	if !PortForwardNodeInUse("landing") {
+		t.Fatal("expected PortForwardNodeInUse(landing) == true")
+	}
+
+	// Trigger quota threshold on landing: must NOT require reset-links, must clear pending & withdraw health.
+	if !CheckAndHandleNodeTrafficThreshold(&b, 95, "test-pf-quota") {
+		t.Fatal("expected threshold reached")
+	}
+	var updated database.NodePool
+	c.db.First(&updated, "uuid = ?", "landing")
+	if !updated.TrafficThresholdReached || updated.TrafficThresholdActionPending {
+		t.Fatalf("expected reached=true pending=false for PortForward node, got reached=%v pending=%v",
+			updated.TrafficThresholdReached, updated.TrafficThresholdActionPending)
+	}
+	v, ok := forwardHealth.Load(pf.ID)
+	if !ok || v.(forwardObservation).link != "" {
+		t.Fatalf("expected forwardHealth link cleared on quota breach, got %+v", v)
 	}
 }
