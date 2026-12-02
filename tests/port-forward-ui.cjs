@@ -233,6 +233,18 @@ window.waConfirm = async (msg, opts) => {
     await page.click('#pfTabGroups');
     await page.click('#pfNewBtn');
     await page.waitForSelector('#pfGroupDrawer:not([hidden])');
+    const selectStyle = await page.evaluate(() => {
+      const sel = document.getElementById('pfGroupStrategy');
+      const cs = getComputedStyle(sel);
+      return {
+        appearance: cs.appearance,
+        borderRadius: cs.borderRadius,
+        height: Math.round(sel.getBoundingClientRect().height)
+      };
+    });
+    assert.equal(selectStyle.appearance, 'none', 'compact dropdowns must suppress native select chrome');
+    assert.equal(selectStyle.borderRadius, '10px', 'compact dropdowns must use 10px radius');
+    assert.equal(selectStyle.height, 32, 'compact dropdowns must use 32px height');
     failNextCreate = true;
     await page.fill('#pfGroupName', '香港主力中转');
     await page.fill('#pfGroupPort', '18443');

@@ -2,12 +2,12 @@
 
 <style>
     #editNodeModal {
-        --editor-ink: #1d1d1f;
-        --editor-muted: #6e6e73;
-        --editor-border: rgba(0, 0, 0, 0.08);
-        --editor-surface: #f5f6f8;
+        --editor-ink: #111827;
+        --editor-muted: #6b7280;
+        --editor-border: rgba(15, 23, 42, 0.085);
+        --editor-surface: #f5f7fa;
         --editor-paper: #ffffff;
-        --editor-accent: #007aff;
+        --editor-accent: #2563eb;
         --editor-radius: 10px;
         --editor-card-radius: 12px;
         --editor-pill: 10px;
@@ -141,13 +141,13 @@
 
     /* Header */
     .edit-header {
-        background: rgba(248, 248, 250, 0.9);
-        border-bottom: 1px solid rgba(0, 0, 0, 0.06);
-        padding: 13px 20px 13px 22px;
+        background: rgba(248, 250, 252, 0.94);
+        border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+        padding: 11px 18px;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 10px;
+        gap: 8px;
         flex-wrap: wrap;
     }
 
@@ -216,36 +216,36 @@
 
     /* 左侧面板 */
     .edit-left-col {
-        width: 356px;
+        width: 344px;
         flex-shrink: 0;
-        padding: 14px 16px;
-        border-right: 1px solid #f2f2f5;
+        padding: 12px 14px;
+        border-right: 1px solid rgba(15, 23, 42, 0.06);
     }
 
     .edit-section {
-        margin-bottom: 11px;
+        margin-bottom: 9px;
     }
 
     .section-label {
         display: block;
-        font-size: 12px;
+        font-size: 11.5px;
         font-weight: 600;
-        color: #86868b;
-        margin-bottom: 5px;
+        color: #6b7280;
+        margin-bottom: 4px;
     }
 
     /* 可折叠紧凑区块（默认收起，点击展开） */
     .edit-disclosure {
-        margin-bottom: 10px;
-        background: #fafbfc;
+        margin-bottom: 8px;
+        background: #f8fafc;
         border: 1px solid var(--editor-border);
         border-radius: var(--editor-card-radius);
         overflow: hidden;
-        transition: border-color 0.18s ease;
+        transition: border-color 0.16s ease;
     }
 
     .edit-disclosure:hover {
-        border-color: rgba(0, 0, 0, 0.13);
+        border-color: rgba(15, 23, 42, 0.14);
     }
 
     .edit-disclosure-head {
@@ -253,11 +253,11 @@
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        min-height: 36px;
-        padding: 0 11px;
+        min-height: 34px;
+        padding: 0 10px;
         cursor: pointer;
         user-select: none;
-        transition: background-color 0.15s ease;
+        transition: background-color 0.14s ease;
     }
 
     .edit-disclosure-head:hover {
@@ -442,14 +442,14 @@
         flex: 1;
         min-width: 0;
         min-height: 0;
-        padding: 14px 18px;
+        padding: 12px 16px;
         display: flex;
         flex-direction: column;
         background: #fff;
         overflow-y: auto;
         overscroll-behavior: contain;
         scrollbar-width: thin;
-        scrollbar-color: #c7cbd1 transparent;
+        scrollbar-color: #cbd5e1 transparent;
     }
 
     .edit-right-col > * { flex-shrink: 0; }
@@ -492,14 +492,14 @@
         border: 1px solid var(--editor-border);
         border-radius: var(--editor-card-radius);
         background: #fff;
-        margin-bottom: 12px;
+        margin-bottom: 9px;
         overflow: hidden;
-        transition: all 0.2s;
+        transition: all 0.18s;
     }
 
     .protocol-card:hover {
-        border-color: rgba(0, 122, 255, 0.32);
-        box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.08);
+        border-color: rgba(37, 99, 235, 0.32);
+        box-shadow: 0 0 0 2.5px rgba(37, 99, 235, 0.08);
     }
 
     /* 禁用状态 */
@@ -519,10 +519,10 @@
         align-items: center;
         gap: 6px 8px;
         flex-wrap: wrap;
-        padding: 10px 12px;
-        background: #fafbfc;
-        border-bottom: 1px solid #f0f0f5;
-        transition: background 0.2s;
+        padding: 8px 11px;
+        background: #f8fafc;
+        border-bottom: 1px solid rgba(15, 23, 42, 0.055);
+        transition: background 0.18s;
     }
 
     /* HTTP 安全模式下，只有一行，去掉底部边框 */
@@ -849,12 +849,12 @@
     }
 
     .edit-footer {
-        padding: 12px 20px;
-        border-top: 1px solid #eee;
+        padding: 10px 18px;
+        border-top: 1px solid rgba(15, 23, 42, 0.06);
         background: #fff;
         display: flex;
         justify-content: flex-end;
-        gap: 10px;
+        gap: 8px;
         z-index: 5;
         flex-wrap: nowrap;
     }
@@ -951,15 +951,15 @@
             width: 100%;
             height: auto;
             border-right: none;
-            padding: 20px;
+            padding: 12px 14px;
             overflow: visible;
         }
 
         .edit-right-col {
             width: 100%;
             height: auto;
-            padding: 20px;
-            border-top: 1px dashed #eee;
+            padding: 12px 14px;
+            border-top: 1px dashed rgba(15, 23, 42, 0.08);
             overflow: visible;
         }
 
@@ -1047,90 +1047,90 @@
     /* ================= 添加协议紧凑选择器 ================= */
     #protoSelectList {
         background: #ffffff;
-        padding: 14px 16px 16px;
-        border-radius: 22px;
-        box-shadow: 0 22px 54px rgba(0, 0, 0, 0.18), 0 2px 8px rgba(0, 0, 0, 0.05);
-        border: 1px solid rgba(0, 0, 0, 0.06);
-        width: 408px;
+        padding: 12px 14px 14px;
+        border-radius: 18px;
+        box-shadow: 0 18px 44px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.05);
+        border: 1px solid rgba(15, 23, 42, 0.085);
+        width: 396px;
         max-width: 92vw;
         max-height: 76vh;
         overflow-y: auto;
         box-sizing: border-box;
-        animation: fadeIn 0.15s ease;
+        animation: fadeIn 0.14s ease;
     }
     .proto-picker-head {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        margin-bottom: 10px;
+        margin-bottom: 8px;
     }
     .proto-picker-title {
         display: inline-flex;
         align-items: center;
         gap: 7px;
-        font-size: 13.5px;
+        font-size: 13px;
         font-weight: 700;
-        color: #1d1d1f;
+        color: #111827;
     }
     .proto-picker-close {
         width: 24px;
         height: 24px;
-        border: none;
-        border-radius: 999px;
-        background: #f2f3f7;
-        color: #6e6e73;
+        border: 1px solid rgba(15, 23, 42, 0.07);
+        border-radius: 8px;
+        background: #f5f7fa;
+        color: #6b7280;
         font-size: 12px;
         cursor: pointer;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        transition: background-color 0.15s, color 0.15s;
+        transition: background-color 0.14s, color 0.14s;
     }
     .proto-picker-close:hover {
-        background: #e5e7ec;
-        color: #1d1d1f;
+        background: #e9edf3;
+        color: #111827;
     }
     .proto-picker-group + .proto-picker-group {
-        margin-top: 10px;
-        padding-top: 10px;
-        border-top: 1px solid rgba(0, 0, 0, 0.05);
+        margin-top: 8px;
+        padding-top: 8px;
+        border-top: 1px solid rgba(15, 23, 42, 0.06);
     }
     .proto-picker-group-label {
-        font-size: 11px;
+        font-size: 10.5px;
         font-weight: 600;
-        color: #8e8e93;
-        margin-bottom: 6px;
+        color: #6b7280;
+        margin-bottom: 5px;
         padding-left: 2px;
     }
     .proto-picker-grid {
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 6px;
+        gap: 5px;
     }
     .proto-picker-item {
         display: inline-flex;
         align-items: center;
         justify-content: center;
         gap: 5px;
-        height: 32px;
+        height: 30px;
         padding: 0 8px;
-        border: 1px solid transparent;
-        border-radius: 10px;
-        background: #f5f6f8;
-        color: #1d1d1f;
+        border: 1px solid rgba(15, 23, 42, 0.055);
+        border-radius: 9px;
+        background: #f5f7fa;
+        color: #111827;
         font-size: 11.5px;
         font-weight: 600;
         cursor: pointer;
         white-space: nowrap;
         overflow: hidden;
-        transition: background-color 0.15s, border-color 0.15s, color 0.15s, transform 0.12s;
+        transition: background-color 0.14s, border-color 0.14s, color 0.14s, transform 0.12s;
     }
     .proto-picker-item:hover:not(:disabled) {
-        background: #eaf4ff;
-        border-color: rgba(0, 122, 255, 0.34);
-        color: #007aff;
-        box-shadow: 0 0 0 2.5px rgba(0, 122, 255, 0.09);
+        background: #eff6ff;
+        border-color: rgba(37, 99, 235, 0.34);
+        color: #2563eb;
+        box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.09);
     }
     .proto-picker-item:active:not(:disabled) {
         transform: scale(0.98);

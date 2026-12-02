@@ -9,15 +9,15 @@
 
     <style>
         :root {
-            --apple-bg: #f5f5f7;
-            --apple-card: rgba(255, 255, 255, 0.92);
-            --apple-text: #1d1d1f;
-            --apple-text-sec: #86868b;
-            --apple-blue: #007aff;
-            --apple-blue-hover: #0066d6;
-            --apple-input-bg: #f5f5f7;
+            --apple-bg: #eaedf2;
+            --apple-card: rgba(255, 255, 255, 0.96);
+            --apple-text: #111827;
+            --apple-text-sec: #6b7280;
+            --apple-blue: #2563eb;
+            --apple-blue-hover: #1d4ed8;
+            --apple-input-bg: #f5f7fa;
             --apple-error-bg: #fff1f0;
-            --apple-error-text: #d70015;
+            --apple-error-text: #dc2626;
             --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
         }
 
@@ -45,16 +45,16 @@
 
         .login-card {
             background: var(--apple-card);
-            backdrop-filter: saturate(180%) blur(24px);
-            -webkit-backdrop-filter: saturate(180%) blur(24px);
+            backdrop-filter: saturate(180%) blur(20px);
+            -webkit-backdrop-filter: saturate(180%) blur(20px);
             width: 100%;
-            max-width: 390px;
-            padding: 46px 40px;
-            border-radius: 28px;
-            border: 1px solid rgba(255, 255, 255, 0.8);
-            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.03);
+            max-width: 360px;
+            padding: 32px 28px;
+            border-radius: 22px;
+            border: 1px solid rgba(15, 23, 42, 0.065);
+            box-shadow: 0 16px 40px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.04);
             text-align: center;
-            animation: cardFloatIn 0.52s var(--ease-spring) backwards;
+            animation: cardFloatIn 0.42s var(--ease-spring) backwards;
         }
 
         @keyframes cardFloatIn {
