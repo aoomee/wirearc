@@ -44,6 +44,7 @@ type Runtime struct {
 	singboxMgr        *singbox.Manager
 	linkGen           *links.Generator
 	commandMu         sync.Mutex
+	publicForwards    wgrelay.PublicForwards
 	wgManager         wgRelayManager
 	commandCtx        context.Context
 	wgRouteLease      wgLeaseTimer
@@ -830,6 +831,7 @@ func (rt *Runtime) shutdown() {
 	}
 	rt.commandMu.Lock()
 	rt.stopWGRouteLease()
+	rt.publicForwards.Close()
 	if rt.wgManager != nil {
 		_ = rt.wgManager.Close()
 	}

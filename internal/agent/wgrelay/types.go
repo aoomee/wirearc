@@ -16,6 +16,7 @@ import (
 )
 
 const (
+	TransparentTopology = "vless_forward_v1"
 	// ProbeTimeoutCode marks transient WG probe timeouts/unreachable errors eligible for bounded active retries.
 	ProbeTimeoutCode = "wg_probe_timeout"
 	// QueueBusyCode marks an Agent command queue saturation that should be retried without tearing down an active pair.
@@ -59,6 +60,7 @@ type record struct {
 	Phase          string  `json:"phase"`
 	LastAction     string  `json:"last_action,omitempty"`
 	TargetVerified bool    `json:"target_tcp_verified"`
+	LastLatencyMs  int64   `json:"-"`
 }
 
 // Status contains no private keys, ownership tokens, or command output.
@@ -73,6 +75,8 @@ type Status struct {
 	Phase             string `json:"phase"`
 	TargetTCPVerified bool   `json:"target_tcp_verified"`
 	ProxyListening    bool   `json:"proxy_listening"`
+	LatencyMs         int64  `json:"latency_ms,omitempty"`
+	ActiveConns       int64  `json:"active_conns,omitempty"`
 }
 
 func decodePayload(raw json.RawMessage) (Payload, error) {
@@ -114,7 +118,7 @@ func privateHost(s string) (netip.Prefix, error) {
 }
 
 func validateConfig(p Payload, peerRequired bool) error {
-	if p.Topology != "" && p.Topology != "reality_ss_v2" {
+	if p.Topology != "" && p.Topology != "reality_ss_v2" && p.Topology != TransparentTopology {
 		return errors.New("unsupported relay topology")
 	}
 	if err := validateID(p); err != nil {
@@ -137,7 +141,8 @@ func validateConfig(p Payload, peerRequired bool) error {
 			return errors.New("relay ports must be between 1 and 65535")
 		}
 	}
-	if peerRequired || p.PeerEndpoint != "" {
+	passive := p.Topology == TransparentTopology && p.Role == "entry" && p.PeerEndpoint == ""
+	if (peerRequired && !passive) || p.PeerEndpoint != "" {
 		a, err := netip.ParseAddr(p.PeerEndpoint)
 		if err != nil || !a.Is4() || !a.IsGlobalUnicast() || a.IsLoopback() {
 			return errors.New("peer_endpoint must be a unicast IPv4 address")

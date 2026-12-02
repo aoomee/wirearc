@@ -144,7 +144,19 @@ func CheckAndHandleNodeTrafficThreshold(node *database.NodePool, usedBytes int64
 	//    交由 WG 协调器走标准入口阻断与清理流程（入口离线时保留待处理状态并通过重试与本地租约收敛）。
 	if WGNodeInUse(node.UUID) {
 		TriggerWGPairQuotaBlock(node.UUID)
+		TriggerPortForwardQuotaStop(node.UUID)
 		logger.Log.Info("WG 配对节点达到流量阈值，已持久化超限状态并触发 WG 协调器阻断清理",
+			"uuid", node.UUID, "install_id", node.InstallID, "source", source,
+			"percent", node.TrafficThresholdPercent, "used", usedBytes, "threshold", thresholdBytes, "limit", node.TrafficLimit)
+		return true
+	}
+
+	// 2b. 若节点参与了透明端口转发（公网或 WG），同样不得发 reset-links 破坏共享落地凭据，
+	//     立即停止该节点相关转发线路并从订阅撤下。
+	if PortForwardNodeInUse(node.UUID) {
+		TriggerPortForwardQuotaStop(node.UUID)
+		setNodeTrafficThresholdState(node, true, false)
+		logger.Log.Info("端口转发节点达到流量阈值，已持久化超限状态并暂停关联转发线路",
 			"uuid", node.UUID, "install_id", node.InstallID, "source", source,
 			"percent", node.TrafficThresholdPercent, "used", usedBytes, "threshold", thresholdBytes, "limit", node.TrafficLimit)
 		return true

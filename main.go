@@ -3,16 +3,16 @@ package main
 import (
 	"context"
 	"embed"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
 	"wirearc/internal/database"
 	"wirearc/internal/logger"
 	"wirearc/internal/requestmeta"
 	"wirearc/internal/server"
 	"wirearc/internal/service"
 	"wirearc/internal/version"
-	"os"
-	"os/signal"
-	"syscall"
-	"time"
 )
 
 //go:embed templates/*
@@ -39,7 +39,10 @@ func main() {
 	wgDone := make(chan struct{})
 	go func() {
 		defer close(wgDone)
+		forwardDone := make(chan struct{})
+		go func() { defer close(forwardDone); service.RunPortForwards(wgCtx) }()
 		service.StartWGPairReconciler(wgCtx)
+		<-forwardDone
 	}()
 	defer stopWGPairs()
 
