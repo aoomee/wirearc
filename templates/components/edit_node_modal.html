@@ -8,9 +8,9 @@
         --editor-surface: #f5f6f8;
         --editor-paper: #ffffff;
         --editor-accent: #007aff;
-        --editor-radius: 14px;
-        --editor-card-radius: 18px;
-        --editor-pill: 999px;
+        --editor-radius: 10px;
+        --editor-card-radius: 12px;
+        --editor-pill: 10px;
         font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
         color: var(--editor-ink);
     }
@@ -61,7 +61,7 @@
         display: flex;
         flex: 1;
         align-items: stretch;
-        min-height: 42px;
+        min-height: 34px;
         border: 1px solid var(--editor-border);
         border-radius: var(--editor-radius);
         background: #f6f7f9;
@@ -77,14 +77,14 @@
     .traffic-input-group.wa-select-group-open {
         border-color: #007aff;
         background: #fff;
-        box-shadow: 0 0 0 3.5px rgba(0, 122, 255, 0.14);
+        box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.14);
     }
 
     .traffic-input-group input {
         flex: 1;
         min-width: 0;
-        padding: 9px 13px;
-        font-size: 14px;
+        padding: 6px 10px;
+        font-size: 13px;
         font-weight: 600;
         border: none;
         outline: none;
@@ -119,13 +119,13 @@
         border: none;
         outline: none;
         box-shadow: none;
-        padding: 0 28px 0 14px;
-        font-size: 13px;
+        padding: 0 24px 0 10px;
+        font-size: 12.5px;
         font-weight: 600;
         color: #3a3a3c;
         cursor: pointer;
         height: 100%;
-        min-height: 40px;
+        min-height: 34px;
     }
 
     .traffic-input-group select:hover {
@@ -134,7 +134,7 @@
 
     .traffic-input-group .arrow {
         position: absolute;
-        right: 10px;
+        right: 8px;
         color: #6e6e73;
         pointer-events: none;
     }
@@ -143,7 +143,7 @@
     .edit-header {
         background: rgba(248, 248, 250, 0.9);
         border-bottom: 1px solid rgba(0, 0, 0, 0.06);
-        padding: 16px 24px 16px 26px;
+        padding: 13px 20px 13px 22px;
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -216,31 +216,106 @@
 
     /* 左侧面板 */
     .edit-left-col {
-        width: 380px;
+        width: 356px;
         flex-shrink: 0;
-        padding: 25px;
+        padding: 14px 16px;
         border-right: 1px solid #f2f2f5;
     }
 
     .edit-section {
-        margin-bottom: 24px;
+        margin-bottom: 11px;
     }
 
     .section-label {
         display: block;
-        font-size: 13px;
+        font-size: 12px;
         font-weight: 600;
-        color: #888;
+        color: #86868b;
+        margin-bottom: 5px;
+    }
+
+    /* 可折叠紧凑区块（默认收起，点击展开） */
+    .edit-disclosure {
         margin-bottom: 10px;
+        background: #fafbfc;
+        border: 1px solid var(--editor-border);
+        border-radius: var(--editor-card-radius);
+        overflow: hidden;
+        transition: border-color 0.18s ease;
+    }
+
+    .edit-disclosure:hover {
+        border-color: rgba(0, 0, 0, 0.13);
+    }
+
+    .edit-disclosure-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        min-height: 36px;
+        padding: 0 11px;
+        cursor: pointer;
+        user-select: none;
+        transition: background-color 0.15s ease;
+    }
+
+    .edit-disclosure-head:hover {
+        background: rgba(0, 0, 0, 0.02);
+    }
+
+    .edit-disclosure-title {
+        font-size: 12.5px;
+        font-weight: 600;
+        color: #3a3a3c;
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    .edit-disclosure-right {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+    }
+
+    .edit-disclosure-summary {
+        font-size: 11.5px;
+        color: #8e8e93;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .edit-disclosure-caret {
+        color: #8e8e93;
+        flex-shrink: 0;
+        transition: transform 0.2s ease, color 0.18s ease;
+    }
+
+    .edit-disclosure.is-open .edit-disclosure-caret {
+        transform: rotate(180deg);
+        color: #3a3a3c;
+    }
+
+    .edit-disclosure-body {
+        display: none;
+        padding: 10px 11px;
+        border-top: 1px solid rgba(0, 0, 0, 0.05);
+        background: #ffffff;
+    }
+
+    .edit-disclosure.is-open .edit-disclosure-body {
+        display: block;
     }
 
     /* 基础输入组件与美化下拉框 */
     .title-input {
         width: 100%;
         box-sizing: border-box;
-        padding: 8px 13px;
-        min-height: 40px;
-        font-size: 13.5px;
+        padding: 6px 11px;
+        min-height: 34px;
+        font-size: 13px;
         font-weight: 600;
         border: 1px solid var(--editor-border);
         border-radius: var(--editor-radius);
@@ -253,12 +328,12 @@
     select.title-input {
         appearance: none;
         -webkit-appearance: none;
-        padding-right: 34px;
+        padding-right: 30px;
         cursor: pointer;
         background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%236e6e73' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
         background-repeat: no-repeat;
-        background-position: right 12px center;
-        background-size: 14px 14px;
+        background-position: right 10px center;
+        background-size: 13px 13px;
     }
 
     .title-input:hover {
@@ -268,30 +343,30 @@
     .title-input:focus {
         border-color: #007aff;
         background-color: #fff;
-        box-shadow: 0 0 0 3.5px rgba(0, 122, 255, 0.14);
+        box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.14);
     }
 
-    /* 灰色底槽与白色胶囊，选中态不依赖颜色区分。 */
+    /* 灰色底槽与白色选项，选中态不依赖颜色区分。 */
     #editNodeModal .segmented-control {
         width: 100%;
         box-sizing: border-box;
         display: flex;
-        padding: 5px;
-        gap: 4px;
+        padding: 3px;
+        gap: 3px;
         border: 0;
-        border-radius: var(--editor-pill);
-        background: #f3f3f4;
+        border-radius: var(--editor-radius);
+        background: #f2f3f5;
     }
     #editNodeModal .segment-option {
         flex: 1;
         min-width: 0;
-        min-height: 36px;
-        padding: 8px 0;
+        min-height: 28px;
+        padding: 4px 0;
         border: 0;
-        border-radius: var(--editor-pill);
+        border-radius: 8px;
         background: transparent;
         color: #6b6b73;
-        font: 600 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+        font: 600 12.5px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
         text-align: center;
         cursor: pointer;
         transition: background-color .15s, box-shadow .15s;
@@ -300,18 +375,18 @@
     #editNodeModal .segment-option.active {
         background: var(--editor-paper);
         color: var(--editor-ink);
-        box-shadow: 0 2px 5px rgba(20, 30, 45, .07);
+        box-shadow: 0 1px 4px rgba(20, 30, 45, .08);
     }
 
     /* IP 输入 */
     .ip-input {
         width: 100%;
         box-sizing: border-box;
-        padding: 10px 12px;
-        font-size: 13px;
+        padding: 6px 10px;
+        font-size: 12.5px;
         font-weight: 500;
         font-family: monospace;
-        min-height: 40px;
+        min-height: 34px;
         border: 1px solid var(--editor-border);
         border-radius: var(--editor-radius);
         outline: none;
@@ -367,7 +442,7 @@
         flex: 1;
         min-width: 0;
         min-height: 0;
-        padding: 25px 30px;
+        padding: 14px 18px;
         display: flex;
         flex-direction: column;
         background: #fff;
@@ -774,12 +849,12 @@
     }
 
     .edit-footer {
-        padding: 15px 25px;
+        padding: 12px 20px;
         border-top: 1px solid #eee;
         background: #fff;
         display: flex;
         justify-content: flex-end;
-        gap: 12px;
+        gap: 10px;
         z-index: 5;
         flex-wrap: nowrap;
     }
@@ -788,8 +863,8 @@
         background: #f5f5f7;
         border: none;
         color: #333;
-        padding: 9px 14px;
-        border-radius: 8px;
+        padding: 7px 14px;
+        border-radius: 10px;
         font-size: 13px;
         font-weight: 600;
         cursor: pointer;
@@ -808,13 +883,13 @@
         align-items: center;
         justify-content: center;
         gap: 6px;
-        min-height: 40px;
-        padding: 8px 12px;
+        min-height: 34px;
+        padding: 6px 14px;
         border: 1px solid var(--editor-border);
         border-radius: var(--editor-pill);
         background: var(--editor-paper);
         color: var(--editor-ink);
-        font: 600 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+        font: 600 12.5px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
         cursor: pointer;
         transition: background-color .15s, border-color .15s;
     }
@@ -1163,97 +1238,111 @@
                         <input type="hidden" id="editNodeIPMode" value="0">
                     </div>
 
-                    <div class="edit-section">
-                        <div style="margin-bottom: 8px;">
-                            <label class="section-label" style="margin: 0;">流量重置规则</label>
+                    <div class="edit-disclosure" id="editNodeTrafficRuleCard">
+                        <div class="edit-disclosure-head" role="button" tabindex="0" aria-expanded="false" onclick="toggleEditDisclosure('editNodeTrafficRuleCard')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleEditDisclosure('editNodeTrafficRuleCard');}">
+                            <span class="edit-disclosure-title">流量规则与限额</span>
+                            <span class="edit-disclosure-right">
+                                <span id="editNodeTrafficRuleSummary" class="edit-disclosure-summary">不自动重置 · 不限</span>
+                                <svg class="edit-disclosure-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                            </span>
                         </div>
-                        <div style="display: flex; flex-direction: column; gap: 12px;">
-                            <div style="display: flex; flex-direction: column; gap: 6px;">
-                                <select id="editNodeResetMode" class="title-input" onchange="updateEditResetInputs(); triggerNodeAutoSave(true)">
-                                    <option value="fixed_day">固定日期 (每月)</option>
-                                    <option value="calendar_month">自然月 (每月1号)</option>
-                                    <option value="interval_days">按天数周期</option>
-                                    <option value="off">不自动重置</option>
-                                </select>
-                                <input type="number" id="editNodeResetDay" class="title-input" placeholder="1-31 (短月自动落在月底)" min="1" max="31" oninput="triggerNodeAutoSave()">
-                                <input type="number" id="editNodeResetIntervalDays" class="title-input" placeholder="1-365 天" min="1" max="365" oninput="triggerNodeAutoSave()" style="display:none;">
-                                <input type="date" id="editNodeResetAnchorDate" class="title-input" oninput="triggerNodeAutoSave()" style="display:none;">
-                            </div>
-
-                            <label class="section-label" style="margin: 0;">流量限额</label>
-                            <div class="traffic-input-group" style="width: 100%;">
-                                <input type="text" id="editNodeTrafficLimit" placeholder="0 B"
-                                    oninput="triggerNodeAutoSave()" onblur="normalizeEditTrafficLimitInput()">
-                                <div class="select-wrapper">
-                                    <select id="editNodeTrafficLimitType" onchange="triggerNodeAutoSave()">
-                                        <option value="total">总和</option>
-                                        <option value="max">最大</option>
-                                        <option value="min">最小</option>
-                                        <option value="up">上传</option>
-                                        <option value="down">下载</option>
+                        <div class="edit-disclosure-body">
+                            <div style="display: flex; flex-direction: column; gap: 10px;">
+                                <div style="display: flex; flex-direction: column; gap: 6px;">
+                                    <label class="section-label" style="margin: 0;">流量重置规则</label>
+                                    <select id="editNodeResetMode" class="title-input" onchange="updateEditResetInputs(); updateEditTrafficRuleSummary(); triggerNodeAutoSave(true)">
+                                        <option value="fixed_day">固定日期 (每月)</option>
+                                        <option value="calendar_month">自然月 (每月1号)</option>
+                                        <option value="interval_days">按天数周期</option>
+                                        <option value="off">不自动重置</option>
                                     </select>
-                                    <svg class="arrow" width="12" height="12" viewBox="0 0 24 24" fill="none"
-                                        stroke="currentColor" stroke-width="2.5" stroke-linecap="round"
-                                        stroke-linejoin="round">
-                                        <polyline points="6 9 12 15 18 9"></polyline>
-                                    </svg>
+                                    <input type="number" id="editNodeResetDay" class="title-input" placeholder="1-31 (短月自动落在月底)" min="1" max="31" oninput="updateEditTrafficRuleSummary(); triggerNodeAutoSave()">
+                                    <input type="number" id="editNodeResetIntervalDays" class="title-input" placeholder="1-365 天" min="1" max="365" oninput="updateEditTrafficRuleSummary(); triggerNodeAutoSave()" style="display:none;">
+                                    <input type="date" id="editNodeResetAnchorDate" class="title-input" oninput="updateEditTrafficRuleSummary(); triggerNodeAutoSave()" style="display:none;">
+                                </div>
+
+                                <div style="display: flex; flex-direction: column; gap: 6px;">
+                                    <label class="section-label" style="margin: 0;">流量限额</label>
+                                    <div class="traffic-input-group" style="width: 100%;">
+                                        <input type="text" id="editNodeTrafficLimit" placeholder="0 B"
+                                            oninput="updateEditTrafficRuleSummary(); triggerNodeAutoSave()" onblur="normalizeEditTrafficLimitInput(); updateEditTrafficRuleSummary();">
+                                        <div class="select-wrapper">
+                                            <select id="editNodeTrafficLimitType" onchange="updateEditTrafficRuleSummary(); triggerNodeAutoSave()">
+                                                <option value="total">总和</option>
+                                                <option value="max">最大</option>
+                                                <option value="min">最小</option>
+                                                <option value="up">上传</option>
+                                                <option value="down">下载</option>
+                                            </select>
+                                            <svg class="arrow" width="12" height="12" viewBox="0 0 24 24" fill="none"
+                                                stroke="currentColor" stroke-width="2.5" stroke-linecap="round"
+                                                stroke-linejoin="round">
+                                                <polyline points="6 9 12 15 18 9"></polyline>
+                                            </svg>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
                         </div>
                     </div>
 
-                    <div class="edit-section" id="editNodeTrafficDetails"
-                        style="display: none; background: #fafbfc; border-radius: var(--editor-card-radius); padding: 12px; border: 1px solid var(--editor-border); margin-bottom: 15px;">
-                        <div
-                            style="font-size: 13px; font-weight: 600; color: #666; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center;">
-                            <span>流量消耗</span>
-                            <div style="display:flex; align-items:center; gap:8px;">
+                    <div class="edit-disclosure" id="editNodeTrafficDetails" style="display: none;">
+                        <div class="edit-disclosure-head" role="button" tabindex="0" aria-expanded="false" onclick="toggleEditDisclosure('editNodeTrafficDetails')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleEditDisclosure('editNodeTrafficDetails');}">
+                            <span class="edit-disclosure-title">流量消耗</span>
+                            <span class="edit-disclosure-right">
+                                <span id="editNodeTrafficSummary" class="edit-disclosure-summary">0 B / 0 B</span>
+                                <svg class="edit-disclosure-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                            </span>
+                        </div>
+                        <div class="edit-disclosure-body">
+                            <div
+                                style="font-size: 12px; font-weight: 600; color: #666; margin-bottom: 9px; display: flex; justify-content: space-between; align-items: center;">
                                 <span id="editNodeAgentVersion"
-                                    style="font-size: 11px; color: #999; font-weight: normal;"></span>
+                                    style="font-size: 11px; color: #8e8e93; font-weight: 500;"></span>
                                 <button type="button" id="btnCheckAgentUpdate" onclick="confirmCheckAgentUpdate()"
-                                    style="height:26px; border:1px solid rgba(0,0,0,0.08); background:#fff; color:#1d1d1f; border-radius:999px; font-size:11.5px; font-weight:600; padding:0 10px; cursor:pointer;">检查更新</button>
+                                    style="height:24px; border:1px solid rgba(0,0,0,0.09); background:#fff; color:#1d1d1f; border-radius:7px; font-size:11.5px; font-weight:600; padding:0 9px; cursor:pointer;">检查更新</button>
                             </div>
-                        </div>
 
-                        <div
-                            style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
-                            <span style="font-size: 12px; color: #555; width: 35px; font-weight: 600;">上传</span>
                             <div
-                                style="flex: 1; height: 18px; background: #eef0f4; border-radius: 999px; margin-left: 10px; position: relative; overflow: hidden;">
-                                <div id="editNodeTrafficUpBar"
-                                    style="position: absolute; top: 0; left: 0; height: 100%; width: 0%; background: #34c759; border-radius: 999px; transition: width 0.5s ease;">
+                                style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
+                                <span style="font-size: 11.5px; color: #555; width: 32px; font-weight: 600;">上传</span>
+                                <div
+                                    style="flex: 1; height: 16px; background: #eef0f4; border-radius: 999px; margin-left: 8px; position: relative; overflow: hidden;">
+                                    <div id="editNodeTrafficUpBar"
+                                        style="position: absolute; top: 0; left: 0; height: 100%; width: 0%; background: #34c759; border-radius: 999px; transition: width 0.5s ease;">
+                                    </div>
+                                    <div id="editNodeTrafficUpText"
+                                        style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 700; color: #1d1d1f; text-shadow: 0 0 4px rgba(255,255,255,0.9); z-index: 1;">
+                                        0 B</div>
                                 </div>
-                                <div id="editNodeTrafficUpText"
-                                    style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #1d1d1f; text-shadow: 0 0 4px rgba(255,255,255,0.9); z-index: 1;">
-                                    0 B</div>
                             </div>
-                        </div>
 
-                        <div style="display: flex; align-items: center; justify-content: space-between;">
-                            <span style="font-size: 12px; color: #555; width: 35px; font-weight: 600;">下载</span>
-                            <div
-                                style="flex: 1; height: 18px; background: #eef0f4; border-radius: 999px; margin-left: 10px; position: relative; overflow: hidden;">
-                                <div id="editNodeTrafficDownBar"
-                                    style="position: absolute; top: 0; left: 0; height: 100%; width: 0%; background: #007aff; border-radius: 999px; transition: width 0.5s ease;">
+                            <div style="display: flex; align-items: center; justify-content: space-between;">
+                                <span style="font-size: 11.5px; color: #555; width: 32px; font-weight: 600;">下载</span>
+                                <div
+                                    style="flex: 1; height: 16px; background: #eef0f4; border-radius: 999px; margin-left: 8px; position: relative; overflow: hidden;">
+                                    <div id="editNodeTrafficDownBar"
+                                        style="position: absolute; top: 0; left: 0; height: 100%; width: 0%; background: #007aff; border-radius: 999px; transition: width 0.5s ease;">
+                                    </div>
+                                    <div id="editNodeTrafficDownText"
+                                        style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 700; color: #1d1d1f; text-shadow: 0 0 4px rgba(255,255,255,0.9); z-index: 1;">
+                                        0 B</div>
                                 </div>
-                                <div id="editNodeTrafficDownText"
-                                    style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #1d1d1f; text-shadow: 0 0 4px rgba(255,255,255,0.9); z-index: 1;">
-                                    0 B</div>
-                            </div>
-                        </div>
-                        <div
-                            style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px;">
-                            <div
-                                style="background: #fff; border: 1px solid rgba(0,0,0,0.06); border-radius: 12px; padding: 8px 10px;">
-                                <div style="font-size: 11px; color: #8e8e93; margin-bottom: 4px;">上次重置时间</div>
-                                <div id="editNodeTrafficResetAt"
-                                    style="font-size: 12px; color: #1d1d1f; font-weight: 600; word-break: break-word;">未重置</div>
                             </div>
                             <div
-                                style="background: #fff; border: 1px solid rgba(0,0,0,0.06); border-radius: 12px; padding: 8px 10px;">
-                                <div style="font-size: 11px; color: #8e8e93; margin-bottom: 4px;">流量更新时间</div>
-                                <div id="editNodeTrafficUpdateAt"
-                                    style="font-size: 12px; color: #1d1d1f; font-weight: 600; word-break: break-word;">--</div>
+                                style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 9px;">
+                                <div
+                                    style="background: #fafbfc; border: 1px solid rgba(0,0,0,0.06); border-radius: 8px; padding: 6px 8px;">
+                                    <div style="font-size: 10.5px; color: #8e8e93; margin-bottom: 2px;">上次重置时间</div>
+                                    <div id="editNodeTrafficResetAt"
+                                        style="font-size: 11.5px; color: #1d1d1f; font-weight: 600; word-break: break-word;">未重置</div>
+                                </div>
+                                <div
+                                    style="background: #fafbfc; border: 1px solid rgba(0,0,0,0.06); border-radius: 8px; padding: 6px 8px;">
+                                    <div style="font-size: 10.5px; color: #8e8e93; margin-bottom: 2px;">流量更新时间</div>
+                                    <div id="editNodeTrafficUpdateAt"
+                                        style="font-size: 11.5px; color: #1d1d1f; font-weight: 600; word-break: break-word;">--</div>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -1348,6 +1437,29 @@
 
     let originalRoutingType = 1;
     let isInitializingEdit = false;
+
+    function toggleEditDisclosure(id) {
+        const card = document.getElementById(id);
+        if (!card) return;
+        const open = card.classList.toggle('is-open');
+        const head = card.querySelector('.edit-disclosure-head');
+        if (head) head.setAttribute('aria-expanded', String(open));
+    }
+
+    function updateEditTrafficRuleSummary() {
+        const summaryEl = document.getElementById('editNodeTrafficRuleSummary');
+        if (!summaryEl) return;
+        const mode = document.getElementById('editNodeResetMode')?.value || 'off';
+        const day = document.getElementById('editNodeResetDay')?.value || '1';
+        const interval = document.getElementById('editNodeResetIntervalDays')?.value || '30';
+        const limitRaw = (document.getElementById('editNodeTrafficLimit')?.value || '').trim();
+        let modeText = '不自动重置';
+        if (mode === 'fixed_day') modeText = `每月${day}日`;
+        else if (mode === 'calendar_month') modeText = '自然月';
+        else if (mode === 'interval_days') modeText = `每${interval}天`;
+        const limitText = (!limitRaw || /^0(\.0+)?\s*B?$/i.test(limitRaw)) ? '不限' : limitRaw;
+        summaryEl.textContent = `${modeText} · ${limitText}`;
+    }
 
     function parseTrafficLimitInputToBytes(raw) {
         const text = String(raw || '').trim();
@@ -1516,6 +1628,14 @@
         const limitBytes = node.traffic_limit || 0;
         document.getElementById('editNodeTrafficLimit').value = formatTrafficLimitBytes(limitBytes);
         document.getElementById('editNodeTrafficLimitType').value = node.traffic_limit_type || 'total';
+        updateEditTrafficRuleSummary();
+
+        // 默认折叠收起所有可展开区块
+        document.querySelectorAll('#editNodeModal .edit-disclosure').forEach(el => {
+            el.classList.remove('is-open');
+            const head = el.querySelector('.edit-disclosure-head');
+            if (head) head.setAttribute('aria-expanded', 'false');
+        });
 
         // [新增] 渲染详细流量统计条与更新时间
         const upBytes = node.traffic_up || 0;
@@ -1533,6 +1653,10 @@
 
         const trafficDetailsEl = document.getElementById('editNodeTrafficDetails');
         trafficDetailsEl.style.display = 'block';
+        const trafficSummaryEl = document.getElementById('editNodeTrafficSummary');
+        if (trafficSummaryEl) {
+            trafficSummaryEl.textContent = `↑ ${formatBytes(upBytes)} · ↓ ${formatBytes(downBytes)}`;
+        }
 
         // 计算进度条百分比
         // 计算进度条百分比 (以上传和下载总和为 100%，直观展示流量倾向)

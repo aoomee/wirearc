@@ -262,13 +262,26 @@
         padding: 16px;
         overflow-y: auto;
         background: #fafbfc;
+        display: flex;
+        flex-direction: column;
     }
 
     .logv-empty {
+        flex: 1;
+        min-height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
         text-align: center;
-        color: #999;
-        margin-top: 80px;
+        color: #8e8e93;
+        margin: 0;
+        padding: 24px 16px;
+        box-sizing: border-box;
         font-size: 13px;
+    }
+
+    .logv-empty .wa-loading-state {
+        padding: 0;
     }
 
     .logv-item {
@@ -455,11 +468,15 @@
     .logd-btn-copy {
         background: #eaf4ff;
         color: #007aff;
-        border: 1px solid rgba(0, 122, 255, 0.16);
-        border-radius: 999px;
-        padding: 7px 16px;
+        border: 1px solid rgba(0, 122, 255, 0.18);
+        border-radius: 10px;
+        height: 32px;
+        padding: 0 14px;
         font-size: 12.5px;
         font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
         cursor: pointer;
         transition: all 0.18s ease;
     }
@@ -472,10 +489,14 @@
         background: #f2f3f7;
         color: #1d1d1f;
         border: none;
-        border-radius: 999px;
-        padding: 7px 18px;
+        border-radius: 10px;
+        height: 32px;
+        padding: 0 16px;
         font-size: 12.5px;
         font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
         cursor: pointer;
         transition: all 0.18s ease;
     }

@@ -432,8 +432,8 @@
 
             .sub-card {
                 background: var(--card-bg);
-                border-radius: 26px;
-                padding: 18px 20px;
+                border-radius: 24px;
+                padding: 15px 20px 18px;
                 box-shadow: var(--shadow-card);
                 border: 1px solid rgba(0, 0, 0, 0.04);
                 height: 100%;
@@ -454,9 +454,10 @@
                 justify-content: space-between;
                 align-items: center;
                 gap: 10px;
+                min-height: 32px;
                 margin-bottom: 14px;
-                padding-bottom: 12px;
-                border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+                padding-bottom: 14px;
+                border-bottom: 1px solid rgba(0, 0, 0, 0.055);
             }
 
             .card-header-left {
@@ -552,22 +553,30 @@
            6. 右侧面板：快捷操作按钮 (Action Buttons)
            ========================================================= */
             .btn-custom-common {
-                height: 34px;
-                font-size: 13px;
-                padding: 0 16px;
+                height: 30px;
+                font-size: 12.5px;
+                line-height: 1;
+                padding: 0 12px;
                 color: white;
-                border-radius: 999px;
-                border: none;
+                border-radius: 9px;
+                border: 1px solid transparent;
+                box-sizing: border-box;
                 cursor: pointer;
                 font-weight: 600;
-                transition: all 0.25s var(--ease-spring);
+                transition: all 0.22s var(--ease-spring);
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
                 white-space: nowrap;
                 text-decoration: none;
                 letter-spacing: 0.01em;
-                gap: 6px;
+                gap: 5px;
+                flex-shrink: 0;
+            }
+
+            .btn-custom-common svg {
+                width: 13.5px;
+                height: 13.5px;
                 flex-shrink: 0;
             }
 
@@ -577,39 +586,42 @@
 
             .btn-color-purple {
                 background-color: #6c5ce7;
-                box-shadow: 0 3px 10px rgba(108, 92, 231, 0.24);
+                box-shadow: 0 2px 6px rgba(108, 92, 231, 0.22);
             }
 
             .btn-color-purple:hover {
                 background-color: #5a4bcf;
                 box-shadow:
-                    0 0 0 3px rgba(108, 92, 231, 0.16),
-                    0 4px 12px rgba(108, 92, 231, 0.26);
+                    0 0 0 3px rgba(108, 92, 231, 0.14),
+                    0 3px 10px rgba(108, 92, 231, 0.24);
             }
 
             .btn-color-blue {
-                background: linear-gradient(180deg, #1a90ff 0%, #007aff 100%);
-                box-shadow: 0 3px 10px rgba(0, 122, 255, 0.22);
+                background: linear-gradient(180deg, #1a8cff 0%, #007aff 100%);
+                border-color: rgba(0, 98, 204, 0.12);
+                box-shadow: 0 1px 4px rgba(0, 122, 255, 0.22);
             }
 
             .btn-color-blue:hover {
-                background: linear-gradient(180deg, #007aff 0%, #0062cc 100%);
+                background: linear-gradient(180deg, #007aff 0%, #0066d6 100%);
                 box-shadow:
-                    0 0 0 3px rgba(0, 122, 255, 0.16),
-                    0 4px 12px rgba(0, 122, 255, 0.26);
+                    0 0 0 3px rgba(0, 122, 255, 0.14),
+                    0 2px 8px rgba(0, 122, 255, 0.24);
             }
 
-            /* 次级柔和浅蓝按钮，让右上角操作组层次分明不刺眼 */
+            /* 次级柔和按钮：加入极细边框与主按钮等高对齐，轮廓清晰不发虚 */
             .btn-color-soft {
-                background: #eef6ff;
-                color: #007aff;
-                box-shadow: none;
+                background: #f5f9ff;
+                color: #0066d6;
+                border-color: rgba(0, 122, 255, 0.2);
+                box-shadow: 0 1px 2px rgba(0, 0, 0, 0.02);
             }
 
             .btn-color-soft:hover {
-                background: #e3f0ff;
-                color: #0062cc;
-                box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.12);
+                background: #eaf3ff;
+                color: #0055b3;
+                border-color: rgba(0, 122, 255, 0.34);
+                box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.1);
             }
 
             .rule-actions {
@@ -1512,7 +1524,7 @@
                             </span>
                             快捷操作
                         </span>
-                        <div style="display: flex; gap: 10px">
+                        <div style="display: flex; align-items: center; gap: 8px">
                             <a
                                 href="javascript:void(0)"
                                 onclick="openSubLinksModal()"
@@ -1676,7 +1688,7 @@
                                 class="card-title"
                                 style="
                                     color: #1d1d1f;
-                                    font-size: 16px;
+                                    font-size: 15.5px;
                                     font-weight: 700;
                                 "
                             >
@@ -1729,7 +1741,7 @@
                                 class="card-title"
                                 style="
                                     color: #1d1d1f;
-                                    font-size: 16px;
+                                    font-size: 15.5px;
                                     font-weight: 700;
                                 "
                             >
@@ -1945,7 +1957,7 @@
                             }, 200);
 
                             if (sourceUUIDs.length === 0) {
-                                evt.from.innerHTML = `<div style="text-align: center; color: #86868b; font-size: 13px; margin-top: 30px;" class="empty-tip">暂无节点数据</div>`;
+                                evt.from.innerHTML = `<div style="display: flex; align-items: center; justify-content: center; min-height: 76px; color: #86868b; font-size: 13px;" class="empty-tip">暂无节点数据</div>`;
                             }
                         }
 
@@ -2023,7 +2035,7 @@
                 container.innerHTML = "";
 
                 if (!nodes || nodes.length === 0) {
-                    container.innerHTML = `<div style="text-align: center; color: #86868b; font-size: 13px; margin: 18px 0;" class="empty-tip">暂无节点数据</div>`;
+                    container.innerHTML = `<div style="display: flex; align-items: center; justify-content: center; min-height: 76px; color: #86868b; font-size: 13px;" class="empty-tip">暂无节点数据</div>`;
                     return;
                 }
 
@@ -2775,11 +2787,15 @@
             }
             .wa-dialog-btn {
                 border: none;
-                border-radius: 999px;
-                padding: 9px 20px;
+                border-radius: 10px;
+                height: 34px;
+                padding: 0 18px;
                 font-size: 13px;
                 font-weight: 600;
                 cursor: pointer;
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
                 transition: background-color 0.16s ease, transform 0.14s ease, box-shadow 0.16s ease;
                 font-family: inherit;
             }

@@ -847,7 +847,7 @@ function renderNodeWGCard() {
     }
     const hasEnrollCmd = !!(enrollBox && !enrollBox.hidden);
     const showSetup = !!setupMsg || hasEnrollCmd || (nodeWGEditor.loaded && (failedChecks.length > 0 || bindStatus !== 'bound'));
-    const forceExpand = !!setupMsg || hasEnrollCmd || (!!p && nodeWGBlocksOrdinary() && !machineReady);
+    const forceExpand = !!setupMsg || hasEnrollCmd;
     const isSetupOpen = showSetup && (forceExpand || nodeWGEditor.setupOpen === true);
     setup.hidden = !showSetup;
     setup.classList.toggle('is-open', isSetupOpen);
