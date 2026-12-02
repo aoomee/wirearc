@@ -41,7 +41,7 @@ func TestPortForwardSharedLandingAndVisibility(t *testing.T) {
 	if err := c.db.Create(&database.AgentIdentity{NodeUUID: a.UUID, InstallID: a.InstallID, Bound: true, SecretHash: strings.Repeat("c", 64)}).Error; err != nil {
 		t.Fatal(err)
 	}
-	req := ForwardRequest{"entry", "landing", 8444, "wireguard", "reality"}
+	req := ForwardRequest{EntryUUID: "entry", PeerUUID: "landing", EntryPort: 8444, Mode: "wireguard", Protocol: "reality"}
 	if err := CreateForward(req); err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestPortForwardFastPathRenewalAndDynamicRevisionSelfHeal(t *testing.T) {
 		fastCalls = append(fastCalls, id+"/"+action)
 		return json.Marshal(wgrelay.Status{PairID: r.ID, Revision: 1, Phase: "active", ProxyListening: true, TargetTCPVerified: true})
 	}
-	if err := syncForwardWithFastPath(context.Background(), r, target, fastSend, true); err != nil {
+	if _, err := syncForwardWithFastPath(context.Background(), r, target, fastSend, true); err != nil {
 		t.Fatalf("fast-path renewal failed: %v", err)
 	}
 	if got := strings.Join(fastCalls, ","); got != "aaaaaaaaaaaa/wg-forward-verify,aaaaaaaaaaaa/wg-forward-activate" {
@@ -202,7 +202,7 @@ func TestPortForwardFastPathRenewalAndDynamicRevisionSelfHeal(t *testing.T) {
 		}
 		return json.Marshal(wgrelay.Status{PairID: r.ID, Revision: 1, Phase: "active", PublicKey: "fake-pub", ProxyListening: true, TargetTCPVerified: true})
 	}
-	if err := syncForwardWithFastPath(context.Background(), r, target, fallbackSend, true); err != nil {
+	if _, err := syncForwardWithFastPath(context.Background(), r, target, fallbackSend, true); err != nil {
 		t.Fatalf("fallback after agent restart failed: %v", err)
 	}
 	if len(fallbackCalls) != 7 {

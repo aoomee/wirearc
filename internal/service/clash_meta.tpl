@@ -132,6 +132,9 @@ proxy_groups: &proxy_groups
     - 总模式
     - 🇨🇳 大陆
     - ⛔️ 拒绝连接
+{{range .ForwardGroups}}
+    - {{printf "%q" .Name}}
+{{end}}
   use:
     - 中转机场
     - 落地机场
@@ -140,7 +143,7 @@ proxy_groups: &proxy_groups
 proxy-groups:
 {{range .ForwardGroups}}
   - name: {{printf "%q" .Name}}
-    type: fallback
+    type: {{if .GroupType}}{{.GroupType}}{{else}}fallback{{end}}
     url: https://www.gstatic.com/generate_204
     interval: 30
     lazy: false

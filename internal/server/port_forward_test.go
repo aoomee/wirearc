@@ -15,7 +15,7 @@ import (
 
 func TestPortForwardAPIAndDeleteProtection(t *testing.T) {
 	wgTestDB(t)
-	if err := database.DB.AutoMigrate(&database.AgentIdentity{}, &database.WGPair{}, &database.WGPairNode{}, &database.PortForward{}, &database.AirportNode{}, &database.CustomNode{}); err != nil {
+	if err := database.DB.AutoMigrate(&database.AgentIdentity{}, &database.WGPair{}, &database.WGPairNode{}, &database.ForwardGroup{}, &database.PortForward{}, &database.AirportNode{}, &database.CustomNode{}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
 	if err := database.DB.Create(&database.SysConfig{Key: "sub_token", Value: "pf-sub-token"}).Error; err != nil {
@@ -136,5 +136,74 @@ func TestPortForwardAPIAndDeleteProtection(t *testing.T) {
 		if r.Code != http.StatusServiceUnavailable {
 			t.Fatalf("%s expected 503 on corrupt visibility JSON, got %d body=%s", tc.name, r.Code, r.Body.String())
 		}
+	}
+}
+
+func TestForwardGroupCRUDAndSecretIsolation(t *testing.T) {
+	wgTestDB(t)
+	if err := database.DB.AutoMigrate(&database.AgentIdentity{}, &database.WGPair{}, &database.WGPairNode{}, &database.ForwardGroup{}, &database.PortForward{}); err != nil {
+		t.Fatalf("automigrate: %v", err)
+	}
+	vlessLink := "vless://11111111-2222-4333-8444-555555555555@198.51.100.2:8443?security=reality&type=tcp&sni=example.com&pbk=" +
+		base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("p", 32))) + "&sid=1234#landing"
+	landing := database.NodePool{
+		UUID: "grp-land-1", InstallID: "grpland00001", Name: "Landing", RoutingType: 2,
+		IPV4: "198.51.100.2", Links: map[string]string{"reality": vlessLink}, LinkPorts: map[string]int{"reality": 8443},
+	}
+	if err := database.DB.Create(&landing).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	const secretVal = "SUPER_SECRET_DDNS_TOKEN_987654"
+	const keyIDVal = "ALI_AK_SECRET_123456789"
+	createBody, _ := json.Marshal(service.ForwardGroupRequest{
+		Name:          "主力中转组",
+		PeerUUID:      landing.UUID,
+		Protocol:      "reality",
+		EntryPort:     18443,
+		Strategy:      service.ForwardStrategyResetCycle,
+		DDNSEnabled:   true,
+		DDNSProvider:  "alidns",
+		DDNSDomain:    "relay.example.com",
+		DDNSTTL:       60,
+		DDNSKeyID:     keyIDVal,
+		DDNSKeySecret: secretVal,
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/forward-groups", bytes.NewReader(createBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-WireArc-WG", "1")
+	rec := httptest.NewRecorder()
+	apiForwardGroups(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/forward-groups status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), secretVal) || strings.Contains(rec.Body.String(), keyIDVal) {
+		t.Fatalf("POST response leaked DDNS credentials: %s", rec.Body.String())
+	}
+
+	// GET /api/forward-groups & GET /api/forwards must NEVER expose raw DDNS secrets.
+	for _, tc := range []struct {
+		h    http.HandlerFunc
+		path string
+	}{
+		{apiForwardGroups, "/api/forward-groups"},
+		{apiForwards, "/api/forwards"},
+	} {
+		r := httptest.NewRecorder()
+		tc.h(r, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if r.Code != http.StatusOK {
+			t.Fatalf("%s status=%d", tc.path, r.Code)
+		}
+		if strings.Contains(r.Body.String(), secretVal) || strings.Contains(r.Body.String(), keyIDVal) {
+			t.Fatalf("%s leaked DDNS credentials: %s", tc.path, r.Body.String())
+		}
+	}
+
+	// Deleting landing node must be blocked while ForwardGroup references it.
+	delNodeBody, _ := json.Marshal(map[string]string{"uuid": landing.UUID})
+	delNodeRec := httptest.NewRecorder()
+	apiDeleteNode(delNodeRec, httptest.NewRequest(http.MethodPost, "/api/delete-node", bytes.NewReader(delNodeBody)))
+	if !strings.Contains(delNodeRec.Body.String(), "中转调度组") {
+		t.Fatalf("expected delete guard for ForwardGroup landing node, got: %s", delNodeRec.Body.String())
 	}
 }

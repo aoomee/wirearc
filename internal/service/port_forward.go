@@ -29,11 +29,21 @@ const (
 )
 
 type ForwardRequest struct {
+	GroupID   string `json:"group_id,omitempty"`
 	EntryUUID string `json:"entry_uuid"`
 	PeerUUID  string `json:"peer_uuid"`
 	EntryPort int    `json:"entry_port"`
 	Mode      string `json:"mode"`
 	Protocol  string `json:"protocol"`
+	Priority  int    `json:"priority,omitempty"`
+	Weight    int    `json:"weight,omitempty"`
+}
+
+type ForwardMemberUpdate struct {
+	ID       string `json:"id"`
+	Priority *int   `json:"priority,omitempty"`
+	Weight   *int   `json:"weight,omitempty"`
+	Enabled  *bool  `json:"enabled,omitempty"`
 }
 
 type forwardTarget struct {
@@ -130,8 +140,27 @@ func forwardNodes(db *gorm.DB, r database.PortForward) (t forwardTarget, err err
 }
 
 func CreateForward(q ForwardRequest) error {
+	q.GroupID = strings.TrimSpace(q.GroupID)
+	if q.GroupID != "" && database.DB != nil {
+		var grp database.ForwardGroup
+		if err := database.DB.First(&grp, "id = ?", q.GroupID).Error; err != nil {
+			return errors.New("所属中转调度组不存在")
+		}
+		q.PeerUUID = grp.PeerUUID
+		q.Protocol = grp.Protocol
+		q.EntryPort = grp.EntryPort
+	}
 	if q.EntryPort < 1 || q.EntryPort > 65535 || (q.Mode != "public" && q.Mode != "wireguard") || q.Protocol == "" {
 		return errors.New("端口、协议或传输方式无效")
+	}
+	if q.Priority <= 0 {
+		q.Priority = 10
+	}
+	if q.Weight < 1 {
+		q.Weight = 1
+	}
+	if q.Weight > 20 {
+		q.Weight = 20
 	}
 	unlock := WGAcquireNodeLocks(q.EntryUUID, q.PeerUUID)
 	defer unlock()
@@ -142,11 +171,15 @@ func CreateForward(q ForwardRequest) error {
 			PeerRemoved:  true,
 			Revision:     1,
 			ID:           strings.ReplaceAll(id.String(), "-", ""),
+			GroupID:      q.GroupID,
 			EntryUUID:    q.EntryUUID,
 			PeerUUID:     q.PeerUUID,
 			EntryPort:    q.EntryPort,
 			Mode:         q.Mode,
 			Protocol:     q.Protocol,
+			Priority:     q.Priority,
+			Weight:       q.Weight,
+			Enabled:      true,
 		}
 		t, err := forwardNodes(tx, r)
 		if err != nil {
@@ -187,12 +220,59 @@ func CreateForward(q ForwardRequest) error {
 	})
 }
 
+func UpdateForwardMember(u ForwardMemberUpdate) error {
+	id := strings.TrimSpace(u.ID)
+	if id == "" {
+		return errors.New("缺少线路 ID")
+	}
+	updates := map[string]interface{}{}
+	if u.Priority != nil {
+		p := *u.Priority
+		if p < 1 {
+			p = 1
+		}
+		if p > 999 {
+			p = 999
+		}
+		updates["priority"] = p
+	}
+	if u.Weight != nil {
+		w := *u.Weight
+		if w < 1 {
+			w = 1
+		}
+		if w > 20 {
+			w = 20
+		}
+		updates["weight"] = w
+	}
+	if u.Enabled != nil {
+		updates["enabled"] = *u.Enabled
+		if !*u.Enabled {
+			forwardHealth.Delete(id)
+		}
+	}
+	if len(updates) == 0 {
+		return nil
+	}
+	res := database.DB.Model(&database.PortForward{}).Where("id = ? AND removing = ?", id, false).Updates(updates)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return errors.New("线路不存在或正在清理")
+	}
+	return nil
+}
+
 type forwardObservation struct {
 	at               time.Time
 	confirmedAt      time.Time
 	message, link    string
 	activeRev        uint64
 	consecutiveFails int
+	latencyMs        int64
+	activeConns      int64
 }
 
 var forwardHealth sync.Map // id -> forwardObservation; a process restart requires fresh confirmation.
@@ -276,10 +356,11 @@ func forwardCommand(ctx context.Context, send forwardSender, id, identity, actio
 }
 
 func syncForward(ctx context.Context, r database.PortForward, t forwardTarget, send forwardSender) error {
-	return syncForwardWithFastPath(ctx, r, t, send, false)
+	_, err := syncForwardWithFastPath(ctx, r, t, send, false)
+	return err
 }
 
-func syncForwardWithFastPath(ctx context.Context, r database.PortForward, t forwardTarget, send forwardSender, alreadyActive bool) error {
+func syncForwardWithFastPath(ctx context.Context, r database.PortForward, t forwardTarget, send forwardSender, alreadyActive bool) (wgrelay.Status, error) {
 	entry := func(action string, p wgrelay.Payload) (wgrelay.Status, error) {
 		return forwardCommand(ctx, send, r.EntryInstallID, r.EntryIdentity, action, p)
 	}
@@ -297,18 +378,21 @@ func syncForwardWithFastPath(ctx context.Context, r database.PortForward, t forw
 		status, err = entry("public", ref)
 	} else {
 		if r.Slot == nil {
-			return errors.New("缺少 WG 隧道地址")
+			return status, errors.New("缺少 WG 隧道地址")
 		}
 		// Fast-path renewal for an already active WG route: only verify & renew lease (2 RPCs instead of 6).
 		if alreadyActive {
-			if _, e := entry("verify", ref); e == nil {
+			if vst, e := entry("verify", ref); e == nil {
 				if st, e2 := entry("activate", ref); e2 == nil && st.Phase == "active" && st.ProxyListening && st.TargetTCPVerified {
-					return nil
+					if st.LatencyMs <= 0 && vst.LatencyMs > 0 {
+						st.LatencyMs = vst.LatencyMs
+					}
+					return st, nil
 				} else if e2 != nil && !forwardNeedsFullSetup(e2) {
-					return e2
+					return st, e2
 				}
 			} else if !forwardNeedsFullSetup(e) {
-				return e
+				return vst, e
 			}
 		}
 		a, b := forwardPayloads(r, t)
@@ -318,32 +402,36 @@ func syncForwardWithFastPath(ctx context.Context, r database.PortForward, t forw
 		pb.PeerEndpoint = ""
 		sa, e := entry("prepare", pa)
 		if e != nil {
-			return e
+			return status, e
 		}
 		sb, e := peer("prepare", pb)
 		if e != nil {
-			return e
+			return status, e
 		}
 		a.PeerPublicKey = sb.PublicKey
 		b.PeerPublicKey = sa.PublicKey
 		if _, e = entry("configure", a); e != nil {
-			return e
+			return status, e
 		}
 		if _, e = peer("configure", b); e != nil {
-			return e
+			return status, e
 		}
-		if _, e = entry("verify", ref); e != nil {
-			return e
+		vst, e := entry("verify", ref)
+		if e != nil {
+			return status, e
 		}
 		status, err = entry("activate", ref)
+		if err == nil && status.LatencyMs <= 0 && vst.LatencyMs > 0 {
+			status.LatencyMs = vst.LatencyMs
+		}
 	}
 	if err != nil {
-		return err
+		return status, err
 	}
 	if status.Phase != "active" || !status.ProxyListening || !status.TargetTCPVerified {
-		return errors.New("前置监听或落地连通性尚未确认")
+		return status, errors.New("前置监听或落地连通性尚未确认")
 	}
-	return nil
+	return status, nil
 }
 
 func RequestForwardRemoval(id string) error {
@@ -430,6 +518,13 @@ func runForward(ctx context.Context, r database.PortForward) {
 		removeForward(ctx, r)
 		return
 	}
+	if !r.Enabled {
+		forwardHealth.Store(r.ID, forwardObservation{
+			at:      time.Now(),
+			message: "已手动停用",
+		})
+		return
+	}
 	now := time.Now()
 	var prev forwardObservation
 	if v, ok := forwardHealth.Load(r.ID); ok {
@@ -438,6 +533,7 @@ func runForward(ctx context.Context, r database.PortForward) {
 	rev := forwardRevision(r)
 
 	t, err := forwardNodes(database.DB, r)
+	var syncedStatus wgrelay.Status
 	hardFailure := false
 	if err != nil {
 		hardFailure = true
@@ -472,7 +568,7 @@ func runForward(ctx context.Context, r database.PortForward) {
 				}
 				return sendBoundCommand(c, id, hash, action, p)
 			}
-			err = syncForwardWithFastPath(ctx, r, t, send, prev.activeRev == rev && prev.link != "")
+			syncedStatus, err = syncForwardWithFastPath(ctx, r, t, send, prev.activeRev == rev && prev.link != "")
 			if err != nil && forwardNeedsRevisionBump(err) {
 				// Self-heal from agent-side failed/conflict state by advancing revision for next cycle.
 				_ = database.DB.Model(&database.PortForward{}).
@@ -490,6 +586,8 @@ func runForward(ctx context.Context, r database.PortForward) {
 			link:             wgHash(forwardedLink(t, r)),
 			activeRev:        rev,
 			consecutiveFails: 0,
+			latencyMs:        syncedStatus.LatencyMs,
+			activeConns:      syncedStatus.ActiveConns,
 		})
 		return
 	}
@@ -504,6 +602,8 @@ func runForward(ctx context.Context, r database.PortForward) {
 		obs.confirmedAt = prev.confirmedAt
 		obs.link = prev.link
 		obs.activeRev = prev.activeRev
+		obs.latencyMs = prev.latencyMs
+		obs.activeConns = prev.activeConns
 	}
 	forwardHealth.Store(r.ID, obs)
 }
@@ -532,6 +632,7 @@ func RunPortForwards(ctx context.Context) {
 				}()
 			}
 		}
+		reconcileForwardGroups(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -542,27 +643,40 @@ func RunPortForwards(ctx context.Context) {
 
 type ForwardView struct {
 	database.PortForward
-	Status   string `json:"status"`
-	Healthy  bool   `json:"healthy"`
-	WGPort   int    `json:"wg_port,omitempty"`
-	WGTarget string `json:"wg_target,omitempty"`
+	Status           string  `json:"status"`
+	Healthy          bool    `json:"healthy"`
+	LatencyMs        int64   `json:"latency_ms,omitempty"`
+	ActiveConns      int64   `json:"active_conns,omitempty"`
+	WGPort           int     `json:"wg_port,omitempty"`
+	WGTarget         string  `json:"wg_target,omitempty"`
+	EntryName        string  `json:"entry_name,omitempty"`
+	EntryIP          string  `json:"entry_ip,omitempty"`
+	PeerName         string  `json:"peer_name,omitempty"`
+	UsedPercent      float64 `json:"used_percent,omitempty"`
+	HasTrafficLimit  bool    `json:"has_traffic_limit,omitempty"`
+	DaysUntilReset   int     `json:"days_until_reset,omitempty"`
+	IsGroupActive    bool    `json:"is_group_active,omitempty"`
 }
 
 func ForwardList() ([]ForwardView, error) {
 	var rows []database.PortForward
-	if err := database.DB.Order("entry_uuid,entry_port").Find(&rows).Error; err != nil {
+	if err := database.DB.Order("priority ASC, entry_uuid ASC, entry_port ASC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make([]ForwardView, 0, len(rows))
 	for _, r := range rows {
-		v := ForwardView{PortForward: r, Status: "等待 Agent 确认"}
+		v := ForwardView{PortForward: r, Status: "等待 Agent 确认", DaysUntilReset: -1}
 		if r.Slot != nil {
 			_, b := forwardPayloads(r, forwardTarget{})
 			v.WGPort = b.ListenPort
 			v.WGTarget = strings.TrimSuffix(b.LocalAddress, "/32")
 		}
-		if value, ok := forwardHealth.Load(r.ID); ok {
+		if !r.Enabled {
+			v.Status = "已停用"
+		} else if value, ok := forwardHealth.Load(r.ID); ok {
 			obs := value.(forwardObservation)
+			v.LatencyMs = obs.latencyMs
+			v.ActiveConns = obs.activeConns
 			if obs.message != "" {
 				v.Status = obs.message
 			} else if !obs.confirmedAt.IsZero() && time.Since(obs.confirmedAt) < forwardFreshnessTTL {
@@ -590,7 +704,7 @@ func forwardSubscriptions(vis SubscriptionVisibilityConfig) []forwardSubEntry {
 		return nil
 	}
 	var rows []database.PortForward
-	if db.Where("removing = ?", false).Order("id").Find(&rows).Error != nil {
+	if db.Where("removing = ? AND enabled = ? AND (group_id = '' OR group_id IS NULL)", false, true).Order("priority ASC, id ASC").Find(&rows).Error != nil {
 		return nil
 	}
 	var out []forwardSubEntry

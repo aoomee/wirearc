@@ -1,5 +1,6 @@
-// Verify the port-forward modal UI layout, responsiveness, centered empty/loading states,
-// AGENTS.md button geometry, plain-text error safety, and create/remove flows.
+// Verify the upgraded port-forward / ForwardGroup DDNS modal UI layout, responsiveness,
+// centered empty/loading states, AGENTS.md button geometry, default-collapsed drawers,
+// plain-text error safety, and create/member/remove flows.
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
@@ -37,11 +38,12 @@ window.waConfirm = async (msg, opts) => {
     const pageErrors = [];
     page.on('pageerror', err => pageErrors.push(err.message));
 
+    let groups = [];
     let routes = [];
     const nodes = [
       { uuid: 'entry-1', name: '香港前置 A', role: 1, ipv4: '198.51.100.1', protocols: ['reality'], binding_status: 'bound' },
-      { uuid: 'land-1', name: '日本落地 L', role: 2, ipv4: '198.51.100.2', protocols: ['reality'], binding_status: 'bound' },
-      { uuid: 'entry-2', name: '未绑定前置', role: 1, ipv4: '198.51.100.3', protocols: [], binding_status: 'unbound' }
+      { uuid: 'entry-2', name: '新加坡前置 B', role: 1, ipv4: '198.51.100.3', protocols: ['reality'], binding_status: 'bound' },
+      { uuid: 'land-1', name: '日本落地 L', role: 2, ipv4: '198.51.100.2', protocols: ['reality'], binding_status: 'bound' }
     ];
     let failNextCreate = false;
 
@@ -51,32 +53,62 @@ window.waConfirm = async (msg, opts) => {
         return route.fulfill({ contentType: 'text/html', body: html });
       }
       if (url.pathname === '/api/forwards' && route.request().method() === 'GET') {
-        return route.fulfill({ status: 200, json: { routes, nodes } });
+        return route.fulfill({ status: 200, json: { routes, groups, nodes } });
       }
-      if (url.pathname === '/api/forwards' && route.request().method() === 'POST') {
+      if (url.pathname === '/api/forward-groups' && route.request().method() === 'POST') {
         if (failNextCreate) {
           failNextCreate = false;
-          return route.fulfill({ status: 409, json: { status: 'error', message: '端口冲突 <img src=x onerror=alert(1)>' } });
+          return route.fulfill({ status: 409, json: { status: 'error', message: '域名无效 <img src=x onerror=alert(1)>' } });
         }
         const body = route.request().postDataJSON();
-        routes = [{
-          id: 'pf-1',
-          entry_uuid: body.entry_uuid,
+        groups = [{
+          id: 'grp-1',
+          name: body.name,
           peer_uuid: body.peer_uuid,
-          entry_port: body.entry_port,
-          mode: body.mode,
+          peer_name: '日本落地 L',
           protocol: body.protocol,
-          status: 'TCP 可达',
-          healthy: true,
-          wg_port: body.mode === 'wireguard' ? 60012 : 0,
-          wg_target: body.mode === 'wireguard' ? '10.210.0.25' : '',
-          removing: false
+          entry_port: body.entry_port,
+          strategy: body.strategy,
+          switchback: body.switchback,
+          cooldown_sec: body.cooldown_sec,
+          ddns_enabled: body.ddns_enabled,
+          ddns_provider: body.ddns_provider,
+          ddns_domain: body.ddns_domain,
+          ddns_ttl: body.ddns_ttl,
+          active_route_id: 'pf-1',
+          active_ip: '198.51.100.1',
+          last_switch_reason: '按重置周期切换至 香港前置 A（距重置 3 天）',
+          healthy_count: 1,
+          total_count: 1,
+          members: [{
+            id: 'pf-1',
+            group_id: 'grp-1',
+            entry_uuid: 'entry-1',
+            entry_name: '香港前置 A',
+            entry_ip: '198.51.100.1',
+            peer_uuid: 'land-1',
+            entry_port: body.entry_port,
+            mode: 'wireguard',
+            protocol: 'reality',
+            priority: 10,
+            weight: 1,
+            enabled: true,
+            healthy: true,
+            is_group_active: true,
+            status: 'TCP 可达',
+            latency_ms: 24,
+            active_conns: 3,
+            has_traffic_limit: true,
+            used_percent: 38,
+            days_until_reset: 3,
+            wg_port: 60012
+          }]
         }];
-        return route.fulfill({ status: 201, json: { saved: true } });
+        return route.fulfill({ status: 201, json: { saved: true, group: groups[0] } });
       }
-      if (url.pathname === '/api/forwards/remove' && route.request().method() === 'POST') {
-        routes = routes.map(r => ({ ...r, removing: true, status: '等待 Agent 清理', healthy: false }));
-        return route.fulfill({ status: 200, json: { removing: true } });
+      if (url.pathname === '/api/forward-groups/delete' && route.request().method() === 'POST') {
+        groups = [];
+        return route.fulfill({ status: 200, json: { deleted: true } });
       }
       return route.abort();
     });
@@ -86,13 +118,15 @@ window.waConfirm = async (msg, opts) => {
     await page.waitForSelector('#portForwardModal.active');
     await page.waitForSelector('.pf-state-center');
 
-    // Verify centered empty state + AGENTS.md button dimensions (30px header, 34px footer).
+    // Verify collapsible drawers start collapsed on open, centered empty state, and AGENTS.md button dimensions.
     const metrics = await page.evaluate(() => {
       const headBtn = document.getElementById('pfRefresh').getBoundingClientRect();
       const footBtn = document.getElementById('pfClose').getBoundingClientRect();
       const empty = document.querySelector('.pf-state-center');
       const emptyStyle = getComputedStyle(empty);
       return {
+        groupDrawerHidden: document.getElementById('pfGroupDrawer').hidden,
+        routeDrawerHidden: document.getElementById('pfRouteDrawer').hidden,
         headH: Math.round(headBtn.height),
         headR: getComputedStyle(document.getElementById('pfRefresh')).borderRadius,
         footH: Math.round(footBtn.height),
@@ -101,6 +135,8 @@ window.waConfirm = async (msg, opts) => {
         justifyContent: emptyStyle.justifyContent
       };
     });
+    assert.equal(metrics.groupDrawerHidden, true, 'create group drawer must start collapsed');
+    assert.equal(metrics.routeDrawerHidden, true, 'create route drawer must start collapsed');
     assert.equal(metrics.headH, 30, 'header action button must be 30px tall');
     assert.equal(metrics.headR, '9px', 'header action button must have 9px radius');
     assert.equal(metrics.footH, 34, 'footer button must be 34px tall');
@@ -108,25 +144,32 @@ window.waConfirm = async (msg, opts) => {
     assert.equal(metrics.alignItems, 'center');
     assert.equal(metrics.justifyContent, 'center');
 
-    // Error rendering must stay plain text (no HTML injection).
+    // Open group drawer, verify plain-text XSS-safe error handling.
+    await page.click('#pfNewBtn');
+    await page.waitForSelector('#pfGroupDrawer:not([hidden])');
     failNextCreate = true;
-    await page.fill('#pfPort', '8443');
-    await page.click('#pfSubmit');
-    await page.waitForFunction(() => document.getElementById('pfMsg').textContent.includes('端口冲突'));
+    await page.fill('#pfGroupName', '香港主力中转');
+    await page.fill('#pfGroupPort', '18443');
+    await page.selectOption('#pfGroupStrategy', 'reset_cycle');
+    await page.check('#pfGroupDDNSEnabled');
+    await page.waitForSelector('#pfDDNSFields:not([hidden])');
+    await page.fill('#pfDDNSDomain', 'hk-relay.example.com');
+    await page.click('#pfGroupSubmit');
+    await page.waitForFunction(() => document.getElementById('pfMsg').textContent.includes('域名无效'));
     assert.equal(await page.locator('#pfMsg img').count(), 0);
 
-    // Create a WireGuard port-forward route and verify status pills render cleanly.
-    await page.selectOption('#pfMode', 'wireguard');
-    await page.fill('#pfPort', '18443');
-    await page.click('#pfSubmit');
-    await page.waitForSelector('.pf-row');
-    const rowText = await page.locator('.pf-row').innerText();
-    assert.match(rowText, /香港前置 A : 18443 → 日本落地 L/);
-    assert.match(rowText, /WireGuard/);
-    assert.match(rowText, /TCP 可达/);
-    assert.match(rowText, /60012/);
+    // Submit valid DDNS ForwardGroup and verify topology card renders latency, conns, reset days, and active pill.
+    await page.click('#pfGroupSubmit');
+    await page.waitForSelector('.pf-group-card');
+    const cardText = await page.locator('.pf-group-card').innerText();
+    assert.match(cardText, /香港主力中转/);
+    assert.match(cardText, /按重置周期/);
+    assert.match(cardText, /hk-relay\.example\.com → 198\.51\.100\.1/);
+    assert.match(cardText, /主用中/);
+    assert.match(cardText, /延迟 24ms/);
+    assert.match(cardText, /距重置 3 天/);
 
-    // Verify no horizontal overflow across 1280px, 375px, and 320px viewports.
+    // Verify zero horizontal overflow across 1280px, 375px, and 320px viewports.
     for (const width of [1280, 375, 320]) {
       await page.setViewportSize({ width, height: 760 });
       const overflow = await page.evaluate(() => {
@@ -140,19 +183,19 @@ window.waConfirm = async (msg, opts) => {
       assert.ok(overflow.cardOverflow <= 1, `modal card overflow at ${width}px: ${overflow.cardOverflow}`);
     }
 
-    // Remove route using waConfirm (never native confirm).
+    // Delete group uses waConfirm (never native confirm).
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.click('.pf-remove-btn');
-    await page.waitForFunction(() => document.querySelector('.pf-remove-btn')?.disabled === true);
+    await page.click('.pf-group-head .pf-mini-btn-danger');
+    await page.waitForSelector('.pf-state-center');
     const confirmCalls = await page.evaluate(() => window.__waConfirmCalls.length);
-    assert.equal(confirmCalls, 1, 'must use window.waConfirm for route removal');
+    assert.equal(confirmCalls, 1, 'must use window.waConfirm for group deletion');
 
     // Escape closes modal cleanly.
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.getElementById('portForwardModal').classList.contains('active'));
 
     assert.deepEqual(pageErrors, []);
-    console.log('PASS: port-forward modal UI meets layout, responsive overflow, button geometry, XSS safety, and CRUD requirements.');
+    console.log('PASS: smart relay group + DDNS modal UI meets layout, responsive overflow, button geometry, XSS safety, and CRUD requirements.');
   } finally {
     await browser.close();
   }

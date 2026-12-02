@@ -14,10 +14,15 @@ func apiForwards(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	switch {
-	case r.Method == "GET" && r.URL.Path == "/api/forwards":
+	case r.Method == http.MethodGet && r.URL.Path == "/api/forwards":
 		routes, err := service.ForwardList()
 		if err != nil {
 			wgPairError(w, 500, "读取线路失败")
+			return
+		}
+		groups, err := service.ListForwardGroups()
+		if err != nil {
+			wgPairError(w, 500, "读取中转调度组失败")
 			return
 		}
 		type option struct {
@@ -50,7 +55,11 @@ func apiForwards(w http.ResponseWriter, r *http.Request) {
 			sort.Strings(o.Protocols)
 			options = append(options, o)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"routes": routes, "nodes": options})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"routes": routes,
+			"groups": groups,
+			"nodes":  options,
+		})
 	case r.URL.Path == "/api/forwards":
 		var q service.ForwardRequest
 		if !wgPairDecodeRequest(w, r, &q) {
@@ -62,6 +71,16 @@ func apiForwards(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]bool{"saved": true})
+	case r.URL.Path == "/api/forwards/update":
+		var q service.ForwardMemberUpdate
+		if !wgPairDecodeRequest(w, r, &q) {
+			return
+		}
+		if err := service.UpdateForwardMember(q); err != nil {
+			wgPairError(w, 409, err.Error())
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]bool{"updated": true})
 	case r.URL.Path == "/api/forwards/remove":
 		var q struct {
 			ID string `json:"id"`
@@ -74,6 +93,83 @@ func apiForwards(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]bool{"removing": true})
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func apiForwardGroups(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/api/forward-groups":
+		groups, err := service.ListForwardGroups()
+		if err != nil {
+			wgPairError(w, 500, "读取中转调度组失败")
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"groups": groups})
+	case r.URL.Path == "/api/forward-groups":
+		var q service.ForwardGroupRequest
+		if !wgPairDecodeRequest(w, r, &q) {
+			return
+		}
+		g, err := service.CreateForwardGroup(q)
+		if err != nil {
+			wgPairError(w, 409, err.Error())
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"saved": true, "group": g})
+	case r.URL.Path == "/api/forward-groups/update":
+		var q service.ForwardGroupRequest
+		if !wgPairDecodeRequest(w, r, &q) {
+			return
+		}
+		g, err := service.UpdateForwardGroup(q)
+		if err != nil {
+			wgPairError(w, 409, err.Error())
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"updated": true, "group": g})
+	case r.URL.Path == "/api/forward-groups/delete":
+		var q struct {
+			ID string `json:"id"`
+		}
+		if !wgPairDecodeRequest(w, r, &q) {
+			return
+		}
+		if err := service.DeleteForwardGroup(q.ID); err != nil {
+			wgPairError(w, 409, err.Error())
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]bool{"deleted": true})
+	case r.URL.Path == "/api/forward-groups/switch":
+		var q struct {
+			GroupID string `json:"group_id"`
+			RouteID string `json:"route_id"`
+		}
+		if !wgPairDecodeRequest(w, r, &q) {
+			return
+		}
+		if err := service.ForceSwitchForwardGroup(r.Context(), q.GroupID, q.RouteID); err != nil {
+			wgPairError(w, 409, err.Error())
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]bool{"switched": true})
+	case r.URL.Path == "/api/forward-groups/test-ddns":
+		var q struct {
+			ID string `json:"id"`
+		}
+		if !wgPairDecodeRequest(w, r, &q) {
+			return
+		}
+		msg, err := service.TestForwardGroupDDNS(r.Context(), q.ID)
+		if err != nil {
+			wgPairError(w, 409, err.Error())
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": msg})
 	default:
 		http.NotFound(w, r)
 	}

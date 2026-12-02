@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"time"
 )
 
 // PublicForwards is owned by the runtime command lock. Every listener has one
@@ -65,9 +66,14 @@ func (f *PublicForwards) Apply(ctx context.Context, raw []byte, remove bool) (St
 
 	dest := net.JoinHostPort(ip.String(), strconv.Itoa(p.TargetPort))
 	dial := func(ctx context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "tcp4", dest) }
+	probeStart := time.Now()
 	conn, err := dial(ctx)
 	if err != nil {
 		return Status{}, ErrProbeTimeout
+	}
+	latencyMs := time.Since(probeStart).Milliseconds()
+	if latencyMs < 1 {
+		latencyMs = 1
 	}
 	_ = conn.Close()
 
@@ -97,6 +103,10 @@ func (f *PublicForwards) Apply(ctx context.Context, raw []byte, remove bool) (St
 	status.Phase = "active"
 	status.ProxyListening = true
 	status.TargetTCPVerified = true
+	status.LatencyMs = latencyMs
+	if cur, ok := f.routes[p.PairID]; ok && cur.proxy != nil {
+		status.ActiveConns = cur.proxy.activeCount()
+	}
 	return status, nil
 }
 

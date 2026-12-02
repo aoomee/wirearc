@@ -434,6 +434,7 @@ func (m *Manager) verify(ctx context.Context, r *record) error {
 		if err := m.handshake(vctx, r); err != nil && !errors.Is(err, ErrProbeTimeout) {
 			return err
 		}
+		dialStart := time.Now()
 		c, err := m.dial(vctx, r.Interface, strings.TrimSuffix(r.Config.LocalAddress, "/32"), net.JoinHostPort(strings.TrimSuffix(r.Config.PeerAddress, "/32"), strconv.Itoa(r.Config.TargetPort)))
 		if err != nil {
 			var timeout net.Error
@@ -446,6 +447,11 @@ func (m *Manager) verify(ctx context.Context, r *record) error {
 			}
 			return errors.New("bound WireGuard target TCP verification failed")
 		}
+		latency := time.Since(dialStart).Milliseconds()
+		if latency < 1 {
+			latency = 1
+		}
+		r.LastLatencyMs = latency
 		_ = c.Close()
 		r.TargetVerified = true
 	}
@@ -479,7 +485,19 @@ func (m *Manager) start(r *record) error {
 	return nil
 }
 func (m *Manager) snapshot(r *record) Status {
-	return Status{PairID: r.Config.PairID, Revision: r.Config.Revision, Role: r.Config.Role, Interface: r.Interface, PublicKey: r.PublicKey, Phase: r.Phase, TargetTCPVerified: r.TargetVerified, ProxyListening: m.proxies[r.Config.PairID] != nil}
+	p := m.proxies[r.Config.PairID]
+	return Status{
+		PairID:            r.Config.PairID,
+		Revision:          r.Config.Revision,
+		Role:              r.Config.Role,
+		Interface:         r.Interface,
+		PublicKey:         r.PublicKey,
+		Phase:             r.Phase,
+		TargetTCPVerified: r.TargetVerified,
+		ProxyListening:    p != nil,
+		LatencyMs:         r.LastLatencyMs,
+		ActiveConns:       p.activeCount(),
+	}
 }
 func (m *Manager) result(r *record) (json.RawMessage, error) { return json.Marshal(m.snapshot(r)) }
 func (m *Manager) status(id string) (json.RawMessage, error) {

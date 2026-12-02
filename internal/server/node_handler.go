@@ -1866,6 +1866,13 @@ func apiDeleteNode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if database.DB.Migrator().HasTable(&database.ForwardGroup{}) {
+		var groups int64
+		if err := database.DB.Model(&database.ForwardGroup{}).Where("peer_uuid = ?", req.UUID).Count(&groups).Error; err != nil || groups > 0 {
+			sendJSON(w, "error", "请先删除引用该落地节点的中转调度组")
+			return
+		}
+	}
 	mu := getNodeDeleteLock(req.UUID)
 	if !mu.TryLock() {
 		// 已有一个删除请求正在处理，直接返回，避免行锁争抢

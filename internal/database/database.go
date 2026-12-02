@@ -492,6 +492,7 @@ func autoMigrateAll(db *gorm.DB) error {
 		&AgentIdentity{},
 		&WGPair{},
 		&WGPairNode{},
+		&ForwardGroup{},
 		&PortForward{},
 		&NodeTrafficStat{},
 		&SysConfig{},
@@ -839,6 +840,7 @@ func migrateSQLiteToTarget(srcDB, dstDB *gorm.DB, batchSize int) error {
 			"node_traffic_stats",
 			"wg_pair_nodes",
 			"port_forwards",
+			"forward_groups",
 			"wg_pairs",
 			"agent_identities",
 			"node_pool",
@@ -881,6 +883,10 @@ func migrateSQLiteToTarget(srcDB, dstDB *gorm.DB, batchSize int) error {
 			return fmt.Errorf("迁移 wg_pair_nodes 失败: %w", err)
 		}
 		expectedCounts["wg_pair_nodes"] = n
+		if n, err = migrateTableTx[ForwardGroup](srcTx, dstTx, "forward_groups", false); err != nil {
+			return err
+		}
+		expectedCounts["forward_groups"] = n
 		if n, err = migrateTableTx[PortForward](srcTx, dstTx, "port_forwards", false); err != nil {
 			return err
 		}

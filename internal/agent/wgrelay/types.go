@@ -60,6 +60,7 @@ type record struct {
 	Phase          string  `json:"phase"`
 	LastAction     string  `json:"last_action,omitempty"`
 	TargetVerified bool    `json:"target_tcp_verified"`
+	LastLatencyMs  int64   `json:"-"`
 }
 
 // Status contains no private keys, ownership tokens, or command output.
@@ -74,6 +75,8 @@ type Status struct {
 	Phase             string `json:"phase"`
 	TargetTCPVerified bool   `json:"target_tcp_verified"`
 	ProxyListening    bool   `json:"proxy_listening"`
+	LatencyMs         int64  `json:"latency_ms,omitempty"`
+	ActiveConns       int64  `json:"active_conns,omitempty"`
 }
 
 func decodePayload(raw json.RawMessage) (Payload, error) {
