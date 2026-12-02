@@ -17,27 +17,35 @@
         <script src="/assets/vendor/sortable-1.15.7.bf4241bc73fe.min.js" integrity="sha384-DgmC6Xe2bSN2WjTDXzWYbUbxyhNP+NNkGDR/g78pCXV7E7rcVTGxVg0uIVCUUcBc" defer></script>
         <style>
             /* =========================================================
-           1. 全局变量与基础样式 (Global & Reset - Ultra Rounded & Clean)
+           1. 全局变量与基础样式 (Dribbble Bento Frosted-Shell Design System)
            ========================================================= */
             :root {
-                --bg: #eaedf2;
+                --backdrop: #dfe4ec;
+                --bg: #f2f4f7;
                 --text: #111827;
                 --text-sec: #6b7280;
+                --text-muted: #94a3b8;
                 --card-bg: #ffffff;
-                --surface-soft: #f5f7fa;
-                --primary: #2563eb;
-                --primary-hover: #1d4ed8;
+                --surface-soft: #f7f8fa;
+                --hairline: #eceff4;
+                --primary: #1d6ff2;
+                --primary-hover: #1558cc;
+                --primary-tint: #ebf2ff;
+                --primary-ring: rgba(29, 111, 242, 0.22);
                 --success: #10b981;
+                --violet: #7c3aed;
                 --warning: #f59e0b;
                 --danger: #ef4444;
+                --radius-shell: 28px;
                 --radius-2xl: 22px;
                 --radius-xl: 18px;
                 --radius-lg: 15px;
                 --radius-md: 12px;
-                --shadow-card: 0 4px 16px rgba(15, 23, 42, 0.045), 0 1px 2px rgba(15, 23, 42, 0.03);
-                --shadow-card-hover: 0 8px 24px rgba(15, 23, 42, 0.07), 0 1px 3px rgba(15, 23, 42, 0.04);
-                --shadow-item: 0 1px 3px rgba(15, 23, 42, 0.03);
-                --shadow-item-hover: 0 6px 16px rgba(15, 23, 42, 0.06);
+                --shadow-shell: 0 24px 64px rgba(15, 23, 42, 0.1), 0 4px 16px rgba(15, 23, 42, 0.04);
+                --shadow-card: 0 6px 24px rgba(15, 23, 42, 0.036), 0 1px 2px rgba(15, 23, 42, 0.025);
+                --shadow-card-hover: 0 10px 30px rgba(15, 23, 42, 0.06), 0 2px 4px rgba(15, 23, 42, 0.03);
+                --shadow-item: 0 2px 8px rgba(15, 23, 42, 0.03);
+                --shadow-item-hover: 0 8px 20px rgba(15, 23, 42, 0.065);
                 --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
                 --ease-spell: cubic-bezier(0.34, 1.56, 0.64, 1);
                 --ease-granola: cubic-bezier(0.32, 0.72, 0, 1);
@@ -53,14 +61,10 @@
 
             body {
                 font-family:
-                    -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+                    "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
                 -webkit-font-smoothing: antialiased;
                 -moz-osx-font-smoothing: grayscale;
-                background: var(--bg);
-                background-image:
-                    radial-gradient(at 8% 0%, rgba(37, 99, 235, 0.045) 0px, transparent 42%),
-                    radial-gradient(at 92% 0%, rgba(16, 185, 129, 0.03) 0px, transparent 42%);
-                background-repeat: no-repeat;
+                background: linear-gradient(160deg, #e5e9f1 0%, #dbe1ea 100%);
                 color: var(--text);
                 min-height: 100vh;
                 display: flex;
@@ -122,78 +126,290 @@
             .ui-icon-badge.rose { background: #fff0f3; color: #e11d48; }
 
             /* =========================================================
-           2. 顶部导航栏 (Top Navbar)
+           2. 磨砂外框壳层 + 左侧悬浮图标栏 + 顶部悬浮胶囊栏 (Dribbble Shell)
            ========================================================= */
+            .wa-app-shell {
+                width: calc(100% - 28px);
+                max-width: 1480px;
+                margin: 14px auto 12px;
+                padding: 12px;
+                border-radius: var(--radius-shell);
+                background: rgba(242, 244, 247, 0.9);
+                border: 1.5px solid rgba(255, 255, 255, 0.92);
+                box-shadow: var(--shadow-shell), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+                display: flex;
+                align-items: stretch;
+                gap: 14px;
+                flex: 1;
+            }
+
+            .wa-side-rail {
+                width: 62px;
+                flex-shrink: 0;
+                background: rgba(255, 255, 255, 0.95);
+                border: 1px solid rgba(255, 255, 255, 0.98);
+                border-radius: 22px;
+                box-shadow: var(--shadow-card);
+                padding: 12px 0;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                justify-content: space-between;
+                position: sticky;
+                top: 14px;
+                align-self: flex-start;
+                min-height: calc(100vh - 76px);
+                max-height: 860px;
+                z-index: 20;
+            }
+
+            .wa-rail-brand {
+                width: 42px;
+                height: 42px;
+                border-radius: 50%;
+                background: #ffffff;
+                border: 1px solid #eef1f6;
+                box-shadow: 0 3px 12px rgba(15, 23, 42, 0.06);
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                text-decoration: none;
+                transition: transform 0.22s var(--ease-spring), box-shadow 0.22s ease;
+            }
+
+            .wa-rail-brand:hover {
+                transform: translateY(-1px);
+                box-shadow: 0 6px 16px rgba(29, 111, 242, 0.16);
+            }
+
+            .wa-rail-nav {
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                gap: 10px;
+            }
+
+            .wa-rail-btn {
+                width: 40px;
+                height: 40px;
+                border-radius: 50%;
+                border: 1px solid transparent;
+                background: #ffffff;
+                color: #475569;
+                box-shadow: 0 2px 8px rgba(15, 23, 42, 0.045);
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                cursor: pointer;
+                transition: all 0.22s var(--ease-spring);
+                text-decoration: none;
+            }
+
+            .wa-rail-btn svg {
+                width: 17px;
+                height: 17px;
+                stroke-width: 1.75;
+            }
+
+            .wa-rail-btn:hover {
+                color: var(--primary);
+                border-color: rgba(29, 111, 242, 0.22);
+                background: #f5f9ff;
+                transform: translateY(-1px);
+            }
+
+            .wa-rail-btn.is-active {
+                background: var(--primary-tint);
+                color: var(--primary);
+                border-color: rgba(29, 111, 242, 0.26);
+                box-shadow: 0 4px 12px rgba(29, 111, 242, 0.14);
+            }
+
+            .wa-rail-btn:active {
+                transform: scale(0.94);
+            }
+
+            .wa-workspace {
+                flex: 1;
+                min-width: 0;
+                display: flex;
+                flex-direction: column;
+                gap: 14px;
+            }
+
             .top-navbar {
-                height: 54px;
-                background: rgba(248, 250, 252, 0.88);
-                backdrop-filter: saturate(180%) blur(20px);
-                -webkit-backdrop-filter: saturate(180%) blur(20px);
-                border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+                height: 58px;
+                background: rgba(255, 255, 255, 0.94);
+                backdrop-filter: saturate(180%) blur(18px);
+                -webkit-backdrop-filter: saturate(180%) blur(18px);
+                border: 1px solid rgba(255, 255, 255, 0.96);
+                border-radius: 20px;
+                box-shadow: var(--shadow-card);
                 display: flex;
                 align-items: center;
                 justify-content: center;
                 position: sticky;
-                top: 0;
+                top: 14px;
                 z-index: 1000;
             }
 
             .top-navbar-inner {
                 width: 100%;
-                max-width: 1480px;
-                padding: 0 20px;
+                padding: 0 14px;
                 display: flex;
                 align-items: center;
                 justify-content: space-between;
+                gap: 12px;
             }
 
-            .nav-brand {
+            .wa-top-left {
                 display: flex;
                 align-items: center;
                 gap: 8px;
-                font-size: 17px;
-                font-weight: 700;
-                color: var(--text);
+                min-width: 0;
+            }
+
+            .wa-mobile-brand {
+                display: none;
+                align-items: center;
+                gap: 7px;
                 text-decoration: none;
+                color: var(--text);
+                font-weight: 600;
+                font-size: 15px;
                 letter-spacing: -0.02em;
-                transition: transform 0.25s var(--ease-spring), opacity 0.2s ease;
             }
 
-            .nav-brand:hover {
-                opacity: 0.9;
+            .wa-top-tabs {
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
             }
 
-            .nav-brand svg {
-                width: 26px;
-                height: 26px;
-                filter: drop-shadow(0 3px 8px rgba(37, 99, 235, 0.24));
-                transition: filter 0.28s var(--ease-spring);
+            .wa-top-pill-tab {
+                height: 36px;
+                padding: 0 14px;
+                border-radius: 999px;
+                border: 1px solid transparent;
+                background: transparent;
+                color: #475569;
+                font-size: 13px;
+                font-weight: 500;
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                cursor: pointer;
+                text-decoration: none;
+                white-space: nowrap;
+                transition: all 0.2s var(--ease-spring);
             }
 
-            .nav-brand:hover svg {
-                filter: drop-shadow(0 4px 12px rgba(37, 99, 235, 0.34));
+            .wa-top-pill-tab svg {
+                width: 15px;
+                height: 15px;
+                stroke-width: 1.75;
+                flex-shrink: 0;
             }
 
-            .nav-brand .wa-logo-ribbon {
-                transform-box: fill-box;
-                transform-origin: center;
-                transition: opacity 0.25s ease;
+            .wa-top-pill-tab:hover {
+                background: #f4f6fa;
+                color: var(--text);
+            }
+
+            .wa-top-pill-tab.is-active {
+                background: var(--primary-tint);
+                color: var(--text);
+                border-color: rgba(29, 111, 242, 0.22);
+                box-shadow: 0 2px 10px rgba(29, 111, 242, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+            }
+
+            .wa-top-pill-tab.is-active svg {
+                color: var(--primary);
             }
 
             /* 当前安装版本，仅展示，不执行更新检查。 */
             .top-version-badge {
-                margin-left: 8px;
-                padding: 3px 9px;
-                background: #ffffff;
-                border: 1px solid rgba(15, 23, 42, 0.075);
-                box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+                height: 28px;
+                padding: 0 10px;
+                background: #f4f6fa;
+                border: 1px solid #e8ecf2;
                 color: #64748b;
                 border-radius: 999px;
                 font-size: 11px;
-                font-weight: 600;
+                font-weight: 500;
                 font-family: "SF Mono", SFMono-Regular, ui-monospace, Menlo, monospace;
                 display: inline-flex;
                 align-items: center;
+                white-space: nowrap;
+            }
+
+            .wa-top-stack-pill {
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                padding: 3px 10px 3px 4px;
+                border-radius: 999px;
+                background: #f5f7fa;
+                border: 1px solid #eaedf3;
+                font-size: 12px;
+                font-weight: 500;
+                color: #475569;
+                white-space: nowrap;
+            }
+
+            .wa-top-dots {
+                display: inline-flex;
+                align-items: center;
+            }
+
+            .wa-top-dots span {
+                width: 22px;
+                height: 22px;
+                border-radius: 50%;
+                border: 2px solid #ffffff;
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                font-size: 10px;
+                font-weight: 600;
+                color: #ffffff;
+            }
+
+            .wa-top-dots span + span {
+                margin-left: -6px;
+            }
+
+            .wa-top-dots .d-green { background: linear-gradient(135deg, #34d399, #10b981); }
+            .wa-top-dots .d-violet { background: linear-gradient(135deg, #8b5cf6, #7c3aed); }
+            .wa-top-dots .d-blue { background: linear-gradient(135deg, #60a5fa, #1d6ff2); }
+
+            .wa-top-add-btn {
+                height: 36px;
+                padding: 0 15px;
+                border-radius: 999px;
+                border: 1px solid #e6eaf0;
+                background: #ffffff;
+                color: #111827;
+                font-size: 13px;
+                font-weight: 500;
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                cursor: pointer;
+                white-space: nowrap;
+                box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+                transition: all 0.2s var(--ease-spring);
+            }
+
+            .wa-top-add-btn:hover {
+                border-color: rgba(29, 111, 242, 0.35);
+                color: var(--primary);
+                box-shadow: 0 4px 12px rgba(29, 111, 242, 0.12);
+                transform: translateY(-1px);
+            }
+
+            .wa-top-add-btn:active {
+                transform: scale(0.97);
             }
 
             /* =========================================================
@@ -208,15 +424,16 @@
                 display: flex;
                 align-items: center;
                 gap: 8px;
+                flex-shrink: 0;
             }
 
             .mail-log-btn {
-                width: 32px;
-                height: 32px;
+                width: 36px;
+                height: 36px;
                 border-radius: 50%;
-                border: 1px solid rgba(15, 23, 42, 0.08);
+                border: 1px solid #e6eaf0;
                 background: #ffffff;
-                box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+                box-shadow: 0 2px 8px rgba(15, 23, 42, 0.035);
                 color: #475569;
                 display: inline-flex;
                 align-items: center;
@@ -226,10 +443,10 @@
             }
 
             .mail-log-btn:hover {
-                background: #f8fafc;
-                border-color: rgba(37, 99, 235, 0.3);
+                background: var(--primary-tint);
+                border-color: rgba(29, 111, 242, 0.26);
                 color: var(--primary);
-                box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+                box-shadow: 0 0 0 3px rgba(29, 111, 242, 0.1);
             }
 
             .mail-log-btn:active {
@@ -239,32 +456,33 @@
             .user-btn {
                 display: flex;
                 align-items: center;
-                gap: 6px;
-                height: 32px;
+                gap: 7px;
+                height: 36px;
                 background: #ffffff;
-                border: 1px solid rgba(15, 23, 42, 0.08);
-                box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+                border: 1px solid #e6eaf0;
+                box-shadow: 0 2px 8px rgba(15, 23, 42, 0.035);
                 cursor: pointer;
-                padding: 3px 10px 3px 4px;
+                padding: 3px 11px 3px 4px;
                 border-radius: 999px;
                 transition: all 0.2s var(--ease-spring);
             }
 
             .user-btn-avatar {
-                width: 24px;
-                height: 24px;
+                width: 28px;
+                height: 28px;
                 border-radius: 50%;
-                background: #eff6ff;
-                color: #2563eb;
+                background: linear-gradient(135deg, #60a5fa 0%, #1d6ff2 100%);
+                color: #ffffff;
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
+                box-shadow: 0 2px 6px rgba(29, 111, 242, 0.22);
             }
 
             .user-btn:hover {
-                background: #f8fafc;
-                border-color: rgba(37, 99, 235, 0.28);
-                box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.09);
+                background: #fafcff;
+                border-color: rgba(29, 111, 242, 0.28);
+                box-shadow: 0 0 0 3px rgba(29, 111, 242, 0.08);
             }
 
             .user-btn:active {
@@ -272,8 +490,8 @@
             }
 
             .username {
-                font-size: 12.5px;
-                font-weight: 600;
+                font-size: 13px;
+                font-weight: 500;
                 color: var(--text);
             }
 
@@ -422,29 +640,30 @@
             }
 
             /* =========================================================
-           4. 主内容布局与卡片通用样式 (Main Content & Cards)
+           4. 主内容布局与 Bento 卡片体系 (Dribbble Modular Bento Cards)
            ========================================================= */
             .main-content {
                 flex: 1;
-                padding: 12px 18px 16px;
+                padding: 0;
                 width: 100%;
-                max-width: 1480px;
-                margin: 0 auto;
+                display: flex;
+                flex-direction: column;
+                gap: 14px;
             }
 
             .top-section-grid {
                 display: grid;
-                grid-template-columns: 4fr 6fr;
-                gap: 12px;
-                margin-bottom: 12px;
+                grid-template-columns: 4.35fr 5.65fr;
+                gap: 14px;
+                margin-bottom: 0;
             }
 
             .sub-card {
                 background: var(--card-bg);
-                border-radius: 20px;
-                padding: 12px 15px 14px;
+                border-radius: var(--radius-2xl);
+                padding: 18px 20px 20px;
                 box-shadow: var(--shadow-card);
-                border: 1px solid rgba(15, 23, 42, 0.055);
+                border: 1px solid rgba(226, 232, 240, 0.72);
                 height: 100%;
                 min-height: auto;
                 box-sizing: border-box;
@@ -455,42 +674,233 @@
 
             .sub-card:hover {
                 box-shadow: var(--shadow-card-hover);
-                border-color: rgba(15, 23, 42, 0.085);
+                border-color: rgba(203, 213, 225, 0.9);
             }
 
             .card-header {
                 display: flex;
                 justify-content: space-between;
                 align-items: center;
-                gap: 8px;
-                min-height: 28px;
-                margin-bottom: 10px;
-                padding-bottom: 10px;
-                border-bottom: 1px solid rgba(15, 23, 42, 0.055);
+                gap: 10px;
+                min-height: 32px;
+                margin-bottom: 14px;
+                padding-bottom: 0;
+                border-bottom: none;
             }
 
             .card-header-left {
                 display: flex;
                 align-items: center;
                 flex-wrap: wrap;
-                gap: 6px 8px;
+                gap: 8px 10px;
                 min-width: 0;
             }
 
+            /* Dribbble 标志性清透细重无加粗大标题 */
             .card-title {
-                font-size: 14.5px;
-                font-weight: 700;
+                font-size: 20px;
+                font-weight: 500;
                 color: var(--text);
-                display: flex;
+                display: inline-flex;
                 align-items: center;
-                gap: 8px;
-                letter-spacing: -0.015em;
+                gap: 9px;
+                letter-spacing: -0.025em;
                 white-space: nowrap;
+                line-height: 1.2;
+            }
+
+            /* Dribbble ↗ View all 风格胶囊操作芯片 */
+            .wa-pill-action {
+                height: 30px;
+                padding: 0 12px;
+                border-radius: 999px;
+                border: 1px solid #e8ecf2;
+                background: #f6f8fb;
+                color: #334155;
+                font-size: 12px;
+                font-weight: 500;
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                gap: 5px;
+                cursor: pointer;
+                text-decoration: none;
+                white-space: nowrap;
+                transition: all 0.2s var(--ease-spring);
+            }
+
+            .wa-pill-action svg {
+                width: 13px;
+                height: 13px;
+                stroke-width: 1.9;
+                flex-shrink: 0;
+            }
+
+            .wa-pill-action:hover {
+                background: #ffffff;
+                border-color: rgba(29, 111, 242, 0.3);
+                color: var(--primary);
+                box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+            }
+
+            .wa-pill-action.is-primary {
+                background: var(--primary-tint);
+                border-color: rgba(29, 111, 242, 0.24);
+                color: var(--primary);
+            }
+
+            .wa-pill-action.is-primary:hover {
+                background: #dfeaff;
+                border-color: rgba(29, 111, 242, 0.4);
             }
 
             /* =========================================================
-           5. 左侧面板：统计数据展示 (Stats Display)
+           5. 左侧面板：金黄焦点卡片 + 3D 蓝水晶球概览 (Dribbble Spotlight + Orb)
            ========================================================= */
+            .wa-overview-body {
+                display: grid;
+                grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+                gap: 10px;
+                flex: 1;
+            }
+
+            .wa-sun-spotlight {
+                background: linear-gradient(135deg, #fde047 0%, #facc15 100%);
+                border-radius: 16px;
+                padding: 13px 14px;
+                display: flex;
+                flex-direction: column;
+                justify-content: space-between;
+                gap: 10px;
+                color: #18181b;
+                position: relative;
+                box-shadow: 0 8px 22px rgba(250, 204, 21, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+            }
+
+            .wa-sun-top {
+                display: flex;
+                align-items: flex-start;
+                justify-content: space-between;
+                gap: 8px;
+            }
+
+            .wa-sun-title {
+                font-size: 13px;
+                font-weight: 600;
+                color: #18181b;
+                line-height: 1.2;
+            }
+
+            .wa-sun-sub {
+                font-size: 11px;
+                color: rgba(24, 24, 27, 0.65);
+                margin-top: 2px;
+            }
+
+            .wa-sun-num {
+                font-size: 28px;
+                font-weight: 600;
+                letter-spacing: -0.03em;
+                line-height: 1;
+                font-variant-numeric: tabular-nums;
+                margin-top: 4px;
+            }
+
+            .wa-float-status-pill {
+                display: inline-flex;
+                align-items: center;
+                gap: 5px;
+                height: 22px;
+                padding: 0 9px;
+                border-radius: 999px;
+                background: #ffffff;
+                color: #18181b;
+                font-size: 11px;
+                font-weight: 500;
+                box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+                white-space: nowrap;
+                flex-shrink: 0;
+            }
+
+            .wa-float-status-pill .dot {
+                width: 6px;
+                height: 6px;
+                border-radius: 50%;
+                background: #10b981;
+            }
+
+            .wa-sun-pills {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 5px;
+            }
+
+            .wa-sun-meta-chip {
+                display: inline-flex;
+                align-items: center;
+                gap: 4px;
+                height: 24px;
+                padding: 0 9px;
+                border-radius: 999px;
+                background: rgba(24, 24, 27, 0.08);
+                color: #18181b;
+                font-size: 11.5px;
+                font-weight: 500;
+                font-variant-numeric: tabular-nums;
+            }
+
+            .wa-sun-meta-chip strong {
+                font-weight: 700;
+            }
+
+            .wa-orb-card {
+                background: var(--surface-soft);
+                border: 1px solid var(--hairline);
+                border-radius: 16px;
+                padding: 12px;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
+                text-align: center;
+            }
+
+            /* Dribbble 标志性 3D 折射蓝水晶球（纯 CSS，零外部依赖） */
+            .wa-crystal-orb {
+                width: 48px;
+                height: 48px;
+                border-radius: 50%;
+                position: relative;
+                flex-shrink: 0;
+                background:
+                    radial-gradient(circle at 30% 24%, rgba(255, 255, 255, 0.95) 0%, rgba(219, 234, 254, 0.85) 22%, rgba(96, 165, 250, 0.72) 55%, rgba(29, 111, 242, 0.92) 88%, rgba(30, 64, 175, 0.95) 100%);
+                box-shadow:
+                    0 10px 24px rgba(29, 111, 242, 0.28),
+                    0 2px 6px rgba(29, 111, 242, 0.16),
+                    inset 0 -8px 14px rgba(255, 255, 255, 0.55),
+                    inset 0 2px 5px rgba(255, 255, 255, 0.95);
+            }
+
+            .wa-crystal-orb::after {
+                content: "";
+                position: absolute;
+                top: 7px;
+                left: 11px;
+                width: 16px;
+                height: 9px;
+                border-radius: 50%;
+                background: radial-gradient(ellipse at center, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0) 75%);
+                transform: rotate(-22deg);
+            }
+
+            .wa-orb-title {
+                font-size: 12px;
+                font-weight: 500;
+                color: var(--text);
+                line-height: 1.2;
+            }
+
             .stats-grid {
                 display: grid;
                 grid-template-columns: repeat(4, 1fr);
@@ -509,83 +919,57 @@
                 background: var(--surface-soft);
                 border-radius: 15px;
                 padding: 8px 6px;
-                border: 1px solid rgba(15, 23, 42, 0.045);
+                border: 1px solid var(--hairline);
                 transition: all 0.24s var(--ease-spring);
-            }
-
-            .stat-item:hover {
-                border-color: rgba(37, 99, 235, 0.3);
-                background: #ffffff;
-                box-shadow:
-                    0 0 0 3px rgba(37, 99, 235, 0.08),
-                    0 4px 10px rgba(15, 23, 42, 0.04);
             }
 
             .stat-num {
                 font-size: 24px;
-                font-weight: 700;
+                font-weight: 600;
                 line-height: 1.15;
                 letter-spacing: -0.02em;
                 font-variant-numeric: tabular-nums;
-                transition: opacity 0.2s ease;
             }
 
             .stat-label {
-                font-size: 12px;
-                font-weight: 600;
+                font-size: 11.5px;
+                font-weight: 500;
                 color: var(--text-sec);
-                margin-top: 5px;
-                transition: color 0.24s var(--ease-spring);
+                margin-top: 4px;
             }
 
-            .stat-item:hover .stat-label {
-                color: var(--primary);
-            }
-
-            .text-blue {
-                color: #007aff;
-            }
-
-            .text-green {
-                color: #34c759;
-            }
-
-            .text-yellow {
-                color: #f59e0b;
-            }
-
-            .text-red {
-                color: #ff3b30;
-            }
+            .text-blue { color: var(--primary); }
+            .text-green { color: var(--success); }
+            .text-yellow { color: var(--warning); }
+            .text-red { color: var(--danger); }
 
             /* =========================================================
-           6. 右侧面板：快捷操作按钮 (Action Buttons)
+           6. 右侧面板：快捷操作按钮 (Dribbble Onboarding-style Tiles)
            ========================================================= */
             .btn-custom-common {
                 height: 30px;
-                font-size: 12.5px;
+                font-size: 12px;
                 line-height: 1;
                 padding: 0 12px;
                 color: white;
-                border-radius: 9px;
+                border-radius: 999px;
                 border: 1px solid transparent;
                 box-sizing: border-box;
                 cursor: pointer;
-                font-weight: 600;
-                transition: all 0.22s var(--ease-spring);
+                font-weight: 500;
+                transition: all 0.2s var(--ease-spring);
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
                 white-space: nowrap;
                 text-decoration: none;
-                letter-spacing: 0.01em;
                 gap: 5px;
                 flex-shrink: 0;
             }
 
             .btn-custom-common svg {
-                width: 13.5px;
-                height: 13.5px;
+                width: 13px;
+                height: 13px;
                 flex-shrink: 0;
             }
 
@@ -594,52 +978,43 @@
             }
 
             .btn-color-purple {
-                background-color: #6c5ce7;
-                box-shadow: 0 2px 6px rgba(108, 92, 231, 0.22);
-            }
-
-            .btn-color-purple:hover {
-                background-color: #5a4bcf;
-                box-shadow:
-                    0 0 0 3px rgba(108, 92, 231, 0.14),
-                    0 3px 10px rgba(108, 92, 231, 0.24);
+                background: linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%);
+                box-shadow: 0 3px 10px rgba(124, 58, 237, 0.22);
             }
 
             .btn-color-blue {
-                background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%);
-                border-color: rgba(29, 78, 216, 0.14);
-                box-shadow: 0 1px 4px rgba(37, 99, 235, 0.24);
+                background: var(--primary-tint);
+                color: var(--primary);
+                border-color: rgba(29, 111, 242, 0.22);
+                box-shadow: none;
             }
 
             .btn-color-blue:hover {
-                background: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%);
-                box-shadow:
-                    0 0 0 3px rgba(37, 99, 235, 0.14),
-                    0 2px 8px rgba(37, 99, 235, 0.24);
+                background: #dce9ff;
+                border-color: rgba(29, 111, 242, 0.38);
+                color: var(--primary-hover);
             }
 
-            /* 次级柔和按钮：参考浅白细描边轻立体风格 */
             .btn-color-soft {
-                background: #ffffff;
+                background: #f6f8fb;
                 color: #334155;
-                border-color: rgba(15, 23, 42, 0.1);
-                box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+                border-color: #e8ecf2;
+                box-shadow: none;
             }
 
             .btn-color-soft:hover {
-                background: #f8fafc;
-                color: #111827;
-                border-color: rgba(37, 99, 235, 0.3);
-                box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.08);
+                background: #ffffff;
+                color: var(--primary);
+                border-color: rgba(29, 111, 242, 0.3);
+                box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
             }
 
             .rule-actions {
                 display: grid;
                 grid-template-columns: repeat(7, minmax(0, 1fr));
-                gap: 7px;
+                gap: 8px;
                 flex: 1;
-                align-items: start;
-                align-content: start;
+                align-items: stretch;
             }
 
             .btn-edit-rule {
@@ -647,10 +1022,10 @@
                 flex-direction: column;
                 align-items: center;
                 justify-content: center;
-                height: 76px;
+                min-height: 92px;
                 box-sizing: border-box;
-                border: 1px solid rgba(15, 23, 42, 0.045);
-                border-radius: 15px;
+                border: 1px solid var(--hairline);
+                border-radius: 16px;
                 background: var(--surface-soft);
                 cursor: pointer;
                 transition: all 0.22s var(--ease-spring);
@@ -658,16 +1033,16 @@
                 color: #334155;
                 position: relative;
                 overflow: hidden;
-                padding: 6px 4px;
+                padding: 10px 4px;
+                gap: 7px;
             }
 
             .btn-edit-rule:hover {
-                border-color: rgba(37, 99, 235, 0.32);
+                border-color: rgba(29, 111, 242, 0.28);
                 background: #ffffff;
                 color: var(--primary);
-                box-shadow:
-                    0 0 0 3px rgba(37, 99, 235, 0.08),
-                    0 4px 10px rgba(15, 23, 42, 0.04);
+                transform: translateY(-2px);
+                box-shadow: 0 8px 20px rgba(15, 23, 42, 0.055);
             }
 
             .btn-edit-rule:active {
@@ -675,23 +1050,27 @@
             }
 
             .rule-icon-box {
-                width: 32px;
-                height: 32px;
-                border-radius: 10px;
+                width: 36px;
+                height: 36px;
+                border-radius: 50%;
+                background: #ffffff !important;
+                border: 1px solid #eef1f6;
+                box-shadow: 0 3px 10px rgba(15, 23, 42, 0.055);
                 display: flex;
                 align-items: center;
                 justify-content: center;
-                margin-bottom: 5px;
+                margin-bottom: 0;
             }
 
             .rule-icon-box svg {
                 width: 16px;
                 height: 16px;
+                stroke-width: 1.85;
             }
 
             .rule-name {
                 font-size: 11.5px;
-                font-weight: 600;
+                font-weight: 500;
                 text-align: center;
                 line-height: 1.25;
                 letter-spacing: -0.01em;
@@ -699,59 +1078,115 @@
             }
 
             /* =========================================================
-           7. 内部双栏面板布局 (Node Columns - 节点列表管理区)
+           7. 节点列表管理区 (Dribbble Planned-Absences Full-Width Card)
            ========================================================= */
             #node-manager-card {
-                padding: 12px 14px;
+                padding: 18px 20px 20px;
                 min-height: auto;
+            }
+
+            .wa-nm-header {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 10px;
+                margin-bottom: 14px;
+                flex-wrap: wrap;
+            }
+
+            .wa-nm-pills {
+                display: inline-flex;
+                align-items: center;
+                gap: 7px;
+                flex-wrap: wrap;
+            }
+
+            .wa-nm-stat-pill {
+                height: 30px;
+                padding: 0 11px;
+                border-radius: 999px;
+                background: #f6f8fb;
+                border: 1px solid #e8ecf2;
+                color: #475569;
+                font-size: 12px;
+                font-weight: 500;
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+            }
+
+            .wa-nm-stat-pill .dot {
+                width: 6px;
+                height: 6px;
+                border-radius: 50%;
             }
 
             .node-columns-grid {
                 display: grid;
                 grid-template-columns: 1fr 1fr;
-                gap: 12px;
+                gap: 14px;
                 flex: 1;
             }
 
             .node-column-panel {
                 background: var(--surface-soft);
-                border-radius: 17px;
-                padding: 10px 12px;
+                border-radius: 18px;
+                padding: 12px 13px;
                 display: flex;
                 flex-direction: column;
-                min-height: 100px;
-                border: 1px solid rgba(15, 23, 42, 0.045);
+                min-height: 110px;
+                border: 1px solid var(--hairline);
                 transition: background 0.25s ease, border-color 0.25s ease;
             }
 
-            .node-column-panel.theme-green {
-                background: linear-gradient(180deg, rgba(16, 185, 129, 0.04) 0%, #f5f7fa 90px);
-                border: 1px solid rgba(16, 185, 129, 0.18);
-            }
-
+            .node-column-panel.theme-green,
             .node-column-panel.theme-yellow {
-                background: linear-gradient(180deg, rgba(245, 158, 11, 0.045) 0%, #f5f7fa 90px);
-                border: 1px solid rgba(245, 158, 11, 0.2);
+                background: var(--surface-soft);
+                border: 1px solid var(--hairline);
             }
 
             .column-header {
-                margin-bottom: 8px;
+                margin-bottom: 10px;
                 padding-bottom: 8px;
+                border-bottom: 1px solid #eceff4;
             }
 
-            .theme-green .column-header {
-                border-bottom: 1px solid rgba(16, 185, 129, 0.14);
+            .wa-col-title {
+                display: inline-flex;
+                align-items: center;
+                gap: 8px;
+                font-size: 14px;
+                font-weight: 500;
+                color: var(--text);
+                letter-spacing: -0.015em;
             }
 
-            .theme-yellow .column-header {
-                border-bottom: 1px solid rgba(245, 158, 11, 0.16);
+            .wa-col-pill {
+                display: inline-flex;
+                align-items: center;
+                gap: 5px;
+                height: 24px;
+                padding: 0 10px;
+                border-radius: 999px;
+                background: #ffffff;
+                border: 1px solid #eaedf3;
+                font-size: 11px;
+                font-weight: 500;
+                color: #475569;
+                box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+            }
+
+            .wa-col-pill .dot {
+                width: 6px;
+                height: 6px;
+                border-radius: 50%;
             }
 
             .node-list-container {
                 flex: 1;
                 display: flex;
                 flex-direction: column;
-                gap: 6px;
+                gap: 8px;
                 overflow-y: auto;
                 padding: 2px;
                 margin: -2px;
@@ -769,16 +1204,16 @@
            ========================================================= */
             .main-footer {
                 text-align: center;
-                padding: 10px 18px 16px;
-                color: var(--text-sec);
-                font-size: 12px;
+                padding: 4px 18px 14px;
+                color: #64748b;
+                font-size: 11.5px;
                 font-weight: 500;
                 margin-top: auto;
                 letter-spacing: 0.01em;
             }
 
             /* =========================================================
-           9. 移动端适配响应式 (Mobile Media Queries)
+           9. 响应式适配 (Tablet & Mobile Media Queries)
            ========================================================= */
             @media (max-width: 1180px) {
                 .top-section-grid {
@@ -786,51 +1221,99 @@
                 }
             }
 
+            @media (max-width: 960px) {
+                .wa-app-shell {
+                    width: calc(100% - 16px);
+                    margin: 8px auto 10px;
+                    padding: 10px;
+                    border-radius: 22px;
+                }
+
+                .wa-side-rail {
+                    display: none;
+                }
+
+                .wa-mobile-brand {
+                    display: inline-flex;
+                }
+
+                .wa-top-stack-pill {
+                    display: none;
+                }
+            }
+
             @media (max-width: 768px) {
+                .wa-app-shell {
+                    width: 100%;
+                    margin: 0;
+                    padding: 8px;
+                    border-radius: 0;
+                    border: none;
+                    background: var(--bg);
+                    box-shadow: none;
+                }
+
+                .wa-workspace {
+                    gap: 10px;
+                }
+
+                .main-content {
+                    gap: 10px;
+                }
+
                 .top-section-grid {
                     grid-template-columns: 1fr;
                     gap: 10px;
-                    margin-bottom: 10px;
+                }
+
+                .wa-overview-body {
+                    grid-template-columns: 1fr;
                 }
 
                 .top-navbar {
                     height: 52px;
+                    border-radius: 16px;
+                    top: 6px;
                 }
 
                 .top-navbar-inner {
-                    padding: 0 12px;
+                    padding: 0 10px;
+                    gap: 6px;
+                }
+
+                .wa-top-tabs {
+                    display: none;
+                }
+
+                .wa-top-add-btn span {
+                    display: none;
+                }
+
+                .wa-top-add-btn {
+                    width: 34px;
+                    height: 34px;
+                    padding: 0;
+                    justify-content: center;
                 }
 
                 .nav-right-actions {
                     gap: 6px;
                 }
 
-                .user-menu {
-                    margin-left: 0;
+                .user-btn {
+                    height: 34px;
+                    gap: 5px;
+                    padding: 3px 9px 3px 4px;
                 }
 
-                .user-btn {
-                    gap: 5px;
-                    padding: 3px 10px 3px 4px;
+                .user-btn-avatar {
+                    width: 24px;
+                    height: 24px;
                 }
 
                 .mail-log-btn {
-                    width: 32px;
-                    height: 32px;
-                }
-
-                .stats-grid {
-                    gap: 7px;
-                }
-
-                .stat-item {
-                    height: auto;
-                    padding: 10px 4px;
-                    border-radius: 14px;
-                }
-
-                .stat-num {
-                    font-size: 22px;
+                    width: 34px;
+                    height: 34px;
                 }
 
                 .rule-actions {
@@ -839,14 +1322,14 @@
                     gap: 7px;
                 }
 
-                .main-content {
-                    padding: 10px 10px 18px;
-                }
-
                 .sub-card {
-                    padding: 12px 13px;
+                    padding: 14px;
                     border-radius: 18px;
                     min-height: auto;
+                }
+
+                .card-title {
+                    font-size: 17px;
                 }
 
                 .card-header {
@@ -860,14 +1343,13 @@
                 .rule-icon-box {
                     width: 32px;
                     height: 32px;
-                    border-radius: 10px;
-                    margin-bottom: 5px;
                 }
 
                 .btn-edit-rule {
-                    height: 74px;
+                    min-height: 76px;
                     min-width: 0;
                     border-radius: 14px;
+                    padding: 8px 4px;
                 }
 
                 .node-columns-grid {
@@ -876,35 +1358,13 @@
                 }
 
                 #node-manager-card {
-                    background: transparent;
-                    border: none;
-                    box-shadow: none;
-                    padding: 0;
-                }
-
-                #node-manager-card > .card-header {
-                    background: white;
-                    border-radius: 16px;
-                    padding: 10px 12px;
-                    border: 1px solid rgba(15, 23, 42, 0.06);
-                    box-shadow: var(--shadow-card);
-                    margin-bottom: 10px;
-                    justify-content: flex-end;
-                }
-
-                #node-manager-card > .card-header .card-title {
-                    display: none;
+                    padding: 14px;
                 }
 
                 .node-column-panel {
                     min-height: auto !important;
-                    background: white !important;
-                    border: 1px solid rgba(0, 0, 0, 0.05) !important;
-                    border-radius: 24px;
-                    box-shadow: var(--shadow-card);
-                    display: flex;
-                    flex-direction: column;
-                    padding: 18px;
+                    border-radius: 16px;
+                    padding: 10px;
                 }
 
                 .node-list-container {
@@ -931,19 +1391,18 @@
                 flex-direction: column;
                 align-items: stretch;
                 background: #ffffff;
-                border: 1px solid rgba(15, 23, 42, 0.055);
-                border-radius: 13px;
-                padding: 7px 10px 7px 11px;
+                border: 1px solid #eceff4;
+                border-radius: 14px;
+                padding: 9px 11px 9px 12px;
                 box-shadow: var(--shadow-item);
                 transition: all 0.22s var(--ease-spring);
                 flex-shrink: 0;
             }
 
             .node-item:hover {
-                border-color: rgba(37, 99, 235, 0.32);
-                box-shadow:
-                    0 0 0 3px rgba(37, 99, 235, 0.08),
-                    0 4px 10px rgba(15, 23, 42, 0.04);
+                border-color: rgba(29, 111, 242, 0.28);
+                transform: translateY(-1px);
+                box-shadow: var(--shadow-item-hover);
             }
 
             .node-row-main {
@@ -1015,16 +1474,22 @@
             }
 
             .node-item.is-blocked {
-                border: 1px dashed rgba(255, 59, 48, 0.45);
-                background: #fff8f8;
-                opacity: 0.82;
+                border: 1px solid #d8dee8;
+                background: repeating-linear-gradient(
+                    -45deg,
+                    #f3f5f8,
+                    #f3f5f8 6px,
+                    #e8ecf2 6px,
+                    #e8ecf2 12px
+                );
+                opacity: 0.88;
             }
 
             .node-item.is-blocked:hover {
-                border-color: rgba(255, 59, 48, 0.6);
+                border-color: rgba(239, 68, 68, 0.45);
                 box-shadow:
-                    0 0 0 3px rgba(255, 59, 48, 0.09),
-                    0 4px 12px rgba(255, 59, 48, 0.05);
+                    0 0 0 3px rgba(239, 68, 68, 0.08),
+                    0 4px 12px rgba(15, 23, 42, 0.05);
             }
 
             .node-item.is-blocked .node-name {
@@ -1071,34 +1536,33 @@
             }
 
             .proto-badge {
-                background: #f4f5f8;
+                background: #ffffff;
                 border-radius: 999px;
                 padding: 3px 4px 3px 9px;
                 font-size: 11px;
-                color: #48484a;
-                font-weight: 600;
+                color: #334155;
+                font-weight: 500;
                 display: inline-flex;
                 align-items: center;
-                border: 1px solid rgba(0, 0, 0, 0.03);
-                transition: all 0.22s var(--ease-spring);
+                border: 1px solid #e8ecf2;
+                box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+                transition: all 0.2s var(--ease-spring);
                 cursor: default;
             }
 
             .proto-badge:hover {
-                background: #ffffff;
-                border-color: rgba(0, 122, 255, 0.3);
-                box-shadow: 0 0 0 2.5px rgba(0, 122, 255, 0.08);
+                border-color: rgba(29, 111, 242, 0.3);
+                box-shadow: 0 0 0 2.5px rgba(29, 111, 242, 0.08);
             }
 
             .proto-count {
-                background-color: #ffffff;
-                color: var(--text);
-                font-weight: 700;
+                background-color: var(--primary-tint);
+                color: var(--primary);
+                font-weight: 600;
                 font-size: 10.5px;
                 padding: 0 6px;
                 border-radius: 999px;
                 margin-left: 5px;
-                box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
                 min-width: 17px;
                 text-align: center;
                 height: 16px;
@@ -1262,175 +1726,126 @@
                 &times;
             </button>
         </div>
-        <nav class="top-navbar">
-            <div class="top-navbar-inner">
-                <div style="display: flex; align-items: center">
-                    <a href="/" class="nav-brand">
-                        <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
-                            <defs>
-                                <linearGradient id="waNavGlassBg" x1="10" y1="4" x2="54" y2="60" gradientUnits="userSpaceOnUse">
-                                    <stop offset="0%" stop-color="#2ea8ff"></stop>
-                                    <stop offset="52%" stop-color="#007aff"></stop>
-                                    <stop offset="100%" stop-color="#003d99"></stop>
-                                </linearGradient>
-                                <radialGradient id="waNavGlassGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(20 13) rotate(48) scale(38 28)">
-                                    <stop offset="0%" stop-color="#ffffff" stop-opacity="0.46"></stop>
-                                    <stop offset="55%" stop-color="#9ad8ff" stop-opacity="0.12"></stop>
-                                    <stop offset="100%" stop-color="#ffffff" stop-opacity="0"></stop>
-                                </radialGradient>
-                                <radialGradient id="waNavGlassWarm" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(55 40) rotate(110) scale(18 11)">
-                                    <stop offset="0%" stop-color="#ffdcb0" stop-opacity="0.42"></stop>
-                                    <stop offset="100%" stop-color="#ffdcb0" stop-opacity="0"></stop>
-                                </radialGradient>
-                                <linearGradient id="waNavGlassRim" x1="7" y1="3" x2="57" y2="61" gradientUnits="userSpaceOnUse">
-                                    <stop offset="0%" stop-color="#ffffff" stop-opacity="0.88"></stop>
-                                    <stop offset="38%" stop-color="#bde4ff" stop-opacity="0.22"></stop>
-                                    <stop offset="72%" stop-color="#48a8ff" stop-opacity="0.14"></stop>
-                                    <stop offset="100%" stop-color="#ffffff" stop-opacity="0.58"></stop>
-                                </linearGradient>
-                                <linearGradient id="waNavRibbonFill" x1="14" y1="18" x2="50" y2="47" gradientUnits="userSpaceOnUse">
-                                    <stop offset="0%" stop-color="#ffffff"></stop>
-                                    <stop offset="58%" stop-color="#e3f3ff"></stop>
-                                    <stop offset="100%" stop-color="#b4dfff"></stop>
-                                </linearGradient>
-                                <linearGradient id="waNavRibbonSpec" x1="16" y1="17" x2="48" y2="44" gradientUnits="userSpaceOnUse">
-                                    <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96"></stop>
-                                    <stop offset="50%" stop-color="#ffffff" stop-opacity="0.55"></stop>
-                                    <stop offset="100%" stop-color="#ffffff" stop-opacity="0.18"></stop>
-                                </linearGradient>
-                                <filter id="waNavRibbonShadow" x="-15%" y="-15%" width="130%" height="140%">
-                                    <feDropShadow dx="0" dy="2.6" stdDeviation="2.2" flood-color="#00184a" flood-opacity="0.42"></feDropShadow>
-                                </filter>
-                                <clipPath id="waNavSquircleClip">
-                                    <rect x="2" y="2" width="60" height="60" rx="16.5"></rect>
-                                </clipPath>
-                            </defs>
-                            <g clip-path="url(#waNavSquircleClip)">
-                                <rect x="2" y="2" width="60" height="60" rx="16.5" fill="url(#waNavGlassBg)"></rect>
-                                <rect x="2" y="2" width="60" height="60" rx="16.5" fill="url(#waNavGlassGlow)"></rect>
-                                <rect x="2" y="2" width="60" height="60" rx="16.5" fill="url(#waNavGlassWarm)"></rect>
-                                <!-- 分层液态玻璃景深背板 -->
-                                <path
-                                    d="M15.6 25.4C16.7 37.6 20 44.6 23.8 44.6C27.8 44.6 28.5 22.6 32 22.6C35.5 22.6 36.2 44.6 40.2 44.6C44 44.6 47.3 37.6 48.4 25.4"
-                                    stroke="#ffffff"
-                                    stroke-opacity="0.24"
-                                    stroke-width="8.5"
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    transform="translate(-1.6 1.4)"
-                                ></path>
-                                <!-- 主体磨砂液态玻璃 W 丝带 -->
-                                <g class="wa-logo-ribbon" filter="url(#waNavRibbonShadow)">
-                                    <path
-                                        d="M13.2 22.8C14.4 37.2 18.4 45.6 22.8 45.6C27.6 45.6 28.2 19.2 32 19.2C35.8 19.2 36.4 45.6 41.2 45.6C45.6 45.6 49.6 37.2 50.8 22.8"
-                                        stroke="url(#waNavRibbonFill)"
-                                        stroke-width="6.1"
-                                        stroke-linecap="round"
-                                        stroke-linejoin="round"
-                                    ></path>
-                                    <path
-                                        d="M13.2 22.8C14.4 37.2 18.4 45.6 22.8 45.6C27.6 45.6 28.2 19.2 32 19.2C35.8 19.2 36.4 45.6 41.2 45.6C45.6 45.6 49.6 37.2 50.8 22.8"
-                                        stroke="url(#waNavRibbonSpec)"
-                                        stroke-width="2"
-                                        stroke-linecap="round"
-                                        stroke-linejoin="round"
-                                        transform="translate(0 -1.1)"
-                                    ></path>
-                                </g>
-                            </g>
-                            <!-- 精密倒角液态玻璃高光边框 -->
-                            <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.75" stroke="url(#waNavGlassRim)" stroke-width="1.5"></rect>
-                        </svg>
-                        WireArc
-                    </a>
+        <div class="wa-app-shell">
+            <aside class="wa-side-rail" aria-label="主导航">
+                <a href="/" class="wa-rail-brand" title="WireArc">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                        <rect x="4" y="11" width="3.8" height="9" rx="1.9" fill="#1d6ff2"></rect>
+                        <rect x="10.1" y="7" width="3.8" height="13" rx="1.9" fill="#1d6ff2"></rect>
+                        <rect x="16.2" y="4" width="3.8" height="16" rx="1.9" fill="#3b82f6"></rect>
+                    </svg>
+                </a>
 
-                    <span class="top-version-badge" title="当前安装版本">{{.Version}}</span>
-                </div>
-                <div class="nav-right-actions">
-                    <button
-                        class="mail-log-btn wa-spell-mail"
-                        id="mailLogBtn"
-                        title="查看最近日志"
-                        onclick="openLogViewerModal()"
-                    >
-                        <svg
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            style="width: 19px; height: 19px; overflow: visible"
-                        >
-                            <!-- 内部日志卡片：悬停/打开时如 ChatGPT 工具箱般从信封内弹性探出 -->
-                            <g class="wa-mail-sheet">
-                                <rect x="6.5" y="4.5" width="11" height="8" rx="1.6" fill="#ffffff" stroke="currentColor" stroke-width="1.6"></rect>
-                                <line x1="9" y1="7.5" x2="15" y2="7.5" stroke="currentColor" stroke-width="1.5"></line>
-                            </g>
-                            <!-- 外层信封底座：稳固不动 -->
-                            <rect class="wa-mail-body" x="3" y="6.5" width="18" height="13" rx="3" fill="#f0f1f5"></rect>
-                            <path class="wa-mail-flap" d="M3.5 8.5l8.5 5.4 8.5-5.4"></path>
-                        </svg>
+                <div class="wa-rail-nav">
+                    <button type="button" class="wa-rail-btn is-active" data-nav="overview" title="概览仪表盘" onclick="waFocusSection('overview', this)">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"></path><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"></path></svg>
                     </button>
+                    <button type="button" class="wa-rail-btn" data-nav="nodes" title="节点管理" onclick="waFocusSection('nodes', this)">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="7" rx="2"></rect><rect x="2" y="13" width="20" height="7" rx="2"></rect><line x1="6" y1="7.5" x2="6.01" y2="7.5"></line><line x1="6" y1="16.5" x2="6.01" y2="16.5"></line></svg>
+                    </button>
+                    <button type="button" class="wa-rail-btn" title="智能中转" onclick="document.getElementById('pfOpen')?.click()">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>
+                    </button>
+                    <button type="button" class="wa-rail-btn" data-nav="traffic" title="流量统计" onclick="waFocusSection('traffic', this)">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
+                    </button>
+                    <button type="button" class="wa-rail-btn" title="我的订阅" onclick="openSubLinksModal()">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"></path></svg>
+                    </button>
+                </div>
 
-                    <div class="user-menu">
-                        <button class="user-btn">
-                            <span class="user-btn-avatar">
-                                <svg
-                                    viewBox="0 0 24 24"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    stroke-width="2.2"
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    style="width: 14px; height: 14px"
-                                >
-                                    <path
-                                        d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"
-                                    ></path>
-                                    <circle cx="12" cy="7" r="4"></circle>
+                <button type="button" class="wa-rail-btn" title="系统设置" onclick="openSystemSettingsModal()">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+                </button>
+            </aside>
+
+            <div class="wa-workspace">
+                <nav class="top-navbar">
+                    <div class="top-navbar-inner">
+                        <div class="wa-top-left">
+                            <a href="/" class="wa-mobile-brand">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                                    <rect x="4" y="11" width="3.8" height="9" rx="1.9" fill="#1d6ff2"></rect>
+                                    <rect x="10.1" y="7" width="3.8" height="13" rx="1.9" fill="#1d6ff2"></rect>
+                                    <rect x="16.2" y="4" width="3.8" height="16" rx="1.9" fill="#3b82f6"></rect>
                                 </svg>
-                            </span>
-                            <span class="username">Admin</span>
-                            <svg
-                                class="chevron"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2.2"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                            >
-                                <polyline points="6 9 12 15 18 9"></polyline>
-                            </svg>
-                        </button>
-                        <div class="dropdown-content">
-                            <button class="dropdown-item" onclick="openPwdModal()">
-                                <span class="dropdown-item-icon">
-                                    <svg
-                                        viewBox="0 0 24 24"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        stroke-width="2"
-                                        stroke-linecap="round"
-                                        stroke-linejoin="round"
-                                    >
-                                        <rect
-                                            x="3"
-                                            y="11"
-                                            width="18"
-                                            height="11"
-                                            rx="3"
-                                            ry="3"
-                                        ></rect>
-                                        <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-                                    </svg>
+                                WireArc
+                            </a>
+                            <div class="wa-top-tabs">
+                                <button type="button" class="wa-top-pill-tab is-active" data-nav="overview" onclick="waFocusSection('overview', this)">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect></svg>
+                                    仪表盘
+                                </button>
+                                <button type="button" class="wa-top-pill-tab" data-nav="nodes" onclick="waFocusSection('nodes', this)">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="7" rx="2"></rect><rect x="2" y="13" width="20" height="7" rx="2"></rect></svg>
+                                    节点列表
+                                </button>
+                                <button type="button" class="wa-top-pill-tab" data-nav="traffic" onclick="waFocusSection('traffic', this)">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"></path><path d="M7 15l4-4 3 3 5-6"></path></svg>
+                                    流量报告
+                                </button>
+                            </div>
+                            <span class="top-version-badge" title="当前安装版本">{{.Version}}</span>
+                        </div>
+
+                        <div class="nav-right-actions">
+                            <span class="wa-top-stack-pill" title="节点总数：{{.Stats.Total}}">
+                                <span class="wa-top-dots" aria-hidden="true">
+                                    <span class="d-green">{{.Stats.Direct}}</span>
+                                    <span class="d-violet">{{.Stats.Landing}}</span>
+                                    <span class="d-blue">{{.Stats.Total}}</span>
                                 </span>
-                                修改密码
+                                <span>{{.Stats.Total}} 节点</span>
+                            </span>
+
+                            <button type="button" class="wa-top-add-btn wa-btn-plus" onclick="openAddNodeModal()" title="添加节点">
+                                <svg class="wa-plus-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                                <span>添加节点</span>
                             </button>
-                            <a href="/logout" class="dropdown-item logout-item">
-                                <span class="dropdown-item-icon">
+
+                            <button
+                                class="mail-log-btn wa-spell-mail"
+                                id="mailLogBtn"
+                                title="查看最近日志"
+                                onclick="openLogViewerModal()"
+                            >
+                                <svg
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="1.8"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                    style="width: 17px; height: 17px; overflow: visible"
+                                >
+                                    <g class="wa-mail-sheet">
+                                        <rect x="6.5" y="4.5" width="11" height="8" rx="1.6" fill="#ffffff" stroke="currentColor" stroke-width="1.5"></rect>
+                                        <line x1="9" y1="7.5" x2="15" y2="7.5" stroke="currentColor" stroke-width="1.4"></line>
+                                    </g>
+                                    <rect class="wa-mail-body" x="3" y="6.5" width="18" height="13" rx="3" fill="#ffffff"></rect>
+                                    <path class="wa-mail-flap" d="M3.5 8.5l8.5 5.4 8.5-5.4"></path>
+                                </svg>
+                            </button>
+
+                            <div class="user-menu">
+                                <button class="user-btn">
+                                    <span class="user-btn-avatar">
+                                        <svg
+                                            viewBox="0 0 24 24"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            stroke-width="2"
+                                            stroke-linecap="round"
+                                            stroke-linejoin="round"
+                                            style="width: 14px; height: 14px"
+                                        >
+                                            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                                            <circle cx="12" cy="7" r="4"></circle>
+                                        </svg>
+                                    </span>
+                                    <span class="username">Admin</span>
                                     <svg
+                                        class="chevron"
                                         viewBox="0 0 24 24"
                                         fill="none"
                                         stroke="currentColor"
@@ -1438,391 +1853,245 @@
                                         stroke-linecap="round"
                                         stroke-linejoin="round"
                                     >
-                                        <path
-                                            d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"
-                                        ></path>
-                                        <polyline points="16 17 21 12 16 7"></polyline>
-                                        <line x1="21" y1="12" x2="9" y2="12"></line>
+                                        <polyline points="6 9 12 15 18 9"></polyline>
                                     </svg>
-                                </span>
-                                退出登录
-                            </a>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </nav>
-
-        <main class="main-content">
-            <div class="top-section-grid">
-                <div class="sub-card wa-overview-card">
-                    <div class="card-header">
-                        <div class="card-header-left">
-                            <span class="card-title">
-                                <span class="ui-icon-badge blue wa-icon-bars">
-                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                                        <rect class="wa-bar-1" x="3" y="12" width="4" height="8" rx="1.5"></rect>
-                                        <rect class="wa-bar-2" x="10" y="8" width="4" height="12" rx="1.5"></rect>
-                                        <rect class="wa-bar-3" x="17" y="4" width="4" height="16" rx="1.5"></rect>
-                                    </svg>
-                                </span>
-                                节点总览
-                            </span>
-                            {{if .ProtoStats}}
-                            <div class="proto-stats-bar">
-                                {{range .ProtoStats}}
-                                <div class="proto-badge">
-                                    {{.Name}}
-                                    <span class="proto-count">{{.Count}}</span>
+                                </button>
+                                <div class="dropdown-content">
+                                    <button class="dropdown-item" onclick="openPwdModal()">
+                                        <span class="dropdown-item-icon">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                                <rect x="3" y="11" width="18" height="11" rx="3" ry="3"></rect>
+                                                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                                            </svg>
+                                        </span>
+                                        修改密码
+                                    </button>
+                                    <a href="/logout" class="dropdown-item logout-item">
+                                        <span class="dropdown-item-icon">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                                                <polyline points="16 17 21 12 16 7"></polyline>
+                                                <line x1="21" y1="12" x2="9" y2="12"></line>
+                                            </svg>
+                                        </span>
+                                        退出登录
+                                    </a>
                                 </div>
-                                {{end}}
                             </div>
-                            {{end}}
                         </div>
-                        <button
-                            class="btn-custom-common btn-color-blue wa-btn-plus"
-                            onclick="openAddNodeModal()"
-                        >
-                            <svg class="wa-plus-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
-                                <line x1="12" y1="5" x2="12" y2="19"></line>
-                                <line x1="5" y1="12" x2="19" y2="12"></line>
-                            </svg>
-                            添加节点
-                        </button>
                     </div>
+                </nav>
 
-                    <div class="stats-grid">
-                        <div class="stat-item">
-                            <div class="stat-num text-blue">
-                                {{.Stats.Total}}
+                <main class="main-content" id="waOverviewAnchor">
+                    <div class="top-section-grid">
+                        <div class="sub-card wa-overview-card">
+                            <div class="card-header">
+                                <span class="card-title">节点总览</span>
+                                <button type="button" class="wa-pill-action" onclick="openAddNodeModal()">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>
+                                    添加节点
+                                </button>
                             </div>
-                            <div class="stat-label">可用总数</div>
-                        </div>
-                        <div class="stat-item">
-                            <div class="stat-num text-green">
-                                {{.Stats.Direct}}
-                            </div>
-                            <div class="stat-label">直连节点</div>
-                        </div>
-                        <div class="stat-item">
-                            <div class="stat-num text-yellow">
-                                {{.Stats.Landing}}
-                            </div>
-                            <div class="stat-label">落地节点</div>
-                        </div>
-                        <div class="stat-item">
-                            <div class="stat-num text-red">
-                                {{.Stats.Blocked}}
-                            </div>
-                            <div class="stat-label">屏蔽节点</div>
-                        </div>
-                    </div>
-                </div>
-                <div class="sub-card wa-tools-card" id="quickActionsCard">
-                    <div class="card-header">
-                        <span class="card-title">
-                            <span class="ui-icon-badge purple wa-tools-box" aria-hidden="true">
-                                <!-- ChatGPT Spell 166 灵感：工具箱底座固定，星标与斜向工具在悬停/开启工具弹窗时向上弹性探出 -->
-                                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="overflow: visible">
-                                    <g class="wa-tool-sparkle">
-                                        <path d="M8.4 4.2l.85 2.15 2.15.85-2.15.85-.85 2.15-.85-2.15-2.15-.85 2.15-.85z" fill="currentColor" stroke="none"></path>
-                                    </g>
-                                    <g class="wa-tool-wand">
-                                        <path d="M13.6 10.6l4.4-5.2a1.25 1.25 0 0 1 1.85.15l.25.3a1.25 1.25 0 0 1-.1 1.75l-4.6 4.8"></path>
-                                    </g>
-                                    <path class="wa-tool-tray" d="M4.5 11.5h15a1.5 1.5 0 0 1 1.5 1.5v5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18v-5a1.5 1.5 0 0 1 1.5-1.5z" fill="#f2ebff"></path>
-                                    <line class="wa-tool-handle" x1="9.5" y1="15.5" x2="14.5" y2="15.5"></line>
-                                </svg>
-                            </span>
-                            快捷操作
-                        </span>
-                        <div style="display: flex; align-items: center; gap: 8px">
-                            <a
-                                href="javascript:void(0)"
-                                onclick="openSubLinksModal()"
-                                class="btn-custom-common btn-color-blue wa-btn-link"
-                            >
-                                <svg
-                                    width="14"
-                                    height="14"
-                                    viewBox="0 0 24 24"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    stroke-width="2.4"
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    style="overflow: visible"
-                                >
-                                    <path
-                                        class="wa-link-a"
-                                        d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"
-                                    ></path>
-                                    <path
-                                        class="wa-link-b"
-                                        d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"
-                                    ></path>
-                                </svg>
-                                我的订阅
-                            </a>
-                            <a
-                                href="javascript:void(0)"
-                                onclick="openSystemSettingsModal()"
-                                class="btn-custom-common btn-color-soft wa-btn-gear"
-                                id="sysSettingsTriggerBtn"
-                            >
-                                <svg
-                                    class="wa-gear-svg"
-                                    width="14"
-                                    height="14"
-                                    viewBox="0 0 24 24"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    stroke-width="2.3"
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                >
-                                    <circle cx="12" cy="12" r="3"></circle>
-                                    <path
-                                        d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"
-                                    ></path>
-                                </svg>
-                                系统设置
-                            </a>
-                        </div>
-                    </div>
-                    <div class="rule-actions">
-                        <a
-                            href="javascript:void(0)"
-                            onclick="openCustomRulesModal()"
-                            class="btn-edit-rule wa-tile-bolt"
-                            data-modal-id="customRulesModal"
-                        >
-                            <span class="rule-icon-box ui-icon-badge orange">
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="overflow: visible">
-                                    <polygon class="wa-bolt-path" points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-                                </svg>
-                            </span>
-                            <span class="rule-name">自定义分流</span>
-                        </a>
-                        <a
-                            href="javascript:void(0)"
-                            onclick="openGlobalSettingsModal()"
-                            class="btn-edit-rule wa-tile-cube"
-                            data-modal-id="globalSettingsModal"
-                        >
-                            <span class="rule-icon-box ui-icon-badge indigo">
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="overflow: visible">
-                                    <path class="wa-cube-base" d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
-                                    <polyline class="wa-cube-lid" points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
-                                    <line class="wa-cube-seam" x1="12" y1="22.08" x2="12" y2="12"></line>
-                                </svg>
-                            </span>
-                            <span class="rule-name">SingBox配置</span>
-                        </a>
-                        <a
-                            href="javascript:void(0)"
-                            onclick="openAirportSubModal()"
-                            class="btn-edit-rule wa-tile-plane"
-                            data-modal-id="airportModal"
-                        >
-                            <span class="rule-icon-box ui-icon-badge blue">
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="overflow: visible">
-                                    <g class="wa-plane-body">
-                                        <line x1="22" y1="2" x2="11" y2="13"></line>
-                                        <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
-                                    </g>
-                                </svg>
-                            </span>
-                            <span class="rule-name">机场订阅</span>
-                        </a>
-                        <a
-                            href="javascript:void(0)"
-                            onclick="openClashModal()"
-                            class="btn-edit-rule wa-tile-sliders"
-                            data-modal-id="clashTemplateModal"
-                        >
-                            <span class="rule-icon-box ui-icon-badge purple">
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="overflow: visible">
-                                    <!-- 垂直轨道固定，三个滑块旋钮沿各自轨道反向弹性滑动 -->
-                                    <line x1="4" y1="21" x2="4" y2="3" opacity="0.45"></line>
-                                    <line x1="12" y1="21" x2="12" y2="3" opacity="0.45"></line>
-                                    <line x1="20" y1="21" x2="20" y2="3" opacity="0.45"></line>
-                                    <line class="wa-slider-k1" x1="1.5" y1="14" x2="6.5" y2="14"></line>
-                                    <line class="wa-slider-k2" x1="9.5" y1="8" x2="14.5" y2="8"></line>
-                                    <line class="wa-slider-k3" x1="17.5" y1="16" x2="22.5" y2="16"></line>
-                                </svg>
-                            </span>
-                            <span class="rule-name">Clash规则集</span>
-                        </a>
-                        <a
-                            href="javascript:void(0)"
-                            onclick="openCFTunnelModal()"
-                            class="btn-edit-rule wa-tile-cloud"
-                            data-modal-id="cfTunnelModal"
-                        >
-                            <span class="rule-icon-box ui-icon-badge cyan">
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="overflow: visible">
-                                    <path class="wa-cloud-body" d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path>
-                                </svg>
-                            </span>
-                            <span class="rule-name">CF配置</span>
-                        </a>
-                        <a
-                            href="javascript:void(0)"
-                            onclick="openCustomNodesModal()"
-                            class="btn-edit-rule wa-tile-link"
-                            data-modal-id="customNodesModal"
-                        >
-                            <span class="rule-icon-box ui-icon-badge rose">
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="overflow: visible">
-                                    <path class="wa-link-a" d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
-                                    <path class="wa-link-b" d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
-                                </svg>
-                            </span>
-                            <span class="rule-name">自定义节点</span>
-                        </a>
-                        <a
-                            href="javascript:void(0)"
-                            id="pfOpen"
-                            class="btn-edit-rule wa-tile-link"
-                            data-modal-id="portForwardModal"
-                        >
-                            <span class="rule-icon-box ui-icon-badge cyan">
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="overflow: visible">
-                                    <polyline points="17 1 21 5 17 9"></polyline>
-                                    <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
-                                    <polyline points="7 23 3 19 7 15"></polyline>
-                                    <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
-                                </svg>
-                            </span>
-                            <span class="rule-name">智能中转</span>
-                        </a>
-                    </div>
-                </div>
-            </div>
 
-            <div class="sub-card" id="node-manager-card">
-                <div class="node-columns-grid">
-                    <div class="node-column-panel theme-green">
-                        <div
-                            class="column-header"
-                            style="
-                                display: flex;
-                                align-items: center;
-                                justify-content: space-between;
-                            "
-                        >
-                            <span
-                                class="card-title"
-                                style="
-                                    color: #1d1d1f;
-                                    font-size: 15.5px;
-                                    font-weight: 700;
-                                "
-                            >
-                                <span class="ui-icon-badge green">
-                                    <svg
-                                        width="16"
-                                        height="16"
-                                        viewBox="0 0 24 24"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        stroke-width="2.5"
-                                        stroke-linecap="round"
-                                        stroke-linejoin="round"
+                            <div class="wa-overview-body">
+                                <div class="wa-sun-spotlight">
+                                    <div class="wa-sun-top">
+                                        <div>
+                                            <div class="wa-sun-title">可用节点池</div>
+                                            <div class="wa-sun-num">{{.Stats.Total}}</div>
+                                        </div>
+                                        <span class="wa-float-status-pill">
+                                            <span class="dot"></span>
+                                            运行中
+                                        </span>
+                                    </div>
+                                    <div class="wa-sun-pills">
+                                        <span class="wa-sun-meta-chip">直连 <strong>{{.Stats.Direct}}</strong></span>
+                                        <span class="wa-sun-meta-chip">落地 <strong>{{.Stats.Landing}}</strong></span>
+                                        <span class="wa-sun-meta-chip">屏蔽 <strong>{{.Stats.Blocked}}</strong></span>
+                                    </div>
+                                </div>
+
+                                <div class="wa-orb-card">
+                                    <div class="wa-crystal-orb" aria-hidden="true"></div>
+                                    <div class="wa-orb-title">协议分布</div>
+                                    {{if .ProtoStats}}
+                                    <div class="proto-stats-bar" style="justify-content: center;">
+                                        {{range .ProtoStats}}
+                                        <div class="proto-badge">
+                                            {{.Name}}
+                                            <span class="proto-count">{{.Count}}</span>
+                                        </div>
+                                        {{end}}
+                                    </div>
+                                    {{else}}
+                                    <span style="font-size: 11.5px; color: #94a3b8;">暂无已启用协议</span>
+                                    {{end}}
+                                </div>
+                            </div>
+                        </div>
+                        <div class="sub-card wa-tools-card" id="quickActionsCard">
+                            <div class="card-header">
+                                <span class="card-title">快捷操作</span>
+                                <div style="display: flex; align-items: center; gap: 7px">
+                                    <a
+                                        href="javascript:void(0)"
+                                        onclick="openSubLinksModal()"
+                                        class="btn-custom-common btn-color-blue wa-btn-link"
                                     >
-                                        <path d="M5 12h14"></path>
-                                        <path d="M12 5l7 7-7 7"></path>
-                                    </svg>
-                                </span>
-                                直连节点
-                            </span>
-                            <span
-                                style="
-                                    font-size: 11px;
-                                    font-weight: 600;
-                                    color: #28a745;
-                                    background: #e8fdf0;
-                                    padding: 4px 10px;
-                                    border-radius: 999px;
-                                    letter-spacing: 0.3px;
-                                "
-                                >国内入口 / 中转</span
-                            >
-                        </div>
-                        <div
-                            class="node-list-container"
-                            id="direct-nodes-list"
-                        ><div class="wa-loading-state"><span class="wa-spinner"></span><span>加载直连节点...</span></div></div>
-                    </div>
-
-                    <div class="node-column-panel theme-yellow">
-                        <div
-                            class="column-header"
-                            style="
-                                display: flex;
-                                align-items: center;
-                                justify-content: space-between;
-                            "
-                        >
-                            <span
-                                class="card-title"
-                                style="
-                                    color: #1d1d1f;
-                                    font-size: 15.5px;
-                                    font-weight: 700;
-                                "
-                            >
-                                <span class="ui-icon-badge orange">
-                                    <svg
-                                        width="16"
-                                        height="16"
-                                        viewBox="0 0 24 24"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        stroke-width="2.4"
-                                        stroke-linecap="round"
-                                        stroke-linejoin="round"
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="overflow: visible">
+                                            <path class="wa-link-a" d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                                            <path class="wa-link-b" d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+                                        </svg>
+                                        我的订阅
+                                    </a>
+                                    <a
+                                        href="javascript:void(0)"
+                                        onclick="openSystemSettingsModal()"
+                                        class="btn-custom-common btn-color-soft wa-btn-gear"
+                                        id="sysSettingsTriggerBtn"
                                     >
-                                        <circle cx="12" cy="12" r="10"></circle>
-                                        <line
-                                            x1="2"
-                                            y1="12"
-                                            x2="22"
-                                            y2="12"
-                                        ></line>
-                                        <path
-                                            d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"
-                                        ></path>
-                                    </svg>
-                                </span>
-                                落地节点
-                            </span>
-                            <span
-                                style="
-                                    font-size: 11px;
-                                    font-weight: 600;
-                                    color: #d97706;
-                                    background: #fff4e5;
-                                    padding: 4px 10px;
-                                    border-radius: 999px;
-                                    letter-spacing: 0.3px;
-                                "
-                                >海外出口 / 代理</span
-                            >
+                                        <svg class="wa-gear-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                            <circle cx="12" cy="12" r="3"></circle>
+                                            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                                        </svg>
+                                        系统设置
+                                    </a>
+                                </div>
+                            </div>
+                            <div class="rule-actions">
+                                <a href="javascript:void(0)" onclick="openCustomRulesModal()" class="btn-edit-rule wa-tile-bolt" data-modal-id="customRulesModal">
+                                    <span class="rule-icon-box ui-icon-badge orange">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" style="overflow: visible">
+                                            <polygon class="wa-bolt-path" points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                                        </svg>
+                                    </span>
+                                    <span class="rule-name">自定义分流</span>
+                                </a>
+                                <a href="javascript:void(0)" onclick="openGlobalSettingsModal()" class="btn-edit-rule wa-tile-cube" data-modal-id="globalSettingsModal">
+                                    <span class="rule-icon-box ui-icon-badge indigo">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" style="overflow: visible">
+                                            <path class="wa-cube-base" d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+                                            <polyline class="wa-cube-lid" points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
+                                            <line class="wa-cube-seam" x1="12" y1="22.08" x2="12" y2="12"></line>
+                                        </svg>
+                                    </span>
+                                    <span class="rule-name">SingBox配置</span>
+                                </a>
+                                <a href="javascript:void(0)" onclick="openAirportSubModal()" class="btn-edit-rule wa-tile-plane" data-modal-id="airportModal">
+                                    <span class="rule-icon-box ui-icon-badge blue">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" style="overflow: visible">
+                                            <g class="wa-plane-body">
+                                                <line x1="22" y1="2" x2="11" y2="13"></line>
+                                                <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                                            </g>
+                                        </svg>
+                                    </span>
+                                    <span class="rule-name">机场订阅</span>
+                                </a>
+                                <a href="javascript:void(0)" onclick="openClashModal()" class="btn-edit-rule wa-tile-sliders" data-modal-id="clashTemplateModal">
+                                    <span class="rule-icon-box ui-icon-badge purple">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" style="overflow: visible">
+                                            <line x1="4" y1="21" x2="4" y2="3" opacity="0.45"></line>
+                                            <line x1="12" y1="21" x2="12" y2="3" opacity="0.45"></line>
+                                            <line x1="20" y1="21" x2="20" y2="3" opacity="0.45"></line>
+                                            <line class="wa-slider-k1" x1="1.5" y1="14" x2="6.5" y2="14"></line>
+                                            <line class="wa-slider-k2" x1="9.5" y1="8" x2="14.5" y2="8"></line>
+                                            <line class="wa-slider-k3" x1="17.5" y1="16" x2="22.5" y2="16"></line>
+                                        </svg>
+                                    </span>
+                                    <span class="rule-name">Clash规则集</span>
+                                </a>
+                                <a href="javascript:void(0)" onclick="openCFTunnelModal()" class="btn-edit-rule wa-tile-cloud" data-modal-id="cfTunnelModal">
+                                    <span class="rule-icon-box ui-icon-badge cyan">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" style="overflow: visible">
+                                            <path class="wa-cloud-body" d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path>
+                                        </svg>
+                                    </span>
+                                    <span class="rule-name">CF配置</span>
+                                </a>
+                                <a href="javascript:void(0)" onclick="openCustomNodesModal()" class="btn-edit-rule wa-tile-link" data-modal-id="customNodesModal">
+                                    <span class="rule-icon-box ui-icon-badge rose">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" style="overflow: visible">
+                                            <path class="wa-link-a" d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                                            <path class="wa-link-b" d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+                                        </svg>
+                                    </span>
+                                    <span class="rule-name">自定义节点</span>
+                                </a>
+                                <a href="javascript:void(0)" id="pfOpen" class="btn-edit-rule wa-tile-link" data-modal-id="portForwardModal">
+                                    <span class="rule-icon-box ui-icon-badge cyan">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" style="overflow: visible">
+                                            <polyline points="17 1 21 5 17 9"></polyline>
+                                            <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+                                            <polyline points="7 23 3 19 7 15"></polyline>
+                                            <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+                                        </svg>
+                                    </span>
+                                    <span class="rule-name">智能中转</span>
+                                </a>
+                            </div>
                         </div>
-                        <div
-                            class="node-list-container"
-                            id="land-nodes-list"
-                        ><div class="wa-loading-state"><span class="wa-spinner"></span><span>加载落地节点...</span></div></div>
                     </div>
-                </div>
-            </div>
+                    <div class="sub-card" id="node-manager-card">
+                        <div class="wa-nm-header">
+                            <span class="card-title">节点管理</span>
+                            <div class="wa-nm-pills">
+                                <span class="wa-nm-stat-pill"><span class="dot" style="background:#10b981;"></span>直连 {{.Stats.Direct}}</span>
+                                <span class="wa-nm-stat-pill"><span class="dot" style="background:#f59e0b;"></span>落地 {{.Stats.Landing}}</span>
+                                <button type="button" class="wa-pill-action" onclick="document.getElementById('pfOpen')?.click()">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>
+                                    智能中转
+                                </button>
+                                <button type="button" class="wa-pill-action is-primary" onclick="openSubLinksModal()">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>
+                                    获取订阅
+                                </button>
+                            </div>
+                        </div>
+                        <div class="node-columns-grid">
+                            <div class="node-column-panel theme-green">
+                                <div class="column-header" style="display: flex; align-items: center; justify-content: space-between;">
+                                    <span class="wa-col-title">
+                                        直连节点
+                                    </span>
+                                    <span class="wa-col-pill"><span class="dot" style="background:#10b981;"></span>国内入口 / 中转</span>
+                                </div>
+                                <div class="node-list-container" id="direct-nodes-list"><div class="wa-loading-state"><span class="wa-spinner"></span><span>加载直连节点...</span></div></div>
+                            </div>
 
-            {{template "traffic_stats_panel_v2.html" .}}
-        </main>
+                            <div class="node-column-panel theme-yellow">
+                                <div class="column-header" style="display: flex; align-items: center; justify-content: space-between;">
+                                    <span class="wa-col-title">
+                                        落地节点
+                                    </span>
+                                    <span class="wa-col-pill"><span class="dot" style="background:#f59e0b;"></span>海外出口 / 代理</span>
+                                </div>
+                                <div class="node-list-container" id="land-nodes-list"><div class="wa-loading-state"><span class="wa-spinner"></span><span>加载落地节点...</span></div></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    {{template "traffic_stats_panel_v2.html" .}}
+                </main>
+            </div>
+        </div>
 
         <footer class="main-footer">WireArc &copy; 2026</footer>
+        <script>
+            function waFocusSection(section, trigger) {
+                document.querySelectorAll('.wa-rail-btn[data-nav], .wa-top-pill-tab[data-nav]').forEach(el => {
+                    el.classList.toggle('is-active', el.dataset.nav === section);
+                });
+                if (section === 'overview') {
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                } else if (section === 'nodes') {
+                    document.getElementById('node-manager-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                } else if (section === 'traffic') {
+                    document.querySelector('.traffic-stats-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
+            }
+        </script>
 
         <script>
             window.allNodesData = {};
@@ -2111,22 +2380,26 @@
                         tagsHTML = `<span style="font-size:11px; color:#a1a1a6;">暂无有效协议</span>`;
                     }
 
-                    // 2.5 若节点处于 Agent WG 配对中，展示实时链路角色与状态徽章
+                    // 2.5 若节点处于 Agent WG 配对中，展示 Dribbble 柔光渐变状态胶囊
                     const wgInfo = window.allWGPairs ? window.allWGPairs[node.uuid] : null;
                     if (wgInfo) {
                         const st = wgInfo.status || "";
-                        let wgBg = "#eaf4ff", wgText = "#0066cc", stHint = "处理中";
+                        let wgStyle = "background: rgba(147,197,253,0.3); border: 1px solid rgba(147,197,253,0.65); color: #1e3a8a;";
+                        let stHint = "处理中";
                         if (st === "active") {
-                            wgBg = "#e8fdf0"; wgText = "#15803d"; stHint = "";
+                            wgStyle = "background: linear-gradient(135deg, #34d399 0%, #10b981 100%); color: #ffffff; box-shadow: 0 2px 8px rgba(16,185,129,0.22);";
+                            stHint = "";
                         } else if (st === "blocked" || st === "failed") {
-                            wgBg = "#feeceb"; wgText = "#d92d20"; stHint = st === "blocked" ? "已阻断" : "异常";
+                            wgStyle = "background: #fee2e2; color: #b91c1c; border: 1px solid rgba(239,68,68,0.22);";
+                            stHint = st === "blocked" ? "已阻断" : "异常";
                         } else if (st === "cleanup_pending") {
-                            wgBg = "#fff4e5"; wgText = "#b45309"; stHint = "清理中";
+                            wgStyle = "background: #fef3c7; color: #92400e; border: 1px solid rgba(245,158,11,0.25);";
+                            stHint = "清理中";
                         }
                         const arrow = wgInfo.role === "entry" ? "→" : "←";
                         const peerLabel = escapeNodeHTML(wgInfo.peer_name || "");
                         const badgeText = `WG ${arrow} ${peerLabel}${stHint ? " · " + stHint : ""}`;
-                        const wgBadge = `<span class="proto-tag" style="background-color: ${wgBg}; color: ${wgText}; font-weight: 600;" title="WireGuard 双机中转">${badgeText}</span>`;
+                        const wgBadge = `<span class="proto-tag" style="${wgStyle} font-weight: 600;" title="WireGuard 双机中转">${badgeText}</span>`;
                         tagsHTML = activeProtos.length > 0 ? (tagsHTML + wgBadge) : wgBadge;
                     }
 
