@@ -7,6 +7,12 @@ const path = require('path');
 const assert = require('node:assert/strict');
 
 const root = path.resolve(__dirname, '..');
+const rawIndex = fs.readFileSync(path.join(root, 'templates/index.html'), 'utf8');
+const indexStyle = rawIndex.match(/<style>[\s\S]*?<\/style>/)[0];
+const quickCardStart = rawIndex.indexOf('<div class="sub-card wa-tools-card" id="quickActionsCard">');
+const quickCardEnd = rawIndex.indexOf('<div class="sub-card" id="node-manager-card">');
+assert.ok(quickCardStart > 0 && quickCardEnd > quickCardStart, 'quickActionsCard markup must exist in index.html');
+const quickCardMarkup = rawIndex.slice(quickCardStart, quickCardEnd).replace(/<\/div>\s*$/, '');
 const rawModal = fs.readFileSync(path.join(root, 'templates/components/port_forward_modal.html'), 'utf8')
   .replace(/\{\{define[^}]*\}\}/g, '')
   .replace(/\{\{end\}\}/g, '');
@@ -16,10 +22,15 @@ const html = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<style>body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;}</style>
+${indexStyle}
 </head>
 <body>
-<button type="button" id="pfOpen">端口转发</button>
+<main class="main-content">
+  <div class="top-section-grid">
+    <div class="sub-card"><div class="stats-grid"><div class="stat-item"><div class="stat-num">4</div><div class="stat-label">可用总数</div></div></div></div>
+    ${quickCardMarkup}
+  </div>
+</main>
 ${rawModal}
 <script>
 window.__waConfirmCalls = [];
@@ -114,11 +125,39 @@ window.waConfirm = async (msg, opts) => {
     });
 
     await page.goto('https://portforward.test/');
+    // Wait for entrance animations to settle before checking single-row desktop layout for all 7 quick-action tiles.
+    await page.evaluate(() => Promise.all(
+      document.getAnimations()
+        .filter(a => a.effect && a.effect.getComputedTiming && a.effect.getComputedTiming().iterations !== Infinity)
+        .map(a => a.finished.catch(() => {}))
+    ));
+    for (const width of [1280, 900]) {
+      await page.setViewportSize({ width, height: 800 });
+      const rowCheck = await page.evaluate(() => {
+        const tiles = Array.from(document.querySelectorAll('#quickActionsCard .rule-actions .btn-edit-rule'));
+        const grid = document.querySelector('#quickActionsCard .rule-actions');
+        return {
+          count: tiles.length,
+          tops: tiles.map(t => Math.round(t.getBoundingClientRect().top)),
+          gridOverflow: grid.scrollWidth - grid.clientWidth,
+          docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
+        };
+      });
+      assert.equal(rowCheck.count, 7, 'quick-actions must render all 7 tiles');
+      assert.equal(new Set(rowCheck.tops).size, 1, `all 7 quick-action tiles must stay on one row at ${width}px: ${rowCheck.tops.join(',')}`);
+      assert.ok(rowCheck.gridOverflow <= 1, `quick-actions grid overflow at ${width}px: ${rowCheck.gridOverflow}`);
+      assert.ok(rowCheck.docOverflow <= 1, `document overflow at ${width}px: ${rowCheck.docOverflow}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
     await page.click('#pfOpen');
     await page.waitForSelector('#portForwardModal.active');
     await page.waitForSelector('.pf-state-center');
     // Wait for modal spring animation (scale 0.975 -> 1) to settle before measuring layout geometry.
-    await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => {}))));
+    await page.evaluate(() => Promise.all(
+      document.getAnimations()
+        .filter(a => a.effect && a.effect.getComputedTiming && a.effect.getComputedTiming().iterations !== Infinity)
+        .map(a => a.finished.catch(() => {}))
+    ));
 
     // Verify collapsible drawers start collapsed on open, centered empty state, and AGENTS.md button dimensions.
     const metrics = await page.evaluate(() => {
