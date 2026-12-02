@@ -19,6 +19,7 @@ const modal=fs.readFileSync(path.join(root,'templates/components/pwd_modal.html'
     errors.push(url.pathname);return route.abort();
    });
    await page.goto('https://password.test/');await page.evaluate(()=>openPwdModal());
+   await page.waitForFunction(()=>document.activeElement?.id==='oldUsername');
    await page.locator('#oldUsername').fill('admin');await page.locator('#oldPwd').fill('admin');
    const enter=async value=>{await page.locator('#newPwd').fill(value);await page.locator('#confirmPwd').fill(value);};
    await enter('short');await page.locator('#pwdSubmitBtn').click();
