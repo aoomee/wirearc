@@ -218,6 +218,19 @@ window.waConfirm = async (msg, opts) => {
     assert.match(cardText, /延迟 24ms/);
     assert.match(cardText, /距重置 3 天/);
 
+    // Verify inline add-member form stays open without flicker and unchanged refreshes reuse DOM nodes.
+    await page.click('.pf-group-head .pf-mini-btn-accent');
+    await page.waitForSelector('.pf-inline-add:not([hidden])');
+    await page.evaluate(() => { window.__pfCardRef = document.querySelector('.pf-group-card'); });
+    const prioInput = page.locator('.pf-inline-add input[type="number"]').first();
+    await prioInput.fill('33');
+    await page.click('#pfRefresh');
+    await page.waitForFunction(() => !document.getElementById('pfRefresh').disabled);
+    assert.equal(await page.evaluate(() => document.querySelector('.pf-group-card') === window.__pfCardRef), true, 'unchanged refresh must reuse group card DOM node without flicker');
+    assert.equal(await prioInput.inputValue(), '33', 'unchanged refresh must preserve in-progress inline form input');
+    await page.click('.pf-group-head .pf-mini-btn-accent');
+    await page.waitForSelector('.pf-inline-add[hidden]', { state: 'attached' });
+
     // Verify zero horizontal overflow across 1280px, 375px, and 320px viewports.
     for (const width of [1280, 375, 320]) {
       await page.setViewportSize({ width, height: 760 });
