@@ -36,6 +36,7 @@ type ForwardGroup struct {
 	DDNSTTL           int        `gorm:"column:ddns_ttl;not null;default:60" json:"ddns_ttl"`
 	DDNSKeyID         string     `gorm:"column:ddns_key_id;type:text;default:''" json:"-"`
 	DDNSKeySecret     string     `gorm:"column:ddns_key_secret;type:text;default:''" json:"-"`
+	DDNSSyncedSpec    string     `gorm:"column:ddns_synced_spec;size:512;default:''" json:"-"`
 	ActiveRouteID     string     `gorm:"column:active_route_id;size:32;default:''" json:"active_route_id"`
 	ActiveIP          string     `gorm:"column:active_ip;size:64;default:''" json:"active_ip"`
 	ActiveEntryName   string     `gorm:"column:active_entry_name;size:128;default:''" json:"active_entry_name"`

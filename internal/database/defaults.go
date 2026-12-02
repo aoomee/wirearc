@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"gorm.io/gorm"
 	"wirearc/internal/logger"
 )
 
@@ -20,18 +21,22 @@ var SupportedProtocols = []string{
 
 // initDefaultConfigs 初始化默认的系统配置参数
 func initDefaultConfigs() error {
-	if err := initAuthSettings(); err != nil {
+	return initDefaultConfigsWithDB(DB)
+}
+
+func initDefaultConfigsWithDB(db *gorm.DB) error {
+	if err := initAuthSettingsWithDB(db); err != nil {
 		return err
 	}
 	// 初始化普通基础设置
-	initBasicSettings()
+	initBasicSettingsWithDB(db)
 
 	// 初始化 sing-box 安装脚本模板参数
-	initProxySettings()
+	initProxySettingsWithDB(db)
 	return nil
 }
 
-func initBasicSettings() {
+func initBasicSettingsWithDB(db *gorm.DB) {
 	// 生成一个随机的 32 位 Hex 字符串作为默认的订阅 Token
 	secureBytes := make([]byte, 16)
 	rand.Read(secureBytes)
@@ -114,19 +119,21 @@ func initBasicSettings() {
 	}
 
 	for _, config := range defaultConfigs {
-		if err := DB.Where(SysConfig{Key: config.Key}).FirstOrCreate(&config).Error; err != nil {
-			logger.Log.Error("初始化设置项配置失败", "key", config.Key, "err", err.Error())
+		if err := db.Where(SysConfig{Key: config.Key}).FirstOrCreate(&config).Error; err != nil {
+			if logger.Log != nil {
+				logger.Log.Error("初始化设置项配置失败", "key", config.Key, "err", err.Error())
+			}
 		}
 	}
 
 }
 
-func initAuthSettings() error {
-	created, err := initializeAuth(DB, "data", os.Getenv(InitialAdminPasswordEnv))
+func initAuthSettingsWithDB(db *gorm.DB) error {
+	created, err := initializeAuth(db, "data", os.Getenv(InitialAdminPasswordEnv))
 	if err != nil {
 		return err
 	}
-	if created {
+	if created && logger.ConsoleAndLog != nil {
 		if os.Getenv(InitialAdminPasswordEnv) == "" {
 			logger.ConsoleAndLog.Warn("已创建管理员账号，请在服务器终端读取初始密码并登录后修改", "username", "admin", "password_file", filepath.Join("data", InitialAdminPasswordFile))
 		} else {
@@ -136,7 +143,7 @@ func initAuthSettings() error {
 	return nil
 }
 
-func initProxySettings() {
+func initProxySettingsWithDB(db *gorm.DB) {
 	defaultConfigs := []SysConfig{
 		{Key: "proxy_port_ss", Value: "20001", Description: "SS 默认监听端口"},
 		{Key: "proxy_port_hy2", Value: "20002", Description: "HY2 默认监听端口"},
@@ -181,8 +188,10 @@ func initProxySettings() {
 	}
 
 	for _, config := range defaultConfigs {
-		if err := DB.Where(SysConfig{Key: config.Key}).FirstOrCreate(&config).Error; err != nil {
-			logger.Log.Error("初始化代理配置失败", "key", config.Key, "err", err.Error())
+		if err := db.Where(SysConfig{Key: config.Key}).FirstOrCreate(&config).Error; err != nil {
+			if logger.Log != nil {
+				logger.Log.Error("初始化代理配置失败", "key", config.Key, "err", err.Error())
+			}
 		}
 	}
 

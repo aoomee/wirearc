@@ -30,11 +30,19 @@ type DNSProviderView struct {
 	InUseCount       int64  `json:"in_use_count"`
 }
 
-func HasGlobalCFToken() bool {
-	if database.DB == nil {
+func hasGlobalCFTokenWithDB(db *gorm.DB) bool {
+	if db == nil || !db.Migrator().HasTable(&database.SysConfig{}) {
 		return false
 	}
-	return strings.TrimSpace(getCFConfig("cf_api_key")) != ""
+	var cfg database.SysConfig
+	if err := db.Where("key = ?", "cf_api_key").First(&cfg).Error; err != nil {
+		return false
+	}
+	return strings.TrimSpace(cfg.Value) != ""
+}
+
+func HasGlobalCFToken() bool {
+	return hasGlobalCFTokenWithDB(database.DB)
 }
 
 func validateDNSProviderReq(req *DNSProviderRequest, isCreate bool) error {
@@ -161,15 +169,20 @@ func UpdateDNSProvider(req DNSProviderRequest) (DNSProviderView, error) {
 		if cur.Provider != ddns.ProviderCloudflare && (cur.KeyID == "" || cur.KeySecret == "") {
 			return errors.New("切换服务商后请完整填写 API Key ID 与 Secret")
 		}
-		if cur.Provider == ddns.ProviderCloudflare && cur.KeySecret == "" && !HasGlobalCFToken() {
+		if cur.Provider == ddns.ProviderCloudflare && cur.KeySecret == "" && !hasGlobalCFTokenWithDB(tx) {
 			return errors.New("请填写 Cloudflare API Token")
 		}
 		if err := tx.Save(&cur).Error; err != nil {
 			return err
 		}
-		// Keep denormalized provider type on referencing groups in sync.
-		if providerChanged && tx.Migrator().HasTable(&database.ForwardGroup{}) {
-			_ = tx.Model(&database.ForwardGroup{}).Where("ddns_provider_id = ?", cur.ID).Update("ddns_provider", cur.Provider).Error
+		// Keep denormalized provider type on referencing groups in sync and force re-sync if provider/credentials changed.
+		credsChanged := providerChanged || req.KeyID != "" || req.KeySecret != ""
+		if credsChanged && tx.Migrator().HasTable(&database.ForwardGroup{}) {
+			updates := map[string]interface{}{"ddns_synced_spec": ""}
+			if providerChanged {
+				updates["ddns_provider"] = cur.Provider
+			}
+			_ = tx.Model(&database.ForwardGroup{}).Where("ddns_provider_id = ?", cur.ID).Updates(updates).Error
 		}
 		updated = cur
 		return nil
