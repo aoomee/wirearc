@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os/exec"
 	"strconv"
@@ -249,7 +250,11 @@ func (m *Manager) configureKernel(ctx context.Context, r *record) error {
 	if err := m.createInterface(ctx, r); err != nil {
 		return err
 	}
-	if _, err := m.run(ctx, "wg", "set", r.Interface, "private-key", m.keyPath(r.Config.PairID), "listen-port", strconv.Itoa(r.Config.ListenPort), "peer", r.Config.PeerPublicKey, "endpoint", r.Config.PeerEndpoint+":"+strconv.Itoa(r.Config.PeerPort), "allowed-ips", r.Config.PeerAddress, "persistent-keepalive", "25"); err != nil {
+	args := []string{"set", r.Interface, "private-key", m.keyPath(r.Config.PairID), "listen-port", strconv.Itoa(r.Config.ListenPort), "peer", r.Config.PeerPublicKey, "allowed-ips", r.Config.PeerAddress}
+	if r.Config.PeerEndpoint != "" {
+		args = append(args, "endpoint", net.JoinHostPort(r.Config.PeerEndpoint, strconv.Itoa(r.Config.PeerPort)), "persistent-keepalive", "25")
+	}
+	if _, err := m.run(ctx, "wg", args...); err != nil {
 		return err
 	}
 	if _, err := m.run(ctx, "ip", "address", "replace", r.Config.LocalAddress, "dev", r.Interface); err != nil {

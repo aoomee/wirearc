@@ -1,0 +1,210 @@
+package ddns
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestCloudflareProviderCreateUpdateAndDedup(t *testing.T) {
+	type cfRec struct {
+		ID      string `json:"id"`
+		Content string `json:"content"`
+		TTL     int    `json:"ttl"`
+		Proxied bool   `json:"proxied"`
+	}
+	records := []cfRec{}
+	deleted := []string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer cf-secret-token" {
+			w.WriteHeader(401)
+			_, _ = w.Write([]byte(`{"success":false,"errors":[{"message":"unauthorized"}]}`))
+			return
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/zones":
+			if r.URL.Query().Get("name") == "example.com" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": []map[string]string{{"id": "zone-1", "name": "example.com"}}})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": []any{}})
+		case r.Method == http.MethodGet && r.URL.Path == "/zones/zone-1/dns_records":
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": records})
+		case r.Method == http.MethodPost && r.URL.Path == "/zones/zone-1/dns_records":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["proxied"] != false {
+				t.Errorf("relay A record must never be proxied")
+			}
+			records = append(records, cfRec{ID: "rec-1", Content: body["content"].(string), TTL: int(body["ttl"].(float64)), Proxied: false})
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": records[0]})
+		case r.Method == http.MethodPut && r.URL.Path == "/zones/zone-1/dns_records/rec-1":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			records[0].Content = body["content"].(string)
+			records[0].TTL = int(body["ttl"].(float64))
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": records[0]})
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/zones/zone-1/dns_records/"):
+			deleted = append(deleted, strings.TrimPrefix(r.URL.Path, "/zones/zone-1/dns_records/"))
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": map[string]string{"id": "ok"}})
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.String())
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+
+	p, err := NewProvider(Credentials{Provider: ProviderCloudflare, KeySecret: "cf-secret-token", Endpoint: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 1. Create record
+	if err := p.UpsertRecord(context.Background(), RecordConfig{Domain: "hk.example.com", TTL: 60}, "198.51.100.1"); err != nil {
+		t.Fatalf("create failed: %v", err)
+	}
+	if len(records) != 1 || records[0].Content != "198.51.100.1" {
+		t.Fatalf("unexpected records after create: %+v", records)
+	}
+	// 2. Update + dedup duplicate record
+	records = append(records, cfRec{ID: "rec-stale", Content: "198.51.100.99", TTL: 60})
+	if err := p.UpsertRecord(context.Background(), RecordConfig{Domain: "hk.example.com", TTL: 60}, "198.51.100.2"); err != nil {
+		t.Fatalf("update failed: %v", err)
+	}
+	if records[0].Content != "198.51.100.2" || len(deleted) != 1 || deleted[0] != "rec-stale" {
+		t.Fatalf("unexpected update/dedup state: records=%+v deleted=%v", records, deleted)
+	}
+	// 3. Reject loopback IP
+	if err := p.UpsertRecord(context.Background(), RecordConfig{Domain: "hk.example.com"}, "127.0.0.1"); err == nil {
+		t.Fatal("expected loopback IP rejected")
+	}
+}
+
+func TestAliDNSProviderUpsert(t *testing.T) {
+	var actions []string
+	var lastValue string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("Signature") == "" || q.Get("AccessKeyId") != "ali-ak" {
+			t.Errorf("missing AliDNS signature/AK")
+		}
+		act := q.Get("Action")
+		actions = append(actions, act)
+		switch act {
+		case "DescribeSubDomainRecords":
+			if lastValue == "" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"DomainRecords": map[string]any{"Record": []any{}}})
+			} else {
+				_ = json.NewEncoder(w).Encode(map[string]any{"DomainRecords": map[string]any{"Record": []map[string]any{{"RecordId": "r1", "Value": lastValue, "TTL": 60}}}})
+			}
+		case "AddDomainRecord", "UpdateDomainRecord":
+			lastValue = q.Get("Value")
+			_ = json.NewEncoder(w).Encode(map[string]any{"RecordId": "r1"})
+		}
+	}))
+	defer srv.Close()
+
+	p, err := NewProvider(Credentials{Provider: ProviderAliDNS, KeyID: "ali-ak", KeySecret: "ali-sk", Endpoint: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.UpsertRecord(context.Background(), RecordConfig{Domain: "hk.example.com", TTL: 60}, "198.51.100.1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.UpsertRecord(context.Background(), RecordConfig{Domain: "hk.example.com", TTL: 60}, "198.51.100.2"); err != nil {
+		t.Fatal(err)
+	}
+	if lastValue != "198.51.100.2" || strings.Join(actions, ",") != "DescribeSubDomainRecords,AddDomainRecord,DescribeSubDomainRecords,UpdateDomainRecord" {
+		t.Fatalf("unexpected AliDNS flow: val=%s actions=%v", lastValue, actions)
+	}
+}
+
+func TestDNSPodProviderUpsert(t *testing.T) {
+	var actions []string
+	var curIP string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "TC3-HMAC-SHA256 ") {
+			t.Errorf("missing TC3 auth header")
+		}
+		act := r.Header.Get("X-TC-Action")
+		actions = append(actions, act)
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		switch act {
+		case "DescribeRecordList":
+			if curIP == "" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"Response": map[string]any{"Error": map[string]string{"Code": "ResourceNotFound.NoDataOfRecord", "Message": "empty"}}})
+			} else {
+				_ = json.NewEncoder(w).Encode(map[string]any{"Response": map[string]any{"RecordList": []map[string]any{{"RecordId": 42, "Value": curIP, "TTL": 60, "Line": "默认"}}}})
+			}
+		case "CreateRecord", "ModifyRecord":
+			curIP = body["Value"].(string)
+			_ = json.NewEncoder(w).Encode(map[string]any{"Response": map[string]any{"RecordId": 42}})
+		}
+	}))
+	defer srv.Close()
+
+	p, err := NewProvider(Credentials{Provider: ProviderDNSPod, KeyID: "tc-id", KeySecret: "tc-key", Endpoint: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.UpsertRecord(context.Background(), RecordConfig{Domain: "hk.example.com", TTL: 60}, "198.51.100.1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.UpsertRecord(context.Background(), RecordConfig{Domain: "hk.example.com", TTL: 60}, "198.51.100.2"); err != nil {
+		t.Fatal(err)
+	}
+	if curIP != "198.51.100.2" || strings.Join(actions, ",") != "DescribeRecordList,CreateRecord,DescribeRecordList,ModifyRecord" {
+		t.Fatalf("unexpected DNSPod flow: ip=%s actions=%v", curIP, actions)
+	}
+}
+
+func TestHuaweiCloudProviderUpsert(t *testing.T) {
+	var curIP string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "SDK-HMAC-SHA256 ") {
+			t.Errorf("missing Huawei SDK auth header")
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/zones":
+			if r.URL.Query().Get("name") == "example.com." {
+				_ = json.NewEncoder(w).Encode(map[string]any{"zones": []map[string]string{{"id": "hz-1", "name": "example.com."}}})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"zones": []any{}})
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/zones/hz-1/recordsets":
+			if curIP == "" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"recordsets": []any{}})
+			} else {
+				_ = json.NewEncoder(w).Encode(map[string]any{"recordsets": []map[string]any{{"id": "rs-1", "name": "hk.example.com.", "type": "A", "ttl": 60, "records": []string{curIP}}}})
+			}
+		case (r.Method == http.MethodPost && r.URL.Path == "/v2/zones/hz-1/recordsets") || (r.Method == http.MethodPut && r.URL.Path == "/v2/zones/hz-1/recordsets/rs-1"):
+			var body struct {
+				Records []string `json:"records"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			curIP = body.Records[0]
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "rs-1"})
+		default:
+			t.Errorf("unexpected Huawei request: %s %s", r.Method, r.URL.String())
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+
+	p, err := NewProvider(Credentials{Provider: ProviderHuaweiCloud, KeyID: "hw-ak", KeySecret: "hw-sk", Endpoint: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.UpsertRecord(context.Background(), RecordConfig{Domain: "hk.example.com", TTL: 60}, "198.51.100.1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.UpsertRecord(context.Background(), RecordConfig{Domain: "hk.example.com", TTL: 60}, "198.51.100.2"); err != nil {
+		t.Fatal(err)
+	}
+	if curIP != "198.51.100.2" {
+		t.Fatalf("unexpected Huawei IP: %s", curIP)
+	}
+}

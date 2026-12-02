@@ -117,6 +117,7 @@ func SaveActiveClashModules(modules []string) error {
 
 // Clash 模板渲染逻辑
 type ClashTemplateData struct {
+	ForwardGroups           []ForwardGroup
 	RelaySubURL             string
 	ExitSubURL              string
 	BaseURL                 string
@@ -203,7 +204,12 @@ func RenderClashConfig(relayURL, exitURL, baseURL, token string) (string, error)
 		}
 	}
 
+	groups, err := forwardGroups()
+	if err != nil {
+		return "", err
+	}
 	data := ClashTemplateData{
+		ForwardGroups:           groups,
 		RelaySubURL:             exitURL,
 		ExitSubURL:              relayURL,
 		ActiveModules:           finalActiveMods,

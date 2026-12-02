@@ -520,6 +520,7 @@ func GenerateV2RaySubBase64WithOptions(useFlag bool, includeLandingOverride *boo
 		}
 	}
 
+	lines = append(lines, allForwardV2RayLinks(visCfg, includeLandingOverride)...)
 	for _, entry := range wgActiveSubscriptionEntries(0) {
 		entryNode := lookupNodeByUUID(nodes, entry.EntryUUID)
 		if entryNode != nil && !visCfg.ShouldIncludeNodeInV2RaySub(*entryNode, includeLandingOverride) {

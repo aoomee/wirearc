@@ -241,8 +241,8 @@ func (m *Manager) Execute(ctx context.Context, action string, raw json.RawMessag
 		// should survive a transient probe timeout without tearing down the
 		// kernel interface; the panel coordinator owns bounded retries and
 		// explicit wg-remove on persistent failures.
-		preserveOnTimeout := r.Config.Topology == "reality_ss_v2" && (prevPhase == "configured" || prevPhase == "verified" || prevPhase == "active")
-		wasVerified := r.Config.Topology == "reality_ss_v2" && (prevPhase == "verified" || prevPhase == "active")
+		preserveOnTimeout := (r.Config.Topology == "reality_ss_v2" || r.Config.Topology == TransparentTopology) && (prevPhase == "configured" || prevPhase == "verified" || prevPhase == "active")
+		wasVerified := (r.Config.Topology == "reality_ss_v2" || r.Config.Topology == TransparentTopology) && (prevPhase == "verified" || prevPhase == "active")
 		if !wasVerified {
 			r.Phase = "verifying"
 			r.LastAction = action
@@ -270,6 +270,13 @@ func (m *Manager) Execute(ctx context.Context, action string, raw json.RawMessag
 			return nil, errors.New("v2 topology requires REALITY route activation, not TCP proxy")
 		}
 		if r.Phase == "active" {
+			if r.Config.Topology == TransparentTopology && r.Config.Role == "entry" {
+				if proxy := m.proxies[p.PairID]; proxy == nil || !proxy.renew() {
+					if err = m.start(r); err != nil {
+						return nil, err
+					}
+				}
+			}
 			return m.result(r)
 		}
 		if r.Phase != "verified" {
@@ -427,6 +434,7 @@ func (m *Manager) verify(ctx context.Context, r *record) error {
 		if err := m.handshake(vctx, r); err != nil && !errors.Is(err, ErrProbeTimeout) {
 			return err
 		}
+		dialStart := time.Now()
 		c, err := m.dial(vctx, r.Interface, strings.TrimSuffix(r.Config.LocalAddress, "/32"), net.JoinHostPort(strings.TrimSuffix(r.Config.PeerAddress, "/32"), strconv.Itoa(r.Config.TargetPort)))
 		if err != nil {
 			var timeout net.Error
@@ -439,6 +447,11 @@ func (m *Manager) verify(ctx context.Context, r *record) error {
 			}
 			return errors.New("bound WireGuard target TCP verification failed")
 		}
+		latency := time.Since(dialStart).Milliseconds()
+		if latency < 1 {
+			latency = 1
+		}
+		r.LastLatencyMs = latency
 		_ = c.Close()
 		r.TargetVerified = true
 	}
@@ -472,7 +485,19 @@ func (m *Manager) start(r *record) error {
 	return nil
 }
 func (m *Manager) snapshot(r *record) Status {
-	return Status{PairID: r.Config.PairID, Revision: r.Config.Revision, Role: r.Config.Role, Interface: r.Interface, PublicKey: r.PublicKey, Phase: r.Phase, TargetTCPVerified: r.TargetVerified, ProxyListening: m.proxies[r.Config.PairID] != nil}
+	p := m.proxies[r.Config.PairID]
+	return Status{
+		PairID:            r.Config.PairID,
+		Revision:          r.Config.Revision,
+		Role:              r.Config.Role,
+		Interface:         r.Interface,
+		PublicKey:         r.PublicKey,
+		Phase:             r.Phase,
+		TargetTCPVerified: r.TargetVerified,
+		ProxyListening:    p != nil,
+		LatencyMs:         r.LastLatencyMs,
+		ActiveConns:       p.activeCount(),
+	}
 }
 func (m *Manager) result(r *record) (json.RawMessage, error) { return json.Marshal(m.snapshot(r)) }
 func (m *Manager) status(id string) (json.RawMessage, error) {

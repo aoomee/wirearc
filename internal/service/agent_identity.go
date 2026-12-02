@@ -137,8 +137,8 @@ func RevokeAgentIdentity(nodeUUID string) error {
 }
 
 type agentSession struct {
-	installID, secretHash   string
-	authenticated, wg, wgV2 bool
+	installID, secretHash               string
+	authenticated, wg, wgV2, forwarding bool
 }
 type commandOwner struct {
 	installID string
@@ -231,6 +231,8 @@ func authenticateAgentRequest(r *http.Request) (agentSession, error) {
 	s := agentSession{installID: id}
 	for _, cap := range strings.Split(r.Header.Get(AgentCapabilityHeader), ",") {
 		switch strings.TrimSpace(cap) {
+		case "vless-forward-v1":
+			s.forwarding = true
 		case WGRelayV2Capability:
 			s.wgV2 = true
 			s.wg = true
@@ -278,6 +280,17 @@ func (h *TrafficHub) failAgentCommands(conn *websocket.Conn) {
 			delete(h.cmdOwners, id)
 		}
 	}
+}
+
+func forwardAgentReady(installID, identity string) bool {
+	agentIdentityMu.Lock()
+	defer agentIdentityMu.Unlock()
+	h := GetTrafficHub()
+	h.agentMu.RLock()
+	defer h.agentMu.RUnlock()
+	c := h.agentConns[installID]
+	s := h.agentSessions[c]
+	return c != nil && s.forwarding && wgHash(s.secretHash) == identity && validBoundWGAgentSessionWithDB(database.DB, installID, s)
 }
 
 func WGAgentReady(installID string) bool {
@@ -340,8 +353,12 @@ func WGAgentV2StatusWithDB(db *gorm.DB, installID string) string {
 }
 
 func SendWGCommand(ctx context.Context, installID, action string, payload interface{}) (json.RawMessage, error) {
+	return sendBoundCommand(ctx, installID, "", action, payload)
+}
+
+func sendBoundCommand(ctx context.Context, installID, identity, action string, payload interface{}) (json.RawMessage, error) {
 	switch action {
-	case "wg-prepare", "wg-configure", "wg-verify", "wg-activate", "wg-remove", "wg-status", "wg-v2-guard", "wg-v2-block", "wg-v2-direct", "wg-v2-ss", "wg-v2-route", "wg-v2-status":
+	case "wg-forward-public", "wg-forward-stop", "wg-forward-prepare", "wg-forward-configure", "wg-forward-verify", "wg-forward-activate", "wg-forward-remove", "wg-prepare", "wg-configure", "wg-verify", "wg-activate", "wg-remove", "wg-status", "wg-v2-guard", "wg-v2-block", "wg-v2-direct", "wg-v2-ss", "wg-v2-route", "wg-v2-status":
 	default:
 		return nil, errors.New("invalid WireGuard action")
 	}
@@ -363,7 +380,7 @@ func SendWGCommand(ctx context.Context, installID, action string, payload interf
 		}
 		return nil, errWGTransient
 	}
-	if !session.wg || (strings.HasPrefix(action, "wg-v2-") && !session.wgV2) || !validBoundWGAgentSessionWithDB(database.DB, installID, session) {
+	if (identity != "" && wgHash(session.secretHash) != identity) || !session.wg || (strings.HasPrefix(action, "wg-forward-") && !session.forwarding) || (strings.HasPrefix(action, "wg-v2-") && !session.wgV2) || !validBoundWGAgentSessionWithDB(database.DB, installID, session) {
 		h.agentMu.RUnlock()
 		agentIdentityMu.Unlock()
 		return nil, errors.New("WireGuard agent unavailable")

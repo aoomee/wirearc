@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -15,13 +16,14 @@ const sessionLifetime = 30 * time.Minute
 type dialFunc func(context.Context, string, string, string) (net.Conn, error)
 
 type proxy struct {
-	listener net.Listener
-	cancel   context.CancelFunc
-	mu       sync.Mutex
-	sessions map[net.Conn]struct{}
-	closed   bool
-	lease    *time.Timer
-	wg       sync.WaitGroup
+	listener    net.Listener
+	cancel      context.CancelFunc
+	mu          sync.Mutex
+	sessions    map[net.Conn]struct{}
+	activeConns atomic.Int64
+	closed      bool
+	lease       *time.Timer
+	wg          sync.WaitGroup
 }
 
 func startProxy(listener net.Listener, dial func(context.Context) (net.Conn, error)) *proxy {
@@ -50,8 +52,10 @@ func startProxy(listener net.Listener, dial func(context.Context) (net.Conn, err
 				return
 			}
 			p.wg.Add(1)
+			p.activeConns.Add(1)
 			go func() {
 				defer p.wg.Done()
+				defer p.activeConns.Add(-1)
 				defer func() { <-slots }()
 				defer p.release(client)
 				dctx, dcancel := context.WithTimeout(ctx, 5*time.Second)
@@ -77,6 +81,13 @@ func startProxy(listener net.Listener, dial func(context.Context) (net.Conn, err
 	}()
 	return p
 }
+func (p *proxy) activeCount() int64 {
+	if p == nil {
+		return 0
+	}
+	return p.activeConns.Load()
+}
+
 func (p *proxy) renew() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
