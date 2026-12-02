@@ -333,6 +333,9 @@ func Start(tmplFS embed.FS) {
 	mux.HandleFunc("/api/node/agent/enrollment", withAuthAndSecure(apiNodeAgentEnrollment))
 	mux.HandleFunc("/api/node/agent/revoke", withAuthAndSecure(apiNodeAgentRevoke))
 	mux.HandleFunc("/api/agent/enroll", apiAgentEnroll)
+	mux.HandleFunc("/api/forwards", withAuthAndSecure(apiForwards))
+	mux.HandleFunc("/api/forwards/remove", withAuthAndSecure(apiForwards))
+	mux.HandleFunc("/sub/forwards", withSecure(apiForwardProvider))
 	mux.HandleFunc("/api/node/wg/options", withAuthAndSecure(apiWGPairOptions))
 	mux.HandleFunc("/api/node/wg/push", withAuthAndSecure(apiWGPairPush))
 	mux.HandleFunc("/api/callback/reset-protocol", withAuthAndSecure(apiResetProtocol))                       // 🆕 协议重置接口（管理员操作，需登录鉴权）

@@ -241,7 +241,7 @@ func (m *Manager) Execute(ctx context.Context, action string, raw json.RawMessag
 		// should survive a transient probe timeout without tearing down the
 		// kernel interface; the panel coordinator owns bounded retries and
 		// explicit wg-remove on persistent failures.
-		preserveOnTimeout := r.Config.Topology == "reality_ss_v2" && (prevPhase == "configured" || prevPhase == "verified" || prevPhase == "active")
+		preserveOnTimeout := (r.Config.Topology == "reality_ss_v2" || r.Config.Topology == TransparentTopology) && (prevPhase == "configured" || prevPhase == "verified" || prevPhase == "active")
 		wasVerified := r.Config.Topology == "reality_ss_v2" && (prevPhase == "verified" || prevPhase == "active")
 		if !wasVerified {
 			r.Phase = "verifying"
@@ -270,6 +270,13 @@ func (m *Manager) Execute(ctx context.Context, action string, raw json.RawMessag
 			return nil, errors.New("v2 topology requires REALITY route activation, not TCP proxy")
 		}
 		if r.Phase == "active" {
+			if r.Config.Topology == TransparentTopology && r.Config.Role == "entry" {
+				if proxy := m.proxies[p.PairID]; proxy == nil || !proxy.renew() {
+					if err = m.start(r); err != nil {
+						return nil, err
+					}
+				}
+			}
 			return m.result(r)
 		}
 		if r.Phase != "verified" {

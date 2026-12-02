@@ -1,0 +1,87 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"sort"
+	"strings"
+
+	"wirearc/internal/database"
+	"wirearc/internal/service"
+)
+
+func apiForwards(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	switch {
+	case r.Method == "GET" && r.URL.Path == "/api/forwards":
+		routes, err := service.ForwardList()
+		if err != nil {
+			wgPairError(w, 500, "读取线路失败")
+			return
+		}
+		type option struct {
+			UUID      string   `json:"uuid"`
+			Name      string   `json:"name"`
+			Role      int      `json:"role"`
+			Protocols []string `json:"protocols"`
+		}
+		var nodes []database.NodePool
+		if database.DB.Where("routing_type IN ?", []int{1, 2}).Order("sort_index,name").Find(&nodes).Error != nil {
+			wgPairError(w, 500, "读取节点失败")
+			return
+		}
+		var options []option
+		for _, n := range nodes {
+			o := option{UUID: n.UUID, Name: n.Name, Role: n.RoutingType}
+			for proto, link := range n.Links {
+				if strings.HasPrefix(link, "vless://") {
+					o.Protocols = append(o.Protocols, proto)
+				}
+			}
+			sort.Strings(o.Protocols)
+			options = append(options, o)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"routes": routes, "nodes": options})
+	case r.URL.Path == "/api/forwards":
+		var q service.ForwardRequest
+		if !wgPairDecodeRequest(w, r, &q) {
+			return
+		}
+		if err := service.CreateForward(q); err != nil {
+			wgPairError(w, 409, err.Error())
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]bool{"saved": true})
+	case r.URL.Path == "/api/forwards/remove":
+		var q struct {
+			ID string `json:"id"`
+		}
+		if !wgPairDecodeRequest(w, r, &q) {
+			return
+		}
+		if err := service.RequestForwardRemoval(q.ID); err != nil {
+			wgPairError(w, 409, "清理请求失败")
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]bool{"removing": true})
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func apiForwardProvider(w http.ResponseWriter, r *http.Request) {
+	if !verifySubToken(r) {
+		http.Error(w, "Invalid Token", http.StatusForbidden)
+		return
+	}
+	b, err := service.ForwardProvider(r.URL.Query().Get("group"))
+	if err != nil {
+		http.Error(w, "订阅暂不可用", 503)
+		return
+	}
+	w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(b)
+}

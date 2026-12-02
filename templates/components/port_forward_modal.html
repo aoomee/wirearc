@@ -1,0 +1,72 @@
+{{define "port_forward_modal.html"}}
+<dialog id="portForwardDialog" aria-labelledby="pfTitle">
+<style>
+#portForwardDialog { width:min(560px,calc(100vw - 32px));box-sizing:border-box;border:1px solid #d6dbe3;border-radius:20px;padding:22px;color:#243047;background:#fff;box-shadow:0 18px 70px #17254126 }
+#portForwardDialog::backdrop {background:#17223766;backdrop-filter:blur(5px)}
+#portForwardDialog header,#portForwardDialog footer,.pf-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#pfTitle{margin:0;font-size:19px} #pfForm{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0}
+#pfForm label{display:grid;gap:5px;font-size:13px} #pfForm input,#pfForm select,#portForwardDialog button{font:inherit;color:inherit;border:1px solid #d5dae2;border-radius:10px;padding:7px 10px;background:#fff;min-width:0}
+#portForwardDialog button{cursor:pointer}#portForwardDialog button:disabled{opacity:.55} #pfForm button{color:white;background:#394e79;align-self:end}
+.pf-row{border-top:1px solid #e2e5ea;padding:10px 0}.pf-row small{display:block;margin-top:4px;color:#49576b}#pfMsg{font-size:13px;color:#96461d}
+@media(max-width:440px){#pfForm{grid-template-columns:1fr} #portForwardDialog{padding:16px}}
+</style>
+<header><h2 id="pfTitle">端口转发</h2><button type="button" id="pfClose" aria-label="关闭">关闭</button></header>
+<form id="pfForm">
+<label>前置节点<select required id="pfEntry"></select></label>
+<label>落地节点<select required id="pfPeer"></select></label>
+<label>落地协议<select required id="pfProto"></select></label>
+<label>前置 TCP 监听端口<input type="number" required min="1" max="65535" id="pfPort" placeholder="例如 8443"></label>
+<label>前置到落地<select id="pfMode"><option value="public">公网 TCP</option><option value="wireguard">WireGuard</option></select></label>
+<button type="submit">添加线路</button>
+</form>
+<p role="status" id="pfMsg"></p><div id="pfRows"></div>
+</dialog>
+<script>
+(() => {
+ const el = id => document.getElementById(id);
+ const dialog = el('portForwardDialog'), form = el('pfForm');
+ let nodes = [], timer, loading = false;
+ const options = (id, items) => {
+   const select = el(id), old = select.value;
+   select.replaceChildren(...items.map(([value,label]) => new Option(label,value)));
+   if (items.some(([value])=>value===old)) select.value=old;
+ };
+ function protocols() {
+   const node = nodes.find(n=>n.uuid===el('pfPeer').value);
+   options('pfProto',(node?.protocols||[]).map(p=>[p,p]));
+ }
+ async function post(path,data) {
+   const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-WireArc-WG':'1'},body:JSON.stringify(data)});
+   if(!response.ok) throw Error((await response.json()).message||'操作失败');
+ }
+ async function refresh() {
+   if(loading) return;
+   loading=true;
+   try {
+     const response=await fetch('/api/forwards',{cache:'no-store'});
+     if(!response.ok)throw Error('读取线路失败');
+     const data=await response.json();
+     nodes=data.nodes||[];
+     options('pfEntry',nodes.filter(n=>n.role===1).map(n=>[n.uuid,n.name]));
+     options('pfPeer',nodes.filter(n=>n.role===2 && n.protocols?.length).map(n=>[n.uuid,n.name]));protocols();
+     const name=id=>nodes.find(n=>n.uuid===id)?.name||id;
+     el('pfRows').replaceChildren(...data.routes.map(r=>{
+       const row=document.createElement('div'),info=document.createElement('div'),note=document.createElement('small'),btn=document.createElement('button');
+       row.className='pf-row';info.textContent=name(r.entry_uuid)+' : '+r.entry_port+' → '+name(r.peer_uuid);
+       note.textContent=(r.mode==='wireguard'?'WG · 前置 UDP '+r.wg_port+' · 落地 '+r.wg_target:'公网 TCP')+' · '+r.status;
+       btn.textContent=r.removing?'清理中':'移除';btn.disabled=r.removing;
+       btn.onclick=async()=>{if(!confirm('停用并清理这条转发线路？'))return;btn.disabled=true;try{await post('/api/forwards/remove',{id:r.id});await refresh()}catch(e){el('pfMsg').textContent=e.message;btn.disabled=false}};
+       info.append(note);row.append(info,btn);return row;
+     }));
+   }catch(e){el('pfMsg').textContent=e.message}finally{loading=false}
+ }
+ el('pfOpen').onclick=()=>{el('pfMsg').textContent='';dialog.showModal();refresh();timer=setInterval(refresh,5000)};
+ el('pfClose').onclick=()=>dialog.close();dialog.addEventListener('close',()=>clearInterval(timer));
+ el('pfPeer').onchange=protocols;
+ form.onsubmit=async e=>{
+   e.preventDefault();const button=form.querySelector('button');button.disabled=true;
+   try{await post('/api/forwards',{entry_uuid:el('pfEntry').value,peer_uuid:el('pfPeer').value,protocol:el('pfProto').value,entry_port:Number(el('pfPort').value),mode:el('pfMode').value});el('pfMsg').textContent='已保存，等待 Agent 确认';await refresh()}catch(err){el('pfMsg').textContent=err.message}finally{button.disabled=false}
+ };
+})();
+</script>
+{{end}}

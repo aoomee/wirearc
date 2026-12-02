@@ -25,6 +25,18 @@ global-client-fingerprint: chrome
 
 # -------------------- 订阅提供商 --------------------
 proxy-providers:
+{{range .ForwardGroups}}
+  forward-{{.Key}}:
+    type: http
+    url: "{{$.BaseURL}}/sub/forwards?group={{.Key}}&token={{$.Token}}"
+    path: ./proxy_providers/forward-{{.Key}}.yaml
+    interval: 60
+    health-check:
+      enable: true
+      lazy: false
+      url: https://www.gstatic.com/generate_204
+      interval: 30
+{{end}}
   中转机场:
     type: http
     interval: {{.ProxiesInterval}}
@@ -126,11 +138,22 @@ proxy_groups: &proxy_groups
 
 # -------------------- 策略组自动生成 --------------------
 proxy-groups:
+{{range .ForwardGroups}}
+  - name: {{printf "%q" .Name}}
+    type: fallback
+    url: https://www.gstatic.com/generate_204
+    interval: 30
+    lazy: false
+    use: [forward-{{.Key}}]
+{{end}}
   - name: 总模式
     icon: "https://cdn.jsdelivr.net/gh/GitMetaio/Surfing@rm/Home/icon/All.svg"
     type: select
     proxies:
       - 🇨🇳 大陆
+{{range .ForwardGroups}}
+      - {{printf "%q" .Name}}
+{{end}}
     use:
       - 中转机场
       - 落地机场

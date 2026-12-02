@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"path/filepath"
@@ -70,6 +71,28 @@ func (rt *Runtime) executeWGCommand(cmd ServerCommand, reply func(CommandResult)
 	ctx, cancel := context.WithTimeout(ctx, cmdTimeout)
 	defer cancel()
 
+	if strings.HasPrefix(cmd.Action, "wg-forward-") {
+		action := strings.TrimPrefix(cmd.Action, "wg-forward-")
+		if action == "public" || action == "stop" {
+			probeCtx, done := context.WithTimeout(ctx, 4*time.Second)
+			defer done()
+			status, err := rt.publicForwards.Apply(probeCtx, cmd.Payload, action == "stop")
+			if err != nil {
+				fail(err.Error())
+				return
+			}
+			data, _ := json.Marshal(status)
+			reply(CommandResult{Type: "result", Status: "ok", Data: data})
+			return
+		}
+		switch action {
+		case "prepare", "configure", "verify", "activate", "remove":
+			cmd.Action = "wg-" + action
+		default:
+			fail("未知端口转发命令")
+			return
+		}
+	}
 	if strings.HasPrefix(cmd.Action, "wg-v2-") {
 		data, err := rt.executeWGV2(ctx, cmd)
 		if err != nil {

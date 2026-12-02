@@ -16,6 +16,7 @@ import (
 )
 
 const (
+	TransparentTopology = "vless_forward_v1"
 	// ProbeTimeoutCode marks transient WG probe timeouts/unreachable errors eligible for bounded active retries.
 	ProbeTimeoutCode = "wg_probe_timeout"
 	// QueueBusyCode marks an Agent command queue saturation that should be retried without tearing down an active pair.
@@ -114,7 +115,7 @@ func privateHost(s string) (netip.Prefix, error) {
 }
 
 func validateConfig(p Payload, peerRequired bool) error {
-	if p.Topology != "" && p.Topology != "reality_ss_v2" {
+	if p.Topology != "" && p.Topology != "reality_ss_v2" && p.Topology != TransparentTopology {
 		return errors.New("unsupported relay topology")
 	}
 	if err := validateID(p); err != nil {
@@ -137,7 +138,8 @@ func validateConfig(p Payload, peerRequired bool) error {
 			return errors.New("relay ports must be between 1 and 65535")
 		}
 	}
-	if peerRequired || p.PeerEndpoint != "" {
+	passive := p.Topology == TransparentTopology && p.Role == "entry" && p.PeerEndpoint == ""
+	if (peerRequired && !passive) || p.PeerEndpoint != "" {
 		a, err := netip.ParseAddr(p.PeerEndpoint)
 		if err != nil || !a.Is4() || !a.IsGlobalUnicast() || a.IsLoopback() {
 			return errors.New("peer_endpoint must be a unicast IPv4 address")

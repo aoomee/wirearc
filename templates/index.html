@@ -1669,6 +1669,10 @@
                             </span>
                             <span class="rule-name">自定义节点</span>
                         </a>
+                        <button type="button" id="pfOpen" class="btn-edit-rule wa-tile-link">
+                            <span class="rule-icon-box ui-icon-badge cyan" aria-hidden="true">⇄</span>
+                            <span class="rule-name">端口转发</span>
+                        </button>
                     </div>
                 </div>
             </div>
@@ -2259,6 +2263,7 @@
         {{template "cf_modal.html" .}}
         {{template "custom_nodes_modal.html" .}}
         {{template "node_wg_editor.html" .}}
+        {{template "port_forward_modal.html" .}}
 
         <style id="wirearc-ui-unified">
             /* WireArc 全局统一视觉规范：圆润卡片、柔和遮罩、现代美化下拉选择框与表单控件 */

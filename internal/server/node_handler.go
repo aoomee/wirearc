@@ -1859,6 +1859,13 @@ func apiDeleteNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if database.DB.Migrator().HasTable(&database.PortForward{}) {
+		var routes int64
+		if err := database.DB.Model(&database.PortForward{}).Where("entry_uuid = ? OR peer_uuid = ?", req.UUID, req.UUID).Count(&routes).Error; err != nil || routes > 0 {
+			sendJSON(w, "error", "请先移除该节点的端口转发线路并等待清理完成")
+			return
+		}
+	}
 	mu := getNodeDeleteLock(req.UUID)
 	if !mu.TryLock() {
 		// 已有一个删除请求正在处理，直接返回，避免行锁争抢
