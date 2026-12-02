@@ -117,6 +117,8 @@ window.waConfirm = async (msg, opts) => {
     await page.click('#pfOpen');
     await page.waitForSelector('#portForwardModal.active');
     await page.waitForSelector('.pf-state-center');
+    // Wait for modal spring animation (scale 0.975 -> 1) to settle before measuring layout geometry.
+    await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => {}))));
 
     // Verify collapsible drawers start collapsed on open, centered empty state, and AGENTS.md button dimensions.
     const metrics = await page.evaluate(() => {
