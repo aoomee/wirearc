@@ -129,6 +129,7 @@ func (p *dnspodProvider) UpsertRecord(ctx context.Context, rec RecordConfig, ip 
 		Value    string `json:"Value"`
 		TTL      int    `json:"TTL"`
 		Line     string `json:"Line"`
+		Status   string `json:"Status"`
 	}
 	var listResp struct {
 		RecordList []dnspodRecord `json:"RecordList"`
@@ -146,14 +147,22 @@ func (p *dnspodProvider) UpsertRecord(ctx context.Context, rec RecordConfig, ip 
 	// Strictly scope WireArc DDNS management to the "默认" line so carrier/geo split
 	// lines (e.g. 电信, 联通, 移动, 境外) are never overwritten or deleted regardless of order.
 	managed := make([]dnspodRecord, 0, len(listResp.RecordList))
+	inactiveDefault := false
 	for _, item := range listResp.RecordList {
 		line := strings.TrimSpace(item.Line)
-		if line == "" || line == "默认" {
+		if line == "默认" {
+			if !strings.EqualFold(item.Status, "ENABLE") {
+				inactiveDefault = true
+				continue
+			}
 			managed = append(managed, item)
 		}
 	}
 
 	if len(managed) == 0 {
+		if inactiveDefault {
+			return fmt.Errorf("DNSPod 默认线路记录未启用，请检查记录状态")
+		}
 		return p.callTC3(ctx, "CreateRecord", map[string]interface{}{
 			"Domain":     root,
 			"SubDomain":  sub,
