@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	gormlogger "gorm.io/gorm/logger"
 	"gorm.io/gorm/schema"
 )
@@ -1079,14 +1081,25 @@ func migrateTableTx[T any](srcTx, dstTx *gorm.DB, tableName string, required boo
 			return 0, err
 		}
 	}
-	if err := dstTx.Session(&gorm.Session{SkipHooks: true}).CreateInBatches(records, 100).Error; err != nil {
-		return 0, fmt.Errorf("写入目标表 %s 失败: %w", tableName, err)
+	// GORM CreateInBatches both omits Go zero values (e.g. false / 0) for columns tagged with
+	// non-zero `default:...` AND mutates the in-memory slice in-place with those defaults.
+	// Capture all zero-valued defaulted columns BEFORE CreateInBatches and explicitly write
+	// them back afterwards so migrated state (e.g. Switchback=false, Enabled=false) is exact.
+	type rowZeroFix struct {
+		pkCols  []string
+		pkVals  []interface{}
+		updates map[string]interface{}
 	}
-	// GORM CreateInBatches omits Go zero values (e.g. false / 0) for columns tagged with
-	// non-zero `default:...` (such as ForwardGroup.Switchback=false, PortForward.Enabled=false).
-	// Explicitly write back any zero-valued defaulted fields so migrated state is exact.
+	var zeroFixes []rowZeroFix
+	ctx := context.Background()
+	if dstTx.Statement != nil && dstTx.Statement.Context != nil {
+		ctx = dstTx.Statement.Context
+	}
 	stmt := &gorm.Statement{DB: dstTx}
-	if err := stmt.Parse(&records[0]); err == nil && stmt.Schema != nil && len(stmt.Schema.PrimaryFields) > 0 {
+	if err := stmt.Parse(&records[0]); err != nil {
+		return 0, fmt.Errorf("解析目标表 %s 结构失败: %w", tableName, err)
+	}
+	if stmt.Schema != nil && len(stmt.Schema.PrimaryFields) > 0 {
 		var defaultedFields []*schema.Field
 		for _, f := range stmt.Schema.Fields {
 			if f.DBName == "" || f.PrimaryKey || !f.HasDefaultValue {
@@ -1101,24 +1114,39 @@ func migrateTableTx[T any](srcTx, dstTx *gorm.DB, tableName string, required boo
 		if len(defaultedFields) > 0 {
 			for i := range records {
 				rv := reflect.ValueOf(&records[i]).Elem()
-				zeroUpdates := make(map[string]interface{})
+				updates := make(map[string]interface{})
 				for _, f := range defaultedFields {
-					if val, isZero := f.ValueOf(dstTx.Statement.Context, rv); isZero {
-						zeroUpdates[f.DBName] = val
+					if val, isZero := f.ValueOf(ctx, rv); isZero {
+						updates[f.DBName] = val
 					}
 				}
-				if len(zeroUpdates) == 0 {
+				if len(updates) == 0 {
 					continue
 				}
-				q := dstTx.Session(&gorm.Session{SkipHooks: true}).Table(tableName)
+				fix := rowZeroFix{
+					pkCols:  make([]string, 0, len(stmt.Schema.PrimaryFields)),
+					pkVals:  make([]interface{}, 0, len(stmt.Schema.PrimaryFields)),
+					updates: updates,
+				}
 				for _, pk := range stmt.Schema.PrimaryFields {
-					pkVal, _ := pk.ValueOf(dstTx.Statement.Context, rv)
-					q = q.Where(pk.DBName+" = ?", pkVal)
+					pkVal, _ := pk.ValueOf(ctx, rv)
+					fix.pkCols = append(fix.pkCols, pk.DBName)
+					fix.pkVals = append(fix.pkVals, pkVal)
 				}
-				if err := q.Updates(zeroUpdates).Error; err != nil {
-					return 0, fmt.Errorf("同步目标表 %s 零值字段失败: %w", tableName, err)
-				}
+				zeroFixes = append(zeroFixes, fix)
 			}
+		}
+	}
+	if err := dstTx.Session(&gorm.Session{SkipHooks: true}).CreateInBatches(records, 100).Error; err != nil {
+		return 0, fmt.Errorf("写入目标表 %s 失败: %w", tableName, err)
+	}
+	for _, fix := range zeroFixes {
+		q := dstTx.Session(&gorm.Session{SkipHooks: true}).Table(tableName)
+		for idx, col := range fix.pkCols {
+			q = q.Where(clause.Eq{Column: clause.Column{Name: col}, Value: fix.pkVals[idx]})
+		}
+		if err := q.Updates(fix.updates).Error; err != nil {
+			return 0, fmt.Errorf("同步目标表 %s 零值字段失败: %w", tableName, err)
 		}
 	}
 	if logger.Log != nil {

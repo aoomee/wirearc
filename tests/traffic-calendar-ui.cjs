@@ -121,6 +121,15 @@ const assert = require('node:assert/strict');
    await page.goto('http://calendar.test/');
    await page.waitForSelector('.ts-rank-item');
 
+   const waitUntil = async (fn, label, timeoutMs = 3000) => {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+     if (fn()) return;
+     await new Promise(r => setTimeout(r, 15));
+    }
+    throw new Error(`Timed out waiting for: ${label}`);
+   };
+
    // Case 1: Select 2026-12-01 then immediately 2026-12-02; resolve 2026-12-02 FIRST, 2026-12-01 SECOND.
    deferRank = true;
    seenSeriesDates.length = 0;
@@ -131,8 +140,7 @@ const assert = require('node:assert/strict');
     el.value = '2026-12-02';
     el.dispatchEvent(new Event('change'));
    });
-   await new Promise(r => setTimeout(r, 80));
-   assert.ok(pendingRank.has('2026-12-01') && pendingRank.has('2026-12-02'), 'both rank requests should be in flight');
+   await waitUntil(() => pendingRank.has('2026-12-01') && pendingRank.has('2026-12-02'), 'both rank requests in flight');
    pendingRank.get('2026-12-02')();
    pendingRank.delete('2026-12-02');
    await page.waitForFunction(() => document.querySelector('.ts-rank-name-text')?.textContent === '二日节点');
@@ -151,8 +159,7 @@ const assert = require('node:assert/strict');
    pendingSeries.length = 0;
    await page.locator('#ts-dist-switch button[data-interval="2"]').click();
    await page.locator('#ts-trend-switch button[data-mode="total"]').click();
-   await new Promise(r => setTimeout(r, 80));
-   assert.equal(pendingSeries.length, 2, 'expected both bar and line requests in flight');
+   await waitUntil(() => pendingSeries.length === 2, 'bar + line requests in flight');
    pendingSeries.shift().resolve();
    pendingSeries.shift().resolve();
    await page.waitForFunction(() =>
@@ -163,8 +170,7 @@ const assert = require('node:assert/strict');
    pendingSeries.length = 0;
    await page.locator('#ts-dist-switch button[data-interval="1"]').click();
    await page.locator('#ts-trend-switch button[data-mode="increment"]').click();
-   await new Promise(r => setTimeout(r, 80));
-   assert.equal(pendingSeries.length, 2);
+   await waitUntil(() => pendingSeries.length === 2, 'reversed bar + line requests in flight');
    pendingSeries.pop().resolve();
    pendingSeries.pop().resolve();
    await page.waitForFunction(() =>
@@ -175,11 +181,9 @@ const assert = require('node:assert/strict');
    // Case 3: Joint refresh while switching only line chart mid-flight.
    pendingSeries.length = 0;
    const refreshPromise = page.evaluate(() => window.trafficStatsRefresh());
-   await new Promise(r => setTimeout(r, 100));
-   assert.equal(pendingSeries.length, 2, 'joint refresh should issue bar + line');
+   await waitUntil(() => pendingSeries.length === 2, 'joint refresh bar + line in flight');
    await page.locator('#ts-trend-switch button[data-mode="total"]').click();
-   await new Promise(r => setTimeout(r, 80));
-   assert.equal(pendingSeries.length, 3, 'single-chart switch adds one newer line request');
+   await waitUntil(() => pendingSeries.length === 3, 'single-chart switch adds 3rd request');
    while (pendingSeries.length) pendingSeries.shift().resolve();
    await refreshPromise;
    await page.waitForFunction(() =>
