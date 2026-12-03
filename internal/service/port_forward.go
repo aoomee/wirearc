@@ -299,10 +299,37 @@ type forwardObservation struct {
 	at               time.Time
 	confirmedAt      time.Time
 	message, link    string
+	specHash         string
 	activeRev        uint64
 	consecutiveFails int
 	latencyMs        int64
 	activeConns      int64
+}
+
+func forwardSpecHash(r database.PortForward, t forwardTarget) string {
+	slot := -1
+	if r.Slot != nil {
+		slot = *r.Slot
+	}
+	return wgHash(fmt.Sprintf("%s|%s|%d|%d|%s|%s|%d|%s|%s|%s|%s",
+		r.Mode,
+		r.Protocol,
+		r.EntryPort,
+		t.port,
+		strings.TrimSpace(t.entry.IPV4),
+		strings.TrimSpace(t.peer.IPV4),
+		slot,
+		r.EntryInstallID,
+		r.PeerInstallID,
+		r.EntryIdentity,
+		r.PeerIdentity,
+	))
+}
+
+func forwardDisabledConfirmed(r database.PortForward) bool {
+	entryDone := r.EntryRemoved || r.EntryInstallID == ""
+	peerDone := r.Mode == "public" || r.PeerRemoved || r.PeerInstallID == ""
+	return entryDone && peerDone
 }
 
 var forwardHealth sync.Map // id -> forwardObservation; a process restart requires fresh confirmation.
@@ -593,10 +620,14 @@ func runForward(ctx context.Context, r database.PortForward) {
 
 	t, err := forwardNodes(database.DB, r)
 	var syncedStatus wgrelay.Status
+	var specHash, linkHash string
 	hardFailure := false
 	if err != nil {
 		hardFailure = true
 	} else {
+		specHash = forwardSpecHash(r, t)
+		linkHash = wgHash(forwardedLink(t, r))
+		specChanged := prev.specHash != "" && prev.specHash != specHash
 		switch {
 		case !forwardReadyCheckFn(r.EntryInstallID, r.EntryIdentity):
 			err = errors.New("前置 Agent 离线或尚未升级到支持端口转发的版本")
@@ -605,6 +636,20 @@ func runForward(ctx context.Context, r database.PortForward) {
 			err = errors.New("落地 Agent 离线或尚未升级到支持端口转发的版本")
 			hardFailure = true
 		default:
+			// If WG forwarding parameters (e.g. landing target port or tunnel endpoint IP) changed
+			// while active, advance revision so both agents reconfigure cleanly instead of fast-pathing
+			// the stale cached port/endpoint.
+			if r.Mode == "wireguard" && specChanged {
+				nextRev := rev + 1
+				res := database.DB.Model(&database.PortForward{}).
+					Where("id = ? AND revision = ? AND removing = ? AND enabled = ?", r.ID, r.Revision, false, true).
+					Update("revision", nextRev)
+				if res.Error != nil || res.RowsAffected != 1 {
+					return
+				}
+				r.Revision = nextRev
+				rev = nextRev
+			}
 			// Mark each attempted side before sending a command. Even a lost reply may
 			// have installed resources. Never require cleanup of an untouched endpoint.
 			send := func(c context.Context, id, hash, action string, p interface{}) (json.RawMessage, error) {
@@ -629,12 +674,16 @@ func runForward(ctx context.Context, r database.PortForward) {
 				}
 				return forwardSendFn(c, id, hash, action, p)
 			}
-			syncedStatus, err = syncForwardWithFastPath(ctx, r, t, send, prev.activeRev == rev && prev.link != "")
+			canFastPath := !specChanged && prev.activeRev == rev && prev.link != "" && prev.link == linkHash && prev.specHash == specHash
+			syncedStatus, err = syncForwardWithFastPath(ctx, r, t, send, canFastPath)
 			if err != nil && forwardNeedsRevisionBump(err) {
 				// Self-heal from agent-side failed/conflict state by advancing revision for next cycle.
 				_ = database.DB.Model(&database.PortForward{}).
 					Where("id = ? AND revision = ? AND removing = ? AND enabled = ?", r.ID, r.Revision, false, true).
 					Update("revision", rev+1).Error
+				hardFailure = true
+			} else if err != nil && specChanged {
+				// Never debounce a stale healthy observation after target parameters changed.
 				hardFailure = true
 			}
 		}
@@ -649,7 +698,8 @@ func runForward(ctx context.Context, r database.PortForward) {
 		forwardHealth.Store(r.ID, forwardObservation{
 			at:               now,
 			confirmedAt:      now,
-			link:             wgHash(forwardedLink(t, r)),
+			link:             linkHash,
+			specHash:         specHash,
 			activeRev:        rev,
 			consecutiveFails: 0,
 			latencyMs:        syncedStatus.LatencyMs,
@@ -663,10 +713,11 @@ func runForward(ctx context.Context, r database.PortForward) {
 		message:          err.Error(),
 		consecutiveFails: prev.consecutiveFails + 1,
 	}
-	// Debounce single transient probe blips while keeping strict fail-closed on hard errors or TTL expiry.
-	if !hardFailure && prev.link != "" && !prev.confirmedAt.IsZero() && now.Sub(prev.confirmedAt) < forwardFreshnessTTL && obs.consecutiveFails < forwardFailureThreshold {
+	// Debounce single transient probe blips while keeping strict fail-closed on hard errors, spec changes, or TTL expiry.
+	if !hardFailure && specHash != "" && prev.specHash == specHash && prev.link != "" && !prev.confirmedAt.IsZero() && now.Sub(prev.confirmedAt) < forwardFreshnessTTL && obs.consecutiveFails < forwardFailureThreshold {
 		obs.confirmedAt = prev.confirmedAt
 		obs.link = prev.link
+		obs.specHash = prev.specHash
 		obs.activeRev = prev.activeRev
 		obs.latencyMs = prev.latencyMs
 		obs.activeConns = prev.activeConns
@@ -748,7 +799,11 @@ func ForwardList() ([]ForwardView, error) {
 			v.WGTarget = strings.TrimSuffix(b.LocalAddress, "/32")
 		}
 		if !r.Enabled {
-			v.Status = "已停用"
+			if forwardDisabledConfirmed(r) {
+				v.Status = "已停用"
+			} else {
+				v.Status = "停用中，等待 Agent 停止监听"
+			}
 		} else if value, ok := forwardHealth.Load(r.ID); ok {
 			obs := value.(forwardObservation)
 			v.LatencyMs = obs.latencyMs

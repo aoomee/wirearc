@@ -68,9 +68,10 @@ type ForwardCandidate struct {
 
 // ForwardDecision is the pure scheduling output for a ForwardGroup tick.
 type ForwardDecision struct {
-	Selected *ForwardCandidate
-	Switched bool
-	Reason   string
+	Selected     *ForwardCandidate
+	Switched     bool
+	SlotAdvanced bool
+	Reason       string
 }
 
 // DaysUntilTrafficReset computes days remaining until the next scheduled traffic
@@ -406,16 +407,17 @@ func ChooseForwardCandidate(group database.ForwardGroup, candidates []ForwardCan
 		}
 		next, nextCursor := pickRotationCandidate(sorted, strategy, rrCursor)
 		if next.RouteID == current.RouteID {
-			return ForwardDecision{Selected: current}, nextCursor
+			return ForwardDecision{Selected: current, SlotAdvanced: true}, nextCursor
 		}
 		label := "轮询"
 		if strategy == ForwardStrategyWeighted {
 			label = "加权轮换"
 		}
 		return ForwardDecision{
-			Selected: &next,
-			Switched: true,
-			Reason:   fmt.Sprintf("%s切换至 %s (%s)", label, next.EntryName, next.EntryIP),
+			Selected:     &next,
+			Switched:     true,
+			SlotAdvanced: true,
+			Reason:       fmt.Sprintf("%s切换至 %s (%s)", label, next.EntryName, next.EntryIP),
 		}, nextCursor
 	}
 	return ForwardDecision{Selected: current}, rrCursor

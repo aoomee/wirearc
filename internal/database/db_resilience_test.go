@@ -451,12 +451,20 @@ func TestSwitchDatabaseConfigWriteFailureKeepsOldDBAlive(t *testing.T) {
 	}
 	dbConfigPath = blockingDir
 
+	openCalls := 0
 	openSQLiteFn = func() (*gorm.DB, error) {
+		openCalls++
 		return openIsolatedSQLite(t, filepath.Join(dir, "new.db")), nil
 	}
 	err := SwitchDatabase(DBConfig{Type: "sqlite"})
 	if err == nil {
 		t.Fatal("expected SwitchDatabase to fail when dbconfig.json cannot be saved")
+	}
+	if openCalls != 1 {
+		t.Fatalf("expected injected openSQLiteFn to be called exactly once, got %d", openCalls)
+	}
+	if !strings.Contains(err.Error(), "保存配置文件失败") {
+		t.Fatalf("expected config-save failure branch, got: %v", err)
 	}
 	if DB != oldDB {
 		t.Fatal("DB must remain on oldDB when config persistence fails")
@@ -464,6 +472,70 @@ func TestSwitchDatabaseConfigWriteFailureKeepsOldDBAlive(t *testing.T) {
 	var got SysConfig
 	if qErr := DB.First(&got, "key = ?", "panel_url").Error; qErr != nil || got.Value != "https://old-db.example.com" {
 		t.Fatalf("oldDB must stay open and readable after failed switch, err=%v got=%q", qErr, got.Value)
+	}
+}
+
+func TestMigrateSQLitePreservesDisabledForwardsAndSwitchbackFalse(t *testing.T) {
+	saveInitDBHooks(t)
+	dir := t.TempDir()
+	srcDB := openIsolatedSQLite(t, filepath.Join(dir, "src-bool.db"))
+	dst1DB := openIsolatedSQLite(t, filepath.Join(dir, "dst1-bool.db"))
+	dst2DB := openIsolatedSQLite(t, filepath.Join(dir, "dst2-bool.db"))
+	for _, db := range []*gorm.DB{srcDB, dst1DB, dst2DB} {
+		if err := autoMigrateAll(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := srcDB.Create(&SysConfig{Key: "panel_url", Value: "https://bool.example.com"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := srcDB.Create(&NodePool{UUID: "entry-1", InstallID: "inst-e1", Name: "前置", RoutingType: 1, IPV4: "198.51.100.1"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := srcDB.Create(&NodePool{UUID: "peer-1", InstallID: "inst-p1", Name: "落地", RoutingType: 2, IPV4: "198.51.100.2"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := srcDB.Create(&ForwardGroup{
+		ID: "grp-false", Name: "关闭自动回切组", PeerUUID: "peer-1", Protocol: "reality", EntryPort: 19001, Strategy: "failover", Switchback: true,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := srcDB.Model(&ForwardGroup{}).Where("id = ?", "grp-false").Update("switchback", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := srcDB.Create(&PortForward{
+		ID: "pf-disabled", GroupID: "grp-false", EntryUUID: "entry-1", EntryPort: 19001, PeerUUID: "peer-1",
+		Mode: "public", Protocol: "reality", Priority: 10, Weight: 1, Enabled: true, Revision: 1,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := srcDB.Model(&PortForward{}).Where("id = ?", "pf-disabled").Update("enabled", false).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Migrate twice (src -> dst1 -> dst2) and verify false values stay false throughout.
+	if err := migrateSQLiteToTarget(srcDB, dst1DB, 10); err != nil {
+		t.Fatalf("first migration failed: %v", err)
+	}
+	if err := migrateSQLiteToTarget(dst1DB, dst2DB, 10); err != nil {
+		t.Fatalf("second migration failed: %v", err)
+	}
+	for label, db := range map[string]*gorm.DB{"dst1": dst1DB, "dst2": dst2DB} {
+		var g ForwardGroup
+		if err := db.First(&g, "id = ?", "grp-false").Error; err != nil {
+			t.Fatalf("%s load group failed: %v", label, err)
+		}
+		if g.Switchback {
+			t.Fatalf("%s expected Switchback=false after migration, got true", label)
+		}
+		var pf PortForward
+		if err := db.First(&pf, "id = ?", "pf-disabled").Error; err != nil {
+			t.Fatalf("%s load port_forward failed: %v", label, err)
+		}
+		if pf.Enabled {
+			t.Fatalf("%s expected Enabled=false after migration, got true", label)
+		}
 	}
 }
 
