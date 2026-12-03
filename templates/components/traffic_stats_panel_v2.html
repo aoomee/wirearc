@@ -22,23 +22,21 @@
     }
 
     .ts-panel {
-        border: 1px solid rgba(255, 254, 251, 0.92);
-        border-radius: 18px;
-        background: linear-gradient(180deg, rgba(249, 247, 243, 0.82) 0%, rgba(242, 238, 232, 0.68) 100%);
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
-        box-shadow: 0 2px 10px rgba(47, 43, 39, 0.03), 0 0 0 1px rgba(148, 138, 126, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+        border: 1px solid #e5eaf1;
+        border-radius: 16px;
+        background: #f8fafc;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.025);
         padding: 12px 14px;
         display: flex;
         flex-direction: column;
         min-height: 0;
-        transition: all 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+        contain: layout style;
+        transition: border-color 0.18s ease, box-shadow 0.18s ease;
     }
 
     .ts-panel:hover {
-        background: linear-gradient(180deg, rgba(255, 254, 252, 0.9) 0%, rgba(247, 244, 239, 0.78) 100%);
-        border-color: rgba(139, 157, 174, 0.52);
-        box-shadow: 0 6px 18px rgba(47, 43, 39, 0.045), 0 0 0 1px rgba(92, 118, 141, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+        border-color: #d6dfeb;
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.045);
     }
 
     .ts-panel-header {
@@ -60,7 +58,7 @@
     .ts-panel-title {
         font-size: 14.5px;
         font-weight: 600;
-        color: #2f2c28;
+        color: #0f172a;
         letter-spacing: -0.02em;
         display: inline-flex;
         align-items: center;
@@ -70,21 +68,18 @@
     .ts-panel-title .ui-icon-badge,
     .ts-rank-title .ui-icon-badge {
         border-radius: 50% !important;
-        background: linear-gradient(180deg, rgba(255, 254, 252, 0.96) 0%, rgba(244, 240, 234, 0.88) 100%) !important;
-        color: #666058 !important;
-        border: 1px solid rgba(255, 255, 255, 0.96);
-        box-shadow: 0 2px 6px rgba(47, 43, 39, 0.05), 0 0 0 1px rgba(148, 138, 126, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.98);
+        background: #ffffff !important;
+        color: #475569 !important;
+        border: 1px solid #e2e8f0;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
     }
 
     .ts-switch {
         display: inline-flex;
         align-items: center;
-        background: linear-gradient(180deg, rgba(240, 236, 230, 0.88) 0%, rgba(232, 227, 220, 0.74) 100%);
-        backdrop-filter: blur(10px);
-        -webkit-backdrop-filter: blur(10px);
+        background: #eef2f6;
         border-radius: 999px;
-        border: 1px solid rgba(255, 254, 251, 0.92);
-        box-shadow: inset 0 1px 2px rgba(47, 43, 39, 0.045), 0 0 0 1px rgba(148, 138, 126, 0.16);
+        border: 1px solid #e2e8f0;
         padding: 2px;
         gap: 2px;
     }
@@ -92,7 +87,7 @@
     .ts-switch button {
         border: 1px solid transparent;
         background: transparent;
-        color: #746e67;
+        color: #64748b;
         height: 24px;
         padding: 0 11px;
         border-radius: 999px;
@@ -103,39 +98,37 @@
         align-items: center;
         justify-content: center;
         cursor: pointer;
-        transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+        transition: color 0.16s ease, background-color 0.16s ease, border-color 0.16s ease;
     }
 
     .ts-switch button:hover {
-        color: #2f2c28;
+        color: #0f172a;
     }
 
     .ts-switch button.active {
-        background: linear-gradient(180deg, rgba(232, 239, 245, 0.96) 0%, rgba(214, 225, 235, 0.84) 100%);
-        color: #3f586e;
+        background: #ffffff;
+        color: #3749b8;
         font-weight: 600;
-        border-color: rgba(139, 157, 174, 0.56);
-        box-shadow: 0 2px 8px rgba(92, 118, 141, 0.12), 0 0 0 1px rgba(92, 118, 141, 0.14), inset 0 1px 1px rgba(255, 255, 255, 0.96);
+        border-color: #d6dfeb;
+        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
     }
 
-    /* 胶囊化选中节点指示器，与全局莫兰迪玻璃胶囊保持一致 */
+    /* 瓷白极简选中节点指示器 */
     .ts-selected-node {
         font-size: 12px;
         font-weight: 600;
-        color: #2f2c28;
+        color: #0f172a;
         display: inline-flex;
         align-items: center;
         justify-content: center;
         gap: 6px;
         height: 28px;
         line-height: 1;
-        background: linear-gradient(180deg, rgba(255, 254, 252, 0.92) 0%, rgba(244, 240, 234, 0.8) 100%);
-        backdrop-filter: blur(10px);
-        -webkit-backdrop-filter: blur(10px);
+        background: #ffffff;
         padding: 0 11px;
         border-radius: 999px;
-        border: 1px solid rgba(255, 254, 251, 0.94);
-        box-shadow: 0 1px 4px rgba(47, 43, 39, 0.04), 0 0 0 1px rgba(148, 138, 126, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+        border: 1px solid #e2e8f0;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
     }
 
     .ts-selected-node .dot {
@@ -181,13 +174,11 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        background: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(244, 247, 251, 0.78) 100%);
-        backdrop-filter: blur(10px);
-        -webkit-backdrop-filter: blur(10px);
+        background: #ffffff;
         padding: 0 11px;
         border-radius: 999px;
-        border: 1px solid rgba(255, 255, 255, 0.94);
-        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04), 0 0 0 1px rgba(148, 163, 184, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+        border: 1px solid #e2e8f0;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
     }
 
     .ts-svg {
@@ -303,10 +294,8 @@
     .ts-tooltip {
         position: absolute;
         pointer-events: none;
-        background: rgba(28, 28, 30, 0.92);
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
-        color: #fff;
+        background: rgba(15, 23, 42, 0.94);
+        color: #f8fafc;
         font-size: 11.5px;
         font-weight: 600;
         padding: 8px 12px;
@@ -314,8 +303,8 @@
         white-space: nowrap;
         z-index: 20;
         opacity: 0;
-        transition: opacity 0.18s ease;
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+        transition: opacity 0.16s ease;
+        box-shadow: 0 8px 20px rgba(15, 23, 42, 0.18);
         line-height: 1.65;
         font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
     }
@@ -367,11 +356,8 @@
         height: 24px;
         padding: 0 13px;
         border-radius: 999px;
-        background: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(244, 247, 252, 0.76) 100%);
-        backdrop-filter: blur(10px);
-        -webkit-backdrop-filter: blur(10px);
-        border: 1px solid rgba(255, 255, 255, 0.94);
-        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.03), 0 0 0 1px rgba(148, 163, 184, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
         font-size: 11.5px;
         font-weight: 500;
         line-height: 1;
@@ -395,12 +381,10 @@
     }
 
     .ts-right {
-        border: 1px solid rgba(255, 254, 251, 0.92);
-        border-radius: 20px;
-        background: linear-gradient(180deg, rgba(249, 247, 243, 0.82) 0%, rgba(242, 238, 232, 0.68) 100%);
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
-        box-shadow: 0 2px 10px rgba(47, 43, 39, 0.03), 0 0 0 1px rgba(148, 138, 126, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+        border: 1px solid #e5eaf1;
+        border-radius: 16px;
+        background: #f8fafc;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.025);
         padding: 13px 14px;
         display: flex;
         flex-direction: column;
@@ -423,26 +407,24 @@
     .ts-rank-title {
         font-size: 14px;
         font-weight: 600;
-        color: #2f2c28;
+        color: #0f172a;
         letter-spacing: -0.015em;
         display: inline-flex;
         align-items: center;
         gap: 7px;
     }
 
-    /* 紧凑莫兰迪玻璃胶囊日期选择器 + 弹出日历面板 */
+    /* 极简胶囊日期选择器 + 弹出日历面板 */
     .ts-rank-date {
         position: relative;
         height: 28px;
-        border: 1px solid rgba(255, 254, 251, 0.94);
+        border: 1px solid #e2e8f0;
         border-radius: 999px;
         padding: 0 10px;
         font-size: 11px;
         font-weight: 600;
-        color: #4a453f;
-        background: linear-gradient(180deg, rgba(255, 254, 252, 0.92) 0%, rgba(244, 240, 234, 0.8) 100%);
-        backdrop-filter: blur(10px);
-        -webkit-backdrop-filter: blur(10px);
+        color: #334155;
+        background: #ffffff;
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -450,20 +432,20 @@
         line-height: 1;
         cursor: pointer;
         user-select: none;
-        box-shadow: 0 1px 4px rgba(47, 43, 39, 0.04), 0 0 0 1px rgba(148, 138, 126, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.96);
-        transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+        transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
     }
 
     .ts-rank-date:hover {
-        border-color: rgba(139, 157, 174, 0.62);
-        background: rgba(255, 254, 252, 0.96);
-        color: #496277;
+        border-color: rgba(79, 107, 237, 0.45);
+        background: #ffffff;
+        color: #3749b8;
     }
 
     .ts-rank-date svg {
         width: 12px;
         height: 12px;
-        color: #5c768d;
+        color: #4f6bed;
         flex-shrink: 0;
     }
 
@@ -627,12 +609,10 @@
     .ts-rank-summary {
         padding: 8px 14px;
         margin-bottom: 10px;
-        background: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(246, 249, 253, 0.8) 100%);
-        backdrop-filter: blur(10px);
-        -webkit-backdrop-filter: blur(10px);
+        background: #ffffff;
         border-radius: 999px;
-        border: 1px solid rgba(255, 255, 255, 0.95);
-        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.035), 0 0 0 1px rgba(148, 163, 184, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+        border: 1px solid #e2e8f0;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
     }
 
     .ts-rank-kpi {
@@ -673,15 +653,15 @@
     }
 
     .ts-rank-kpi .v.up {
-        color: #547460;
+        color: #0d8a64;
     }
 
     .ts-rank-kpi .v.down {
-        color: #496277;
+        color: #3749b8;
     }
 
     .ts-rank-kpi .v.all {
-        color: #705f79;
+        color: #6452d6;
     }
 
     .ts-rank-list {
@@ -704,7 +684,7 @@
     }
 
     .ts-rank-item {
-        border: 1px solid rgba(255, 254, 251, 0.94);
+        border: 1px solid #e5eaf1;
         border-radius: 999px;
         padding: 8px 12px;
         flex-shrink: 0;
@@ -714,20 +694,16 @@
         gap: 8px;
         min-width: 0;
         container-type: inline-size;
-        transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-        background: linear-gradient(180deg, rgba(255, 254, 252, 0.92) 0%, rgba(247, 244, 239, 0.82) 100%);
-        backdrop-filter: blur(10px);
-        -webkit-backdrop-filter: blur(10px);
-        box-shadow: 0 2px 6px rgba(47, 43, 39, 0.032), 0 0 0 1px rgba(148, 138, 126, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+        contain: layout style paint;
+        transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+        background: #ffffff;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
     }
 
     .ts-rank-item:hover {
-        border-color: rgba(139, 157, 174, 0.62);
-        background: linear-gradient(180deg, rgba(255, 254, 252, 0.98) 0%, rgba(240, 244, 247, 0.92) 100%);
-        box-shadow:
-            0 4px 12px rgba(92, 118, 141, 0.09),
-            0 0 0 1px rgba(92, 118, 141, 0.16),
-            inset 0 1px 0 rgba(255, 255, 255, 0.96);
+        border-color: #c7d2fe;
+        background: #ffffff;
+        box-shadow: 0 3px 10px rgba(79, 107, 237, 0.08);
     }
 
     .ts-rank-item:active {
@@ -736,12 +712,9 @@
 
     .ts-rank-item.active,
     .ts-rank-item.active:hover {
-        border-color: rgba(139, 157, 174, 0.72);
-        background: linear-gradient(180deg, rgba(235, 241, 246, 0.94) 0%, rgba(220, 229, 238, 0.8) 100%);
-        box-shadow:
-            0 4px 12px rgba(92, 118, 141, 0.12),
-            0 0 0 1px rgba(92, 118, 141, 0.18),
-            inset 0 1px 1px rgba(255, 255, 255, 0.96);
+        border-color: #a5b4fc;
+        background: #f4f7ff;
+        box-shadow: 0 2px 10px rgba(79, 107, 237, 0.1);
     }
 
     /* 离线节点斜纹警示底纹 */
@@ -827,10 +800,8 @@
         min-width: 0;
         min-height: 26px;
         border-radius: 999px;
-        background: rgba(224, 219, 211, 0.48);
-        box-shadow:
-            inset 0 1px 2px rgba(47, 43, 39, 0.055),
-            0 0 0 1px rgba(148, 138, 126, 0.16);
+        background: #f1f5f9;
+        box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04), 0 0 0 1px #e2e8f0;
         margin-top: 0;
         overflow: hidden;
         display: flex;
@@ -849,21 +820,21 @@
         border-radius: 999px;
         overflow: hidden;
         transform-origin: left center;
-        transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+        transition: width 0.38s cubic-bezier(0.22, 1, 0.36, 1);
         z-index: 1;
         pointer-events: none;
     }
 
     .ts-rank-bar-up {
-        background: linear-gradient(180deg, rgba(109, 140, 120, 0.25) 0%, rgba(109, 140, 120, 0.17) 100%);
-        box-shadow: inset 0 -2px 0 rgba(109, 140, 120, 0.65);
-        transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+        background: linear-gradient(180deg, rgba(16, 185, 129, 0.2) 0%, rgba(16, 185, 129, 0.13) 100%);
+        box-shadow: inset 0 -2px 0 rgba(16, 185, 129, 0.7);
+        transition: width 0.38s cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     .ts-rank-bar-down {
-        background: linear-gradient(180deg, rgba(92, 118, 141, 0.24) 0%, rgba(92, 118, 141, 0.16) 100%);
-        box-shadow: inset 0 -2px 0 rgba(92, 118, 141, 0.65);
-        transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+        background: linear-gradient(180deg, rgba(79, 107, 237, 0.18) 0%, rgba(79, 107, 237, 0.11) 100%);
+        box-shadow: inset 0 -2px 0 rgba(79, 107, 237, 0.68);
+        transition: width 0.38s cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     /* 渐进展开：柱状图基线生长、曲线面积渐显、排行项柔焦入场与进度条展开 */
@@ -889,13 +860,11 @@
 
     @keyframes tsRankReveal {
         0% {
-            opacity: 0.1;
-            filter: blur(3px);
+            opacity: 0;
             transform: translateY(3px);
         }
         100% {
             opacity: 1;
-            filter: blur(0px);
             transform: none;
         }
     }
@@ -1099,11 +1068,9 @@
             width: 100%;
             box-sizing: border-box;
             border-radius: 16px;
-            border: 1px solid rgba(255, 255, 255, 0.9);
-            background: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(248, 250, 252, 0.82) 100%);
-            backdrop-filter: blur(12px);
-            -webkit-backdrop-filter: blur(12px);
-            box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05), 0 0 0 1px rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+            border: 1px solid #e5eaf1;
+            background: #f8fafc;
+            box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
             padding: 9px 10px;
         }
 
@@ -1243,8 +1210,8 @@
                         <div class="ts-tooltip" id="ts-bar-tooltip"></div>
                     </div>
                     <div class="ts-legend">
-                        <span><i class="ts-dot" style="background:#6d8c78"></i>上传</span>
-                        <span><i class="ts-dot" style="background:#5c768d"></i>下载</span>
+                        <span><i class="ts-dot" style="background:#10b981"></i>上传</span>
+                        <span><i class="ts-dot" style="background:#4f6bed"></i>下载</span>
                     </div>
                 </div>
             </div>
@@ -1278,9 +1245,9 @@
                         <div class="ts-tooltip" id="ts-line-tooltip"></div>
                     </div>
                     <div class="ts-legend">
-                        <span><i class="ts-dot" style="background:#6d8c78"></i>上传</span>
-                        <span><i class="ts-dot" style="background:#5c768d"></i>下载</span>
-                        <span><i class="ts-dot" style="background:#85758e"></i>总计</span>
+                        <span><i class="ts-dot" style="background:#10b981"></i>上传</span>
+                        <span><i class="ts-dot" style="background:#4f6bed"></i>下载</span>
+                        <span><i class="ts-dot" style="background:#7c6af2"></i>总计</span>
                     </div>
                 </div>
             </div>
@@ -1465,8 +1432,9 @@
             }
             height += Math.max(0, count - 1) * gap;
 
-            list.style.minHeight = `${Math.ceil(height)}px`;
-            list.style.maxHeight = `${Math.ceil(height)}px`;
+            const nextHeightPx = `${Math.ceil(height)}px`;
+            if (list.style.minHeight !== nextHeightPx) list.style.minHeight = nextHeightPx;
+            if (list.style.maxHeight !== nextHeightPx) list.style.maxHeight = nextHeightPx;
         }
 
         function esc(s) {
@@ -1561,7 +1529,7 @@
             state.rankRerenderTimer = setTimeout(function () {
                 state.rankRerenderTimer = null;
                 renderRank();
-            }, 300);
+            }, 450);
         }
 
         function recalcRankSummaryFromItems(items) {
@@ -1584,7 +1552,7 @@
         function buildLiveRateHtml(nodeUUID, offline) {
             const live = state.liveRates[nodeUUID];
             if (live && !offline) {
-                return '<span style="color:#4c6b57;">↑' + fmtRate(live.tx_rate_bps) + '</span><span style="color:#3f586e;">↓' + fmtRate(live.rx_rate_bps) + '</span>';
+                return '<span style="color:#0d8a64;">↑' + fmtRate(live.tx_rate_bps) + '</span><span style="color:#3749b8;">↓' + fmtRate(live.rx_rate_bps) + '</span>';
             }
             return '<span class="ts-rate-offline">--</span>';
         }
@@ -1702,11 +1670,7 @@
 
             const nextHtml = buildLiveRateHtml(nodeUUID, offline);
             if (rateEl.innerHTML !== nextHtml) {
-                const prevH = el.offsetHeight;
                 rateEl.innerHTML = nextHtml;
-                if (el.offsetHeight !== prevH) {
-                    syncRankListHeight();
-                }
             }
         }
 
@@ -2004,13 +1968,13 @@
                         if (el.getAttribute('data-name') !== nextName || el.getAttribute('data-region') !== nextRegion) {
                             el.setAttribute('data-name', nextName);
                             el.setAttribute('data-region', nextRegion);
-                            nameEl.innerHTML = `${flagEmoji(nextRegion)}<span class="ts-rank-name-text">${esc(nextName)}</span>${isActive ? '<i class="ts-dot" style="background:#6d8c78; margin:0; width:6px; height:6px;"></i>' : ''}`;
+                            nameEl.innerHTML = `${flagEmoji(nextRegion)}<span class="ts-rank-name-text">${esc(nextName)}</span>${isActive ? '<i class="ts-dot" style="background:#10b981; margin:0; width:6px; height:6px;"></i>' : ''}`;
                         } else {
                             const dot = nameEl.querySelector('.ts-dot');
                             if (isActive && !dot) {
                                 const newDot = document.createElement('i');
                                 newDot.className = 'ts-dot';
-                                newDot.style.cssText = 'background:#6d8c78; margin:0; width:6px; height:6px;';
+                                newDot.style.cssText = 'background:#10b981; margin:0; width:6px; height:6px;';
                                 nameEl.appendChild(newDot);
                             } else if (!isActive && dot) {
                                 dot.remove();
@@ -2027,7 +1991,6 @@
                         }
                     }
                 });
-                syncRankListHeight();
                 return;
             }
 
@@ -2050,7 +2013,7 @@
                             <div class="ts-rank-name" title="${esc(item.name || item.uuid)}">
                                 ${flagEmoji(item.region)}
                                 <span class="ts-rank-name-text">${esc(item.name || item.uuid)}</span>
-                                ${active ? '<i class="ts-dot" style="background:#6d8c78; margin:0; width:6px; height:6px;"></i>' : ''}
+                                ${active ? '<i class="ts-dot" style="background:#10b981; margin:0; width:6px; height:6px;"></i>' : ''}
                             </div>
                         </div>
                         <div class="ts-rank-body">
@@ -2061,8 +2024,8 @@
                                 </div>
                                 <div class="ts-rank-meta">
                                     <div class="ts-rank-meta-totals">
-                                        <span style="color:#4c6b57;">↑${fmtGb(up)}</span>
-                                        <span style="color:#3f586e;">↓${fmtGb(down)}</span>
+                                        <span style="color:#0d8a64;">↑${fmtGb(up)}</span>
+                                        <span style="color:#3749b8;">↓${fmtGb(down)}</span>
                                     </div>
                                     <span class="ts-meta-sep" aria-hidden="true"></span>
                                     <div class="ts-live-rate">${rateHtml}</div>
@@ -2247,16 +2210,16 @@
                         const uH = upH - 1;
                         const rDown = Math.min(maxR, dH / 2);
                         const rUp = Math.min(maxR, uH / 2);
-                        out += `<rect x="${x.toFixed(2)}" y="${yDown.toFixed(2)}" width="${barW.toFixed(2)}" height="${dH.toFixed(2)}" fill="#5c768d" rx="${rDown.toFixed(2)}" ry="${rDown.toFixed(2)}"/>`;
-                        out += `<rect x="${x.toFixed(2)}" y="${(yUp + 1).toFixed(2)}" width="${barW.toFixed(2)}" height="${uH.toFixed(2)}" fill="#6d8c78" rx="${rUp.toFixed(2)}" ry="${rUp.toFixed(2)}"/>`;
+                        out += `<rect x="${x.toFixed(2)}" y="${yDown.toFixed(2)}" width="${barW.toFixed(2)}" height="${dH.toFixed(2)}" fill="#4f6bed" rx="${rDown.toFixed(2)}" ry="${rDown.toFixed(2)}"/>`;
+                        out += `<rect x="${x.toFixed(2)}" y="${(yUp + 1).toFixed(2)}" width="${barW.toFixed(2)}" height="${uH.toFixed(2)}" fill="#10b981" rx="${rUp.toFixed(2)}" ry="${rUp.toFixed(2)}"/>`;
                     } else {
                         if (downH > 0) {
                             const rDown = Math.min(maxR, downH / 2);
-                            out += `<rect x="${x.toFixed(2)}" y="${yDown.toFixed(2)}" width="${barW.toFixed(2)}" height="${downH.toFixed(2)}" fill="#5c768d" rx="${rDown.toFixed(2)}" ry="${rDown.toFixed(2)}"/>`;
+                            out += `<rect x="${x.toFixed(2)}" y="${yDown.toFixed(2)}" width="${barW.toFixed(2)}" height="${downH.toFixed(2)}" fill="#4f6bed" rx="${rDown.toFixed(2)}" ry="${rDown.toFixed(2)}"/>`;
                         }
                         if (upH > 0) {
                             const rUp = Math.min(maxR, upH / 2);
-                            out += `<rect x="${x.toFixed(2)}" y="${yUp.toFixed(2)}" width="${barW.toFixed(2)}" height="${upH.toFixed(2)}" fill="#6d8c78" rx="${rUp.toFixed(2)}" ry="${rUp.toFixed(2)}"/>`;
+                            out += `<rect x="${x.toFixed(2)}" y="${yUp.toFixed(2)}" width="${barW.toFixed(2)}" height="${upH.toFixed(2)}" fill="#10b981" rx="${rUp.toFixed(2)}" ry="${rUp.toFixed(2)}"/>`;
                         }
                     }
                     out += `</g>`;
@@ -2287,7 +2250,7 @@
                     const down = Number(p.down_bytes || 0);
                     const total = Number(p.total_bytes || 0);
                     const label = p.label || '';
-                    tip.innerHTML = `<div class="tt-label">${esc(label)}</div><div class="tt-row"><span class="tt-dot" style="background:#6d8c78"></span>上传: ${esc(fmtBytes(up))}</div><div class="tt-row"><span class="tt-dot" style="background:#5c768d"></span>下载: ${esc(fmtBytes(down))}</div><div class="tt-row" style="border-top:1px solid rgba(255,255,255,0.12);padding-top:3px;margin-top:2px;"><span class="tt-dot" style="background:#a39c94"></span>总计: ${esc(fmtBytes(total))}</div>`;
+                    tip.innerHTML = `<div class="tt-label">${esc(label)}</div><div class="tt-row"><span class="tt-dot" style="background:#10b981"></span>上传: ${esc(fmtBytes(up))}</div><div class="tt-row"><span class="tt-dot" style="background:#4f6bed"></span>下载: ${esc(fmtBytes(down))}</div><div class="tt-row" style="border-top:1px solid rgba(255,255,255,0.12);padding-top:3px;margin-top:2px;"><span class="tt-dot" style="background:#94a3b8"></span>总计: ${esc(fmtBytes(total))}</div>`;
                     tip.classList.add('visible');
                     positionTooltip(tip, wrap, e);
                 });
@@ -2430,43 +2393,43 @@
             let singlePointMark = '';
             if (points.length === 1) {
                 singlePointMark = `
-                    <circle cx="${upCoords[0][0].toFixed(2)}" cy="${upCoords[0][1].toFixed(2)}" r="4" fill="#6d8c78" stroke="#fff" stroke-width="1.8"/>
-                    <circle cx="${downCoords[0][0].toFixed(2)}" cy="${downCoords[0][1].toFixed(2)}" r="4" fill="#5c768d" stroke="#fff" stroke-width="1.8"/>
-                    <circle cx="${totalCoords[0][0].toFixed(2)}" cy="${totalCoords[0][1].toFixed(2)}" r="4.5" fill="#85758e" stroke="#fff" stroke-width="2"/>
+                    <circle cx="${upCoords[0][0].toFixed(2)}" cy="${upCoords[0][1].toFixed(2)}" r="4" fill="#10b981" stroke="#fff" stroke-width="1.8"/>
+                    <circle cx="${downCoords[0][0].toFixed(2)}" cy="${downCoords[0][1].toFixed(2)}" r="4" fill="#4f6bed" stroke="#fff" stroke-width="1.8"/>
+                    <circle cx="${totalCoords[0][0].toFixed(2)}" cy="${totalCoords[0][1].toFixed(2)}" r="4.5" fill="#7c6af2" stroke="#fff" stroke-width="2"/>
                 `;
             }
 
             svg.innerHTML = `
                 <defs>
                     <linearGradient id="ts-grad-total" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stop-color="#85758e" stop-opacity="0.18"/>
-                        <stop offset="65%" stop-color="#85758e" stop-opacity="0.04"/>
-                        <stop offset="100%" stop-color="#85758e" stop-opacity="0"/>
+                        <stop offset="0%" stop-color="#7c6af2" stop-opacity="0.16"/>
+                        <stop offset="65%" stop-color="#7c6af2" stop-opacity="0.03"/>
+                        <stop offset="100%" stop-color="#7c6af2" stop-opacity="0"/>
                     </linearGradient>
                     <linearGradient id="ts-grad-down" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stop-color="#5c768d" stop-opacity="0.14"/>
-                        <stop offset="100%" stop-color="#5c768d" stop-opacity="0"/>
+                        <stop offset="0%" stop-color="#4f6bed" stop-opacity="0.13"/>
+                        <stop offset="100%" stop-color="#4f6bed" stop-opacity="0"/>
                     </linearGradient>
                     <linearGradient id="ts-grad-up" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stop-color="#6d8c78" stop-opacity="0.13"/>
-                        <stop offset="100%" stop-color="#6d8c78" stop-opacity="0"/>
+                        <stop offset="0%" stop-color="#10b981" stop-opacity="0.12"/>
+                        <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
                     </linearGradient>
                 </defs>
                 ${yGuides}
-                <line x1="${left}" y1="${baseY.toFixed(2)}" x2="${w - right}" y2="${baseY.toFixed(2)}" stroke="#e3ded6" stroke-width="1"/>
+                <line x1="${left}" y1="${baseY.toFixed(2)}" x2="${w - right}" y2="${baseY.toFixed(2)}" stroke="#e2e8f0" stroke-width="1"/>
                 ${totalAreaPath ? `<path class="ts-line-area${animate ? ' ts-area-anim' : ''}" d="${totalAreaPath}" fill="url(#ts-grad-total)" stroke="none"/>` : ''}
                 ${downAreaPath ? `<path class="ts-line-area${animate ? ' ts-area-anim' : ''}" d="${downAreaPath}" fill="url(#ts-grad-down)" stroke="none"/>` : ''}
                 ${upAreaPath ? `<path class="ts-line-area${animate ? ' ts-area-anim' : ''}" d="${upAreaPath}" fill="url(#ts-grad-up)" stroke="none"/>` : ''}
-                <path class="ts-line-stroke" data-order="2" d="${upPath}" fill="none" stroke="#6d8c78" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-                <path class="ts-line-stroke" data-order="1" d="${downPath}" fill="none" stroke="#5c768d" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-                <path class="ts-line-stroke" data-order="0" d="${totalPath}" fill="none" stroke="#85758e" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+                <path class="ts-line-stroke" data-order="2" d="${upPath}" fill="none" stroke="#10b981" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+                <path class="ts-line-stroke" data-order="1" d="${downPath}" fill="none" stroke="#4f6bed" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+                <path class="ts-line-stroke" data-order="0" d="${totalPath}" fill="none" stroke="#7c6af2" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
                 ${singlePointMark}
                 ${axisLabels}
                 <g class="ts-line-hover-group" style="display:none;pointer-events:none;">
-                    <line class="ts-crosshair-line" x1="0" y1="${top}" x2="0" y2="${baseY.toFixed(2)}" stroke="#c9c2b8" stroke-width="1" stroke-dasharray="3 3"/>
-                    <circle class="ts-focus-up" r="4" fill="#6d8c78" stroke="#ffffff" stroke-width="2"/>
-                    <circle class="ts-focus-down" r="4" fill="#5c768d" stroke="#ffffff" stroke-width="2"/>
-                    <circle class="ts-focus-total" r="4.8" fill="#85758e" stroke="#ffffff" stroke-width="2.2"/>
+                    <line class="ts-crosshair-line" x1="0" y1="${top}" x2="0" y2="${baseY.toFixed(2)}" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="3 3"/>
+                    <circle class="ts-focus-up" r="4" fill="#10b981" stroke="#ffffff" stroke-width="2"/>
+                    <circle class="ts-focus-down" r="4" fill="#4f6bed" stroke="#ffffff" stroke-width="2"/>
+                    <circle class="ts-focus-total" r="4.8" fill="#7c6af2" stroke="#ffffff" stroke-width="2.2"/>
                 </g>
                 <rect class="ts-line-hit-area" x="${left}" y="${top}" width="${chartW.toFixed(2)}" height="${chartH.toFixed(2)}" fill="transparent" style="cursor:crosshair;"/>
             `;
@@ -2534,7 +2497,7 @@
                     const down = Number(p.down_bytes || 0);
                     const total = Number(p.total_bytes || 0);
                     const label = p.label || '';
-                    tip.innerHTML = `<div class="tt-label">${esc(label)}</div><div class="tt-row"><span class="tt-dot" style="background:#6d8c78"></span>上传: ${esc(fmtBytes(up))}</div><div class="tt-row"><span class="tt-dot" style="background:#5c768d"></span>下载: ${esc(fmtBytes(down))}</div><div class="tt-row" style="border-top:1px solid rgba(255,255,255,0.12);padding-top:3px;margin-top:2px;"><span class="tt-dot" style="background:#85758e"></span>总计: ${esc(fmtBytes(total))}</div>`;
+                    tip.innerHTML = `<div class="tt-label">${esc(label)}</div><div class="tt-row"><span class="tt-dot" style="background:#10b981"></span>上传: ${esc(fmtBytes(up))}</div><div class="tt-row"><span class="tt-dot" style="background:#4f6bed"></span>下载: ${esc(fmtBytes(down))}</div><div class="tt-row" style="border-top:1px solid rgba(255,255,255,0.12);padding-top:3px;margin-top:2px;"><span class="tt-dot" style="background:#7c6af2"></span>总计: ${esc(fmtBytes(total))}</div>`;
                 }
                 hoverGroup.style.display = '';
                 tip.classList.add('visible');
