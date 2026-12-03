@@ -13,15 +13,20 @@ import (
 
 	"wirearc/internal/database"
 	"wirearc/internal/logger"
+
+	"gorm.io/gorm"
 )
 
-// trafficHistoryCountInitMu 保护并发初始化同一节点的计数
-var trafficHistoryCountInitMu sync.Map // key: nodeUUID → *sync.Once
+// trafficHistoryCountMu 协调 NULL 计数的首次原子初始化（写锁）与流量写入事务（读锁），
+// 防止首次初始化与并发写入交错导致漏计或重复计数。
+var trafficHistoryCountMu sync.RWMutex
 
 // EnsureTrafficHistoryCount 确保指定节点的 TrafficHistoryCount 已初始化。
-// 如果字段为 NULL（历史存量节点），则查询数据库获取实际条数并写入。
-// 此函数是幂等的，同一节点只会执行一次查库操作。
+// 如果字段为 NULL（历史存量节点），则在同一事务内原子查询历史表实际条数并仅在仍为 NULL 时写入。
 func EnsureTrafficHistoryCount(nodeUUID string) int64 {
+	if database.DB == nil {
+		return 0
+	}
 	// 先快速检查是否已有值（大多数情况下直接返回）
 	var node database.NodePool
 	if err := database.DB.Select("traffic_history_count").Where("uuid = ?", nodeUUID).First(&node).Error; err != nil {
@@ -31,77 +36,116 @@ func EnsureTrafficHistoryCount(nodeUUID string) int64 {
 		return *node.TrafficHistoryCount
 	}
 
-	// NULL 值：需要查库初始化，使用 sync.Once 确保同一节点只查一次
-	onceVal, _ := trafficHistoryCountInitMu.LoadOrStore(nodeUUID, &sync.Once{})
-	once := onceVal.(*sync.Once)
+	// NULL 值：持写锁与并发采样写入互斥，并用单条原子 UPDATE ... WHERE traffic_history_count IS NULL 初始化
+	trafficHistoryCountMu.Lock()
+	defer trafficHistoryCountMu.Unlock()
 
-	var count int64
-	once.Do(func() {
-		// 查询该节点的历史流量记录条数
-		if err := database.DB.Model(&database.NodeTrafficStat{}).
-			Where("node_uuid = ?", nodeUUID).
-			Count(&count).Error; err != nil {
-			logger.Log.Warn("初始化节点流量历史计数失败", "node_uuid", nodeUUID, "error", err)
-			count = 0
+	var initialized int64
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		res := tx.Exec(
+			"UPDATE node_pool SET traffic_history_count = (SELECT COUNT(*) FROM node_traffic_stats WHERE node_uuid = ?) WHERE uuid = ? AND traffic_history_count IS NULL",
+			nodeUUID, nodeUUID,
+		)
+		if res.Error != nil {
+			return res.Error
 		}
-
-		// 写入数据库
-		if err := database.DB.Model(&database.NodePool{}).
-			Where("uuid = ?", nodeUUID).
-			Update("traffic_history_count", count).Error; err != nil {
-			logger.Log.Warn("写入节点流量历史计数失败", "node_uuid", nodeUUID, "error", err)
-		} else {
-			logger.Log.Info("节点流量历史计数已初始化", "node_uuid", nodeUUID, "count", count)
+		var latest database.NodePool
+		if err := tx.Select("traffic_history_count").Where("uuid = ?", nodeUUID).First(&latest).Error; err != nil {
+			return err
 		}
+		if latest.TrafficHistoryCount != nil {
+			initialized = *latest.TrafficHistoryCount
+		}
+		if res.RowsAffected > 0 && logger.Log != nil {
+			logger.Log.Info("节点流量历史计数已初始化", "node_uuid", nodeUUID, "count", initialized)
+		}
+		return nil
 	})
+	if err != nil {
+		if logger.Log != nil {
+			logger.Log.Warn("初始化节点流量历史计数失败", "node_uuid", nodeUUID, "error", err)
+		}
+		return 0
+	}
+	return initialized
+}
 
-	// Once 执行完后再读一次确保拿到最新值
-	if err := database.DB.Select("traffic_history_count").Where("uuid = ?", nodeUUID).First(&node).Error; err != nil {
-		return count
+// IncrementTrafficHistoryCountTx 在给定事务中原子递增指定节点的历史流量记录计数（+1）。
+// 若当前值为 NULL，则保持 NULL（留给 EnsureTrafficHistoryCount 首次读取时按真实行数初始化）。
+func IncrementTrafficHistoryCountTx(tx *gorm.DB, nodeUUID string) error {
+	if tx == nil || nodeUUID == "" {
+		return nil
 	}
-	if node.TrafficHistoryCount != nil {
-		return *node.TrafficHistoryCount
-	}
-	return count
+	return tx.Exec(
+		"UPDATE node_pool SET traffic_history_count = traffic_history_count + 1 WHERE uuid = ? AND traffic_history_count IS NOT NULL",
+		nodeUUID,
+	).Error
 }
 
 // IncrementTrafficHistoryCount 原子递增指定节点的历史流量记录计数（+1）。
-// 用于每次写入一条 NodeTrafficStat 记录后调用。
-// 如果当前值为 NULL，则不在此处初始化（留给 EnsureTrafficHistoryCount 懒加载）。
+// 如果当前值为 NULL，则保持 NULL（留给 EnsureTrafficHistoryCount 懒加载）。
 func IncrementTrafficHistoryCount(nodeUUID string) {
-	database.DB.Exec(
-		"UPDATE node_pool SET traffic_history_count = COALESCE(traffic_history_count, 0) + 1 WHERE uuid = ?",
-		nodeUUID,
-	)
+	if database.DB == nil {
+		return
+	}
+	_ = IncrementTrafficHistoryCountTx(database.DB, nodeUUID)
 }
 
-// BatchIncrementTrafficHistoryCount 批量递增一组节点的历史流量记录计数（每个节点 +1）。
+// BatchIncrementTrafficHistoryCountTx 在给定事务中按节点实际新增条数原子递增历史计数，同时保留 NULL。
+func BatchIncrementTrafficHistoryCountTx(tx *gorm.DB, nodeUUIDs []string) error {
+	if tx == nil || len(nodeUUIDs) == 0 {
+		return nil
+	}
+	countsByNode := make(map[string]int64, len(nodeUUIDs))
+	for _, uid := range nodeUUIDs {
+		if uid != "" {
+			countsByNode[uid]++
+		}
+	}
+	for uid, delta := range countsByNode {
+		if err := tx.Exec(
+			"UPDATE node_pool SET traffic_history_count = traffic_history_count + ? WHERE uuid = ? AND traffic_history_count IS NOT NULL",
+			delta, uid,
+		).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// BatchIncrementTrafficHistoryCount 批量递增一组节点的历史流量记录计数，同时保留 NULL。
 func BatchIncrementTrafficHistoryCount(nodeUUIDs []string) {
-	if len(nodeUUIDs) == 0 {
+	if database.DB == nil || len(nodeUUIDs) == 0 {
 		return
 	}
-	database.DB.Exec(
-		"UPDATE node_pool SET traffic_history_count = COALESCE(traffic_history_count, 0) + 1 WHERE uuid IN ?",
-		nodeUUIDs,
-	)
+	_ = BatchIncrementTrafficHistoryCountTx(database.DB, nodeUUIDs)
 }
 
-// DecrementTrafficHistoryCount 原子递减指定节点的历史流量记录计数。
-// delta 为本次删除的记录条数。计数不会低于 0。
+// DecrementTrafficHistoryCountTx 在给定事务中原子递减指定节点的历史流量记录计数（保留 NULL，不低于 0）。
+func DecrementTrafficHistoryCountTx(tx *gorm.DB, nodeUUID string, delta int64) error {
+	if tx == nil || nodeUUID == "" || delta <= 0 {
+		return nil
+	}
+	return tx.Exec(
+		"UPDATE node_pool SET traffic_history_count = CASE WHEN traffic_history_count > ? THEN traffic_history_count - ? ELSE 0 END WHERE uuid = ? AND traffic_history_count IS NOT NULL",
+		delta, delta, nodeUUID,
+	).Error
+}
+
+// DecrementTrafficHistoryCount 原子递减指定节点的历史流量记录计数（保留 NULL，不低于 0）。
 func DecrementTrafficHistoryCount(nodeUUID string, delta int64) {
-	if delta <= 0 {
+	if database.DB == nil || delta <= 0 {
 		return
 	}
-	// 使用 CASE WHEN 防止减为负数
-	database.DB.Exec(
-		"UPDATE node_pool SET traffic_history_count = CASE WHEN COALESCE(traffic_history_count, 0) > ? THEN COALESCE(traffic_history_count, 0) - ? ELSE 0 END WHERE uuid = ?",
-		delta, delta, nodeUUID,
-	)
+	_ = DecrementTrafficHistoryCountTx(database.DB, nodeUUID, delta)
 }
 
 // ResetTrafficHistoryCount 将指定节点的历史流量记录计数重置为 0。
 // 用于清除该节点所有历史流量数据后调用。
 func ResetTrafficHistoryCount(nodeUUID string) {
+	if database.DB == nil {
+		return
+	}
 	zero := int64(0)
 	database.DB.Model(&database.NodePool{}).
 		Where("uuid = ?", nodeUUID).
@@ -112,6 +156,9 @@ func ResetTrafficHistoryCount(nodeUUID string) {
 // 不影响 NodePool 中的累计流量（traffic_up / traffic_down）。
 // 返回删除的记录条数和可能的错误。
 func ClearNodeTrafficHistory(nodeUUID string) (int64, error) {
+	trafficHistoryCountMu.Lock()
+	defer trafficHistoryCountMu.Unlock()
+
 	deleted, err := database.DeleteNodeTrafficStatsBatched(nodeUUID, 1000)
 	if err != nil {
 		return deleted, err
@@ -120,10 +167,9 @@ func ClearNodeTrafficHistory(nodeUUID string) (int64, error) {
 	// 重置计数为 0
 	ResetTrafficHistoryCount(nodeUUID)
 
-	// 清理 sync.Once 缓存，使得下次查询时重新初始化
-	trafficHistoryCountInitMu.Delete(nodeUUID)
-
-	logger.Log.Info("节点历史流量数据已清除", "node_uuid", nodeUUID, "deleted", deleted)
+	if logger.Log != nil {
+		logger.Log.Info("节点历史流量数据已清除", "node_uuid", nodeUUID, "deleted", deleted)
+	}
 	return deleted, nil
 }
 
@@ -133,13 +179,27 @@ func GetNodeTrafficHistoryCount(nodeUUID string) int64 {
 	return EnsureTrafficHistoryCount(nodeUUID)
 }
 
+// BatchDecrementTrafficHistoryCountByCleanupTx 在清理删除所在事务内按节点同步递减计数。
+func BatchDecrementTrafficHistoryCountByCleanupTx(tx *gorm.DB, deletedByNode map[string]int64) error {
+	if tx == nil || len(deletedByNode) == 0 {
+		return nil
+	}
+	for nodeUUID, delta := range deletedByNode {
+		if delta > 0 {
+			if err := DecrementTrafficHistoryCountTx(tx, nodeUUID, delta); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // BatchDecrementTrafficHistoryCountByCleanup 根据清理操作的删除结果，
 // 按节点分别递减计数。用于全局过期清理场景。
 // 参数 deletedByNode: map[nodeUUID]deletedCount
 func BatchDecrementTrafficHistoryCountByCleanup(deletedByNode map[string]int64) {
-	for nodeUUID, delta := range deletedByNode {
-		if delta > 0 {
-			DecrementTrafficHistoryCount(nodeUUID, delta)
-		}
+	if database.DB == nil {
+		return
 	}
+	_ = BatchDecrementTrafficHistoryCountByCleanupTx(database.DB, deletedByNode)
 }

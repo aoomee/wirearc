@@ -810,13 +810,18 @@ func ForwardList() ([]ForwardView, error) {
 			}
 		} else if value, ok := forwardHealth.Load(r.ID); ok {
 			obs := value.(forwardObservation)
-			v.LatencyMs = obs.latencyMs
-			v.ActiveConns = obs.activeConns
-			if obs.message != "" {
+			t, err := forwardNodes(database.DB, r)
+			if err == nil && obs.matchesTarget(r, t) {
+				v.LatencyMs = obs.latencyMs
+				v.ActiveConns = obs.activeConns
+				if obs.message != "" {
+					v.Status = obs.message
+				} else if !obs.confirmedAt.IsZero() && time.Since(obs.confirmedAt) < forwardFreshnessTTL {
+					v.Status = "TCP 可达"
+					v.Healthy = true
+				}
+			} else if obs.message != "" && obs.activeRev == forwardRevision(r) {
 				v.Status = obs.message
-			} else if !obs.confirmedAt.IsZero() && time.Since(obs.confirmedAt) < forwardFreshnessTTL {
-				v.Status = "TCP 可达"
-				v.Healthy = true
 			}
 		}
 		if r.Removing {

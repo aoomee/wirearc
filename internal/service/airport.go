@@ -3,8 +3,10 @@ package service
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -16,22 +18,23 @@ import (
 	"wirearc/internal/logger"
 
 	"gopkg.in/yaml.v3"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // DeleteAirportSubscription 删除关联的节点和订阅本身，并清理可能存在于内存中的测试废土
 func DeleteAirportSubscription(subID string) error {
-	tx := database.DB.Begin()
-	// 1. 删除关联的节点
-	if err := tx.Where("sub_id = ?", subID).Delete(&database.AirportNode{}).Error; err != nil {
-		tx.Rollback()
-		return fmt.Errorf("删除节点失败: %w", err)
-	}
-	// 2. 删除订阅本身
-	if err := tx.Where("id = ?", subID).Delete(&database.AirportSub{}).Error; err != nil {
-		tx.Rollback()
-		return fmt.Errorf("删除订阅失败: %w", err)
-	}
-	return tx.Commit().Error
+	return database.DB.Transaction(func(tx *gorm.DB) error {
+		// 1. 删除关联的节点
+		if err := tx.Where("sub_id = ?", subID).Delete(&database.AirportNode{}).Error; err != nil {
+			return fmt.Errorf("删除节点失败: %w", err)
+		}
+		// 2. 删除订阅本身
+		if err := tx.Where("id = ?", subID).Delete(&database.AirportSub{}).Error; err != nil {
+			return fmt.Errorf("删除订阅失败: %w", err)
+		}
+		return nil
+	})
 }
 
 // SyncAirportSubscription 执行订阅更新核心逻辑
@@ -72,7 +75,10 @@ func SyncAirportSubscription(subID string) error {
 	if err == nil {
 		reqClash.Header.Set("User-Agent", "Clash/1.18.0")
 		if respClash, err := client.Do(reqClash); err == nil {
-			parseTraffic(respClash.Header.Get("Subscription-Userinfo"))
+			if respClash.StatusCode >= 200 && respClash.StatusCode < 300 {
+				parseTraffic(respClash.Header.Get("Subscription-Userinfo"))
+			}
+			_, _ = io.Copy(io.Discard, io.LimitReader(respClash.Body, 4096))
 			respClash.Body.Close() // 只要 Header，直接丢弃容易解析失败的 YAML Body
 		}
 	}
@@ -90,101 +96,115 @@ func SyncAirportSubscription(subID string) error {
 	}
 	defer respV2ray.Body.Close()
 
+	if respV2ray.StatusCode < 200 || respV2ray.StatusCode >= 300 {
+		return fmt.Errorf("订阅响应异常: HTTP %d", respV2ray.StatusCode)
+	}
+
 	// 兜底机制：如果第一步 Clash 意外没拿到流量，尝试用本次 v2rayN 请求的 Header 补救
 	if sub.Total == 0 {
 		parseTraffic(respV2ray.Header.Get("Subscription-Userinfo"))
 	}
 
-	bodyBytes, _ := io.ReadAll(respV2ray.Body)
+	bodyBytes, err := io.ReadAll(respV2ray.Body)
+	if err != nil {
+		return fmt.Errorf("读取订阅内容失败: %w", err)
+	}
 	content := string(bodyBytes)
 
-	// 2. 解析节点链接 (自动识别 Base64 或 Clash)
+	// 3. 解析节点链接 (自动识别 Base64 或 Clash)
 	var newLinks []NodeItem
 	if isClashYAML(content) {
-		newLinks = parseClashYAML(bodyBytes)
+		newLinks, err = parseClashYAML(bodyBytes)
+		if err != nil {
+			return fmt.Errorf("解析 Clash 订阅 YAML 失败: %w", err)
+		}
 	} else {
 		newLinks = parseBase64Sub(content)
 	}
 
 	if len(newLinks) == 0 {
-		logger.Log.Warn("订阅未解析到任何节点", "sub_name", sub.Name)
-		return nil
-	}
-
-	// 3. 获取旧节点状态 (Name -> RoutingType 映射)
-	var oldNodes []database.AirportNode
-	database.DB.Where("sub_id = ?", subID).Find(&oldNodes)
-	statusMap := make(map[string]int)
-	for _, node := range oldNodes {
-		if node.RoutingType != 0 {
-			statusMap[node.Name] = node.RoutingType
+		if logger.Log != nil {
+			logger.Log.Warn("订阅未解析到任何节点", "sub_name", sub.Name)
 		}
+		return errors.New("订阅未解析到任何有效节点")
 	}
 
-	// 4. 事务更新：删除旧节点 -> 插入新节点 (保留状态)
-
+	// 4. 事务更新：校验父订阅仍存在且版本/URL一致 -> 替换节点（保留状态）-> 提交
 	var filterConf database.SysConfig
 	filterInvalid := false
 	if err := database.DB.Where("key = ?", "airport_filter_invalid").First(&filterConf).Error; err == nil {
 		filterInvalid = (filterConf.Value == "true")
 	}
 
-	tx := database.DB.Begin()
-
-	if err := tx.Where("sub_id = ?", subID).Delete(&database.AirportNode{}).Error; err != nil {
-		tx.Rollback()
-		return err
-	}
-
-	var nodesToInsert []database.AirportNode
-	for i, item := range newLinks {
-		// 【核心修复】：严格遵循用户偏好！
-		// 只要用户开启了过滤开关，且节点被鉴定为无效（包含结构错误或广告），
-		// 直接 continue 丢弃，绝对不加入 nodesToInsert，从而彻底不写入数据库！
-		if filterInvalid && isInvalidNode(item.Name, item.Server, item.Port) {
-			logger.Log.Debug("根据用户偏好拦截无效节点，不写入数据库", "name", item.Name)
-			continue
+	return database.DB.Transaction(func(tx *gorm.DB) error {
+		// 先原子校验并更新父订阅（检查存在性、URL 与版本号），防止与删除或编辑 URL 并发冲突导致孤儿节点。
+		parentRes := tx.Model(&database.AirportSub{}).
+			Where("id = ? AND url = ? AND version = ?", sub.ID, sub.URL, sub.Version).
+			Updates(map[string]interface{}{
+				"upload":     sub.Upload,
+				"download":   sub.Download,
+				"total":      sub.Total,
+				"expire":     sub.Expire,
+				"version":    gorm.Expr("version + 1"),
+				"updated_at": time.Now(),
+			})
+		if parentRes.Error != nil {
+			return parentRes.Error
+		}
+		if parentRes.RowsAffected == 0 {
+			return errors.New("订阅已被删除或变更，已放弃写入")
 		}
 
-		routingType := 0
-		if oldStatus, ok := statusMap[item.Name]; ok {
-			routingType = oldStatus
-		}
-
-		nodesToInsert = append(nodesToInsert, database.AirportNode{
-			SubID:         subID,
-			Name:          item.Name,
-			Protocol:      item.Protocol,
-			Link:          item.Link,
-			OriginalIndex: i,
-			RoutingType:   routingType,
-		})
-	}
-
-	// 4. 批量只插入有效的节点
-	if len(nodesToInsert) > 0 {
-		if err := tx.Create(&nodesToInsert).Error; err != nil {
-			tx.Rollback()
+		var oldNodes []database.AirportNode
+		if err := tx.Where("sub_id = ?", subID).Find(&oldNodes).Error; err != nil {
 			return err
 		}
-	}
+		statusMap := make(map[string]int, len(oldNodes))
+		for _, node := range oldNodes {
+			if node.RoutingType != 0 {
+				statusMap[node.Name] = node.RoutingType
+			}
+		}
 
-	// 5. 将更新后的流量信息和时间保存到数据库
-	// 显式指定模型和 ID，确保流量数据绝对能被精确更新
-	if err := tx.Model(&database.AirportSub{}).Where("id = ?", subID).Updates(map[string]interface{}{
-		"upload":     sub.Upload,
-		"download":   sub.Download,
-		"total":      sub.Total,
-		"expire":     sub.Expire,
-		"updated_at": time.Now(),
-	}).Error; err != nil {
-		tx.Rollback()
-		return err
-	}
+		if err := tx.Where("sub_id = ?", subID).Delete(&database.AirportNode{}).Error; err != nil {
+			return err
+		}
 
-	// 6. 提交事务 (这一步非常重要，不提交则上面的节点和流量都不会保存)
-	tx.Commit()
-	return nil
+		var nodesToInsert []database.AirportNode
+		for i, item := range newLinks {
+			// 【核心修复】：严格遵循用户偏好！
+			// 只要用户开启了过滤开关，且节点被鉴定为无效（包含结构错误或广告），
+			// 直接 continue 丢弃，绝对不加入 nodesToInsert，从而彻底不写入数据库！
+			if filterInvalid && isInvalidNode(item.Name, item.Server, item.Port) {
+				if logger.Log != nil {
+					logger.Log.Debug("根据用户偏好拦截无效节点，不写入数据库", "name", item.Name)
+				}
+				continue
+			}
+
+			routingType := 0
+			if oldStatus, ok := statusMap[item.Name]; ok {
+				routingType = oldStatus
+			}
+
+			nodesToInsert = append(nodesToInsert, database.AirportNode{
+				SubID:         subID,
+				Name:          item.Name,
+				Protocol:      item.Protocol,
+				Link:          item.Link,
+				OriginalIndex: i,
+				RoutingType:   routingType,
+			})
+		}
+
+		if len(nodesToInsert) > 0 {
+			if err := tx.Omit(clause.Associations).Create(&nodesToInsert).Error; err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
 }
 
 // NodeItem 临时解析结构
@@ -339,13 +359,15 @@ func parseBase64Sub(content string) []NodeItem {
 }
 
 // parseClashYAML 解析 Clash YAML 并转换回分享链接
-func parseClashYAML(content []byte) []NodeItem {
+func parseClashYAML(content []byte) ([]NodeItem, error) {
 	var raw struct {
 		Proxies []map[string]interface{} `yaml:"proxies"`
 	}
 	if err := yaml.Unmarshal(content, &raw); err != nil {
-		logger.Log.Error("解析 Clash 订阅 YAML 失败", "error", err)
-		return nil
+		if logger.Log != nil {
+			logger.Log.Error("解析 Clash 订阅 YAML 失败", "error", err)
+		}
+		return nil, err
 	}
 
 	var result []NodeItem
@@ -369,7 +391,7 @@ func parseClashYAML(content []byte) []NodeItem {
 			})
 		}
 	}
-	return result
+	return result, nil
 }
 
 // convertClashProxyToLink 核心转换器：Clash Map -> 标准 URI
@@ -468,34 +490,71 @@ func convertClashProxyToLink(p map[string]interface{}, cleanName string) string 
 	case "vless":
 		uuid := getString(p["uuid"])
 		network := getString(p["network"])
+		q := url.Values{}
+		q.Set("encryption", "none")
 
-		link := fmt.Sprintf("vless://%s@%s:%d?encryption=none", uuid, server, port)
-
-		if network != "" {
-			link += "&type=" + network
-		}
-
-		if getBool(p["tls"]) {
-			link += "&security=tls"
-			if sni := getString(p["servername"]); sni != "" {
-				link += "&sni=" + sni
+		if network == "ws" {
+			if wsOpts, ok := p["ws-opts"].(map[string]interface{}); ok {
+				if getBool(wsOpts["v2ray-http-upgrade"]) {
+					q.Set("type", "httpupgrade")
+				} else {
+					q.Set("type", "ws")
+				}
+				if path := getString(wsOpts["path"]); path != "" {
+					q.Set("path", path)
+				}
+				if headers, ok := wsOpts["headers"].(map[string]interface{}); ok {
+					if host := getString(headers["Host"]); host != "" {
+						q.Set("host", host)
+					}
+				}
+			} else {
+				q.Set("type", "ws")
 			}
+		} else if network == "grpc" {
+			q.Set("type", "grpc")
+			if grpcOpts, ok := p["grpc-opts"].(map[string]interface{}); ok {
+				if svc := getString(grpcOpts["grpc-service-name"]); svc != "" {
+					q.Set("serviceName", svc)
+				}
+			}
+		} else if network != "" {
+			q.Set("type", network)
 		}
 
-		if ropts, ok := p["reality-opts"].(map[string]interface{}); ok {
-			link += "&security=reality"
+		if sni := getString(p["servername"]); sni != "" {
+			q.Set("sni", sni)
+		}
+		if flow := getString(p["flow"]); flow != "" {
+			q.Set("flow", flow)
+		}
+		if pe := getString(p["packet-encoding"]); pe != "" {
+			q.Set("packetEncoding", pe)
+		}
+		if alpn := getStringSlice(p["alpn"]); len(alpn) > 0 {
+			q.Set("alpn", strings.Join(alpn, ","))
+		}
+		if fp := getString(p["client-fingerprint"]); fp != "" {
+			q.Set("fp", fp)
+		}
+		if getBool(p["skip-cert-verify"]) {
+			q.Set("allowInsecure", "1")
+		}
+
+		if ropts, ok := p["reality-opts"].(map[string]interface{}); ok && len(ropts) > 0 {
+			q.Set("security", "reality")
 			if pbk := getString(ropts["public-key"]); pbk != "" {
-				link += "&pbk=" + pbk
+				q.Set("pbk", pbk)
 			}
 			if sid := getString(ropts["short-id"]); sid != "" {
-				link += "&sid=" + sid
+				q.Set("sid", sid)
 			}
-			if fp := getString(p["client-fingerprint"]); fp != "" {
-				link += "&fp=" + fp
-			}
+		} else if getBool(p["tls"]) {
+			q.Set("security", "tls")
 		}
 
-		return link + "#" + url.PathEscape(cleanName)
+		host := strings.Trim(server, "[]")
+		return fmt.Sprintf("vless://%s@%s?%s#%s", url.PathEscape(uuid), net.JoinHostPort(host, strconv.Itoa(port)), q.Encode(), url.PathEscape(cleanName))
 
 	default:
 		// 暂不支持或不需要的协议
@@ -530,4 +589,27 @@ func getBool(v interface{}) bool {
 		return val
 	}
 	return false
+}
+
+func getStringSlice(v interface{}) []string {
+	switch val := v.(type) {
+	case []string:
+		out := make([]string, 0, len(val))
+		for _, item := range val {
+			if s := strings.TrimSpace(item); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []interface{}:
+		out := make([]string, 0, len(val))
+		for _, item := range val {
+			if s := strings.TrimSpace(getString(item)); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }

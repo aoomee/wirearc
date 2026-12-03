@@ -348,6 +348,7 @@ type AirportSub struct {
 	Download  int64     `gorm:"default:0" json:"download"`    // 已用下行 (Bytes)
 	Total     int64     `gorm:"default:0" json:"total"`       // 总流量 (Bytes)
 	Expire    int64     `gorm:"default:0" json:"expire"`      // 到期时间戳
+	Version   int64     `gorm:"not null;default:0" json:"version"`
 	UpdatedAt time.Time `gorm:"column:updated_at" json:"updated_at"`
 }
 
@@ -369,8 +370,9 @@ type AirportNode struct {
 	Name          string `gorm:"index" json:"name"`                    // 节点名称
 	Protocol      string `gorm:"type:varchar(32)" json:"protocol"`     // 协议类型 (新增)
 	Link          string `gorm:"type:text" json:"link"`                // 原始链接 (vmess://, ss:// 等)
-	RoutingType   int    `gorm:"default:0" json:"routing_type"`        // 0=不启用, 1=直连, 2=落地
-	OriginalIndex int    `gorm:"default:0" json:"original_index"`      // 原始排序索引
+	RoutingType   int         `gorm:"default:0" json:"routing_type"`        // 0=不启用, 1=直连, 2=落地
+	OriginalIndex int         `gorm:"default:0" json:"original_index"`      // 原始排序索引
+	Sub           *AirportSub `gorm:"foreignKey:SubID;references:ID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
 }
 
 func (AirportNode) TableName() string {

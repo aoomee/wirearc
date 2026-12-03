@@ -145,7 +145,8 @@ func ResolveTrafficResetAtOnRuleChange(mode string, resetDay int, now time.Time)
 			targetDay = lastDayOfMonth(now)
 		}
 		if now.Day() < targetDay {
-			prevMonth := now.AddDate(0, -1, 0)
+			firstOfMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+			prevMonth := firstOfMonth.AddDate(0, -1, 0)
 			prevTargetDay := resetDay
 			if prevTargetDay > lastDayOfMonth(prevMonth) {
 				prevTargetDay = lastDayOfMonth(prevMonth)
