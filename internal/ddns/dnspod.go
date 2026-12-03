@@ -124,24 +124,36 @@ func (p *dnspodProvider) UpsertRecord(ctx context.Context, rec RecordConfig, ip 
 	}
 	root, sub := splitDomain(rec.Domain)
 
+	type dnspodRecord struct {
+		RecordID uint64 `json:"RecordId"`
+		Value    string `json:"Value"`
+		TTL      int    `json:"TTL"`
+		Line     string `json:"Line"`
+	}
 	var listResp struct {
-		RecordList []struct {
-			RecordID uint64 `json:"RecordId"`
-			Value    string `json:"Value"`
-			TTL      int    `json:"TTL"`
-			Line     string `json:"Line"`
-		} `json:"RecordList"`
+		RecordList []dnspodRecord `json:"RecordList"`
 	}
 	listErr := p.callTC3(ctx, "DescribeRecordList", map[string]interface{}{
 		"Domain":     root,
 		"Subdomain":  sub,
 		"RecordType": rec.Type,
+		"RecordLine": "默认",
 	}, &listResp)
 	if listErr != nil && !strings.Contains(listErr.Error(), "ResourceNotFound.NoDataOfRecord") {
 		return listErr
 	}
 
-	if len(listResp.RecordList) == 0 {
+	// Strictly scope WireArc DDNS management to the "默认" line so carrier/geo split
+	// lines (e.g. 电信, 联通, 移动, 境外) are never overwritten or deleted regardless of order.
+	managed := make([]dnspodRecord, 0, len(listResp.RecordList))
+	for _, item := range listResp.RecordList {
+		line := strings.TrimSpace(item.Line)
+		if line == "" || line == "默认" {
+			managed = append(managed, item)
+		}
+	}
+
+	if len(managed) == 0 {
 		return p.callTC3(ctx, "CreateRecord", map[string]interface{}{
 			"Domain":     root,
 			"SubDomain":  sub,
@@ -152,28 +164,24 @@ func (p *dnspodProvider) UpsertRecord(ctx context.Context, rec RecordConfig, ip 
 		}, nil)
 	}
 
-	primary := listResp.RecordList[0]
-	line := primary.Line
-	if line == "" {
-		line = "默认"
-	}
+	primary := managed[0]
 	if primary.Value != ip || primary.TTL != rec.TTL {
 		if err := p.callTC3(ctx, "ModifyRecord", map[string]interface{}{
 			"Domain":     root,
 			"RecordId":   primary.RecordID,
 			"SubDomain":  sub,
 			"RecordType": rec.Type,
-			"RecordLine": line,
+			"RecordLine": "默认",
 			"Value":      ip,
 			"TTL":        rec.TTL,
 		}, nil); err != nil {
 			return err
 		}
 	}
-	for i := 1; i < len(listResp.RecordList); i++ {
+	for i := 1; i < len(managed); i++ {
 		if err := p.callTC3(ctx, "DeleteRecord", map[string]interface{}{
 			"Domain":   root,
-			"RecordId": listResp.RecordList[i].RecordID,
+			"RecordId": managed[i].RecordID,
 		}, nil); err != nil {
 			return err
 		}

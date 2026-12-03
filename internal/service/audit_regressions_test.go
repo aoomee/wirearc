@@ -594,3 +594,438 @@ func TestDisableForwardMemberStopsAgentListenerFencesStaleRenewalAndReenables(t 
 	}
 	_ = conn2.Close()
 }
+
+// Audit 2026-12-03 #2: Changing landing VLESS target port on an active WG transparent forward
+// must bump revision and run full 2-side reconfigure instead of fast-pathing the stale port.
+func TestWGForwardReconfiguresBothSidesOnLandingPortChange(t *testing.T) {
+	db := openSingleConnSQLite(t)
+	entry := database.NodePool{UUID: "wg-e-port", InstallID: "inst-wg-ep", Name: "前置WG", RoutingType: 1, IPV4: "198.51.100.10"}
+	landing := database.NodePool{
+		UUID: "wg-l-port", InstallID: "inst-wg-lp", Name: "落地WG", RoutingType: 2, IPV4: "198.51.100.20",
+		Links:     map[string]string{"reality": "vless://11111111-1111-4111-8111-111111111111@198.51.100.20:443?security=reality&pbk=abc&sni=example.com#land"},
+		LinkPorts: map[string]int{"reality": 443},
+	}
+	db.Create(&entry)
+	db.Create(&landing)
+	entryIdent := seedBoundAgent(t, db, entry)
+	peerIdent := seedBoundAgent(t, db, landing)
+
+	slot := 1
+	pf := database.PortForward{
+		ID: "pf-wg-port", EntryUUID: entry.UUID, EntryPort: 18910, PeerUUID: landing.UUID,
+		Mode: "wireguard", Protocol: "reality", Priority: 10, Weight: 1, Enabled: true, Revision: 1, Slot: &slot,
+		EntryInstallID: entry.InstallID, PeerInstallID: landing.InstallID, EntryIdentity: entryIdent, PeerIdentity: peerIdent,
+	}
+	db.Create(&pf)
+	t.Cleanup(func() { forwardHealth.Delete(pf.ID) })
+
+	oldReady := forwardReadyCheckFn
+	forwardReadyCheckFn = func(string, string) bool { return true }
+	t.Cleanup(func() { forwardReadyCheckFn = oldReady })
+
+	type recordedCmd struct {
+		installID string
+		action    string
+		rev       uint64
+		target    int
+	}
+	var mu sync.Mutex
+	var cmds []recordedCmd
+	failVerifyOnPort := 0
+
+	oldSend := forwardSendFn
+	forwardSendFn = func(ctx context.Context, installID, hash, action string, payload interface{}) (json.RawMessage, error) {
+		p := payload.(wgrelay.Payload)
+		mu.Lock()
+		cmds = append(cmds, recordedCmd{installID: installID, action: action, rev: p.Revision, target: p.TargetPort})
+		failPort := failVerifyOnPort
+		mu.Unlock()
+		if action == "wg-forward-verify" && failPort != 0 {
+			return nil, errors.New("target port unreachable")
+		}
+		st := wgrelay.Status{PairID: p.PairID, Revision: p.Revision, PublicKey: "pk-" + installID, Phase: "active", ProxyListening: true, TargetTCPVerified: true, LatencyMs: 8}
+		return json.Marshal(st)
+	}
+	t.Cleanup(func() { forwardSendFn = oldSend })
+
+	// 1. Initial deploy at port 443 (rev=1).
+	runForward(context.Background(), pf)
+	v, ok := forwardHealth.Load(pf.ID)
+	if !ok || v.(forwardObservation).activeRev != 1 || v.(forwardObservation).specHash == "" {
+		t.Fatalf("expected active rev=1 with specHash, got ok=%v obs=%+v", ok, v)
+	}
+
+	// 2. Same port 443 on next tick uses fast-path (verify + activate only, 2 RPCs).
+	mu.Lock()
+	cmds = nil
+	mu.Unlock()
+	db.First(&pf, "id = ?", pf.ID)
+	runForward(context.Background(), pf)
+	mu.Lock()
+	if len(cmds) != 2 || cmds[0].action != "wg-forward-verify" || cmds[1].action != "wg-forward-activate" {
+		t.Fatalf("expected fast-path 2 RPCs when unchanged, got %+v", cmds)
+	}
+	cmds = nil
+	mu.Unlock()
+
+	// 3. Change landing port 443 -> 8443 while old port would still respond: must bump rev=2 & reconfigure BOTH sides.
+	landing.Links["reality"] = "vless://11111111-1111-4111-8111-111111111111@198.51.100.20:8443?security=reality&pbk=abc&sni=example.com#land"
+	landing.LinkPorts["reality"] = 8443
+	if err := db.Save(&landing).Error; err != nil {
+		t.Fatal(err)
+	}
+	db.First(&pf, "id = ?", pf.ID)
+	runForward(context.Background(), pf)
+
+	db.First(&pf, "id = ?", pf.ID)
+	if pf.Revision != 2 {
+		t.Fatalf("expected revision bumped to 2 on landing port change, got %d", pf.Revision)
+	}
+	mu.Lock()
+	sawEntryConfig8443, sawPeerConfig8443 := false, false
+	for _, c := range cmds {
+		if c.action == "wg-forward-configure" && c.rev == 2 && c.target == 8443 {
+			if c.installID == entry.InstallID {
+				sawEntryConfig8443 = true
+			}
+			if c.installID == landing.InstallID {
+				sawPeerConfig8443 = true
+			}
+		}
+	}
+	mu.Unlock()
+	if !sawEntryConfig8443 || !sawPeerConfig8443 {
+		t.Fatalf("expected full 2-side configure at rev=2 target=8443, cmds=%+v", cmds)
+	}
+	v2, _ := forwardHealth.Load(pf.ID)
+	if v2.(forwardObservation).activeRev != 2 || v2.(forwardObservation).confirmedAt.IsZero() {
+		t.Fatalf("expected healthy confirmation at rev=2, got %+v", v2)
+	}
+
+	// 4. Change landing port 8443 -> 9443 when 9443 fails verify: must stay fail-closed (no debounce of 8443).
+	mu.Lock()
+	failVerifyOnPort = 9443
+	mu.Unlock()
+	landing.Links["reality"] = "vless://11111111-1111-4111-8111-111111111111@198.51.100.20:9443?security=reality&pbk=abc&sni=example.com#land"
+	landing.LinkPorts["reality"] = 9443
+	if err := db.Save(&landing).Error; err != nil {
+		t.Fatal(err)
+	}
+	db.First(&pf, "id = ?", pf.ID)
+	runForward(context.Background(), pf)
+	v3, _ := forwardHealth.Load(pf.ID)
+	if !v3.(forwardObservation).confirmedAt.IsZero() || v3.(forwardObservation).link != "" {
+		t.Fatalf("expected fail-closed observation when new port 9443 fails verify, got %+v", v3)
+	}
+}
+
+// Audit 2026-12-03: In-flight DNS request using old credentials must NOT confirm rotated credentials.
+func TestStaleDNSRequestCannotConfirmRotatedCredentials(t *testing.T) {
+	oldLog := logger.Log
+	logger.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	t.Cleanup(func() { logger.Log = oldLog })
+
+	db := openSingleConnSQLite(t)
+	dp, err := CreateDNSProvider(DNSProviderRequest{
+		Name: "轮换测试CF", Provider: ddns.ProviderCloudflare, KeySecret: "secret-v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := database.NodePool{UUID: "e-cred", InstallID: "inst-e-cred", Name: "前置C", RoutingType: 1, IPV4: "198.51.100.31"}
+	landing := database.NodePool{
+		UUID: "l-cred", InstallID: "inst-l-cred", Name: "落地C", RoutingType: 2, IPV4: "198.51.100.32",
+		Links: map[string]string{"reality": "vless://11111111-1111-4111-8111-111111111111@198.51.100.32:443?security=reality&pbk=abc&sni=example.com#land"},
+	}
+	db.Create(&entry)
+	db.Create(&landing)
+	entryIdent := seedBoundAgent(t, db, entry)
+
+	oldReady := forwardReadyCheckFn
+	forwardReadyCheckFn = func(string, string) bool { return true }
+	t.Cleanup(func() { forwardReadyCheckFn = oldReady })
+
+	grp, err := CreateForwardGroup(ForwardGroupRequest{
+		Name: "凭据轮换组", PeerUUID: landing.UUID, Protocol: "reality", EntryPort: 18920, Strategy: "failover",
+		DDNSEnabled: true, DDNSProviderID: dp.ID, DDNSDomain: "rot.example.com", DDNSTTL: 60,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pf := database.PortForward{
+		ID: "pf-cred-1", GroupID: grp.ID, EntryUUID: entry.UUID, EntryPort: 18920, PeerUUID: landing.UUID,
+		Mode: "public", Protocol: "reality", Priority: 10, Weight: 1, Enabled: true, Revision: 1,
+		EntryInstallID: entry.InstallID, PeerInstallID: landing.InstallID, EntryIdentity: entryIdent,
+	}
+	db.Create(&pf)
+	t.Cleanup(func() { forwardHealth.Delete(pf.ID) })
+	tgt, err := forwardNodes(db, pf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forwardHealth.Store(pf.ID, forwardObservation{
+		at: time.Now(), confirmedAt: time.Now(), link: wgHash(forwardedLink(tgt, pf)), specHash: forwardSpecHash(pf, tgt), activeRev: 1,
+	})
+
+	var mu sync.Mutex
+	var usedSecrets []string
+	oldBlock := make(chan struct{})
+	oldEntered := make(chan struct{})
+	oldFactory := ddnsProviderFactory
+	ddnsProviderFactory = func(creds ddns.Credentials) (ddns.Provider, error) {
+		mu.Lock()
+		usedSecrets = append(usedSecrets, creds.KeySecret)
+		mu.Unlock()
+		if creds.KeySecret == "secret-v1" {
+			return &blockingDDNSProvider{blockCh: oldBlock, entered: oldEntered}, nil
+		}
+		return &blockingDDNSProvider{}, nil
+	}
+	t.Cleanup(func() { ddnsProviderFactory = oldFactory })
+
+	// 1. Start reconcile with secret-v1 and pause in-flight.
+	var g database.ForwardGroup
+	db.First(&g, "id = ?", grp.ID)
+	done := make(chan struct{})
+	go func() {
+		reconcileOneForwardGroup(context.Background(), g, time.Now())
+		close(done)
+	}()
+	<-oldEntered
+
+	// 2. Rotate credentials to secret-v2 while secret-v1 request is still in-flight.
+	if _, err := UpdateDNSProvider(DNSProviderRequest{
+		ID: dp.ID, Name: "轮换测试CF", Provider: ddns.ProviderCloudflare, KeySecret: "secret-v2",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	close(oldBlock)
+	<-done
+
+	// 3. Stale secret-v1 completion must NOT confirm secret-v2 or allow subscription publishing.
+	db.First(&g, "id = ?", grp.ID)
+	if g.DDNSSyncedSpec == forwardGroupDDNSSpec(g, g.ActiveIP) {
+		t.Fatalf("stale secret-v1 request must not confirm secret-v2 spec: %q", g.DDNSSyncedSpec)
+	}
+	if links := managedGroupSubscriptionLinks(SubscriptionVisibilityConfig{}, g); len(links) != 0 {
+		t.Fatalf("expected subscription withheld until secret-v2 syncs, got %v", links)
+	}
+
+	// 4. Next reconcile uses secret-v2 and confirms + publishes cleanly.
+	reconcileOneForwardGroup(context.Background(), g, time.Now())
+	db.First(&g, "id = ?", grp.ID)
+	if g.DDNSSyncedSpec != forwardGroupDDNSSpec(g, g.ActiveIP) {
+		t.Fatalf("expected secret-v2 synced spec after retry, got %q", g.DDNSSyncedSpec)
+	}
+	if links := managedGroupSubscriptionLinks(SubscriptionVisibilityConfig{}, g); len(links) != 1 {
+		t.Fatalf("expected unified link published after secret-v2 sync, got %v", links)
+	}
+	mu.Lock()
+	sawV2 := false
+	for _, s := range usedSecrets {
+		if s == "secret-v2" {
+			sawV2 = true
+		}
+	}
+	mu.Unlock()
+	if !sawV2 {
+		t.Fatalf("expected second reconcile to call provider with secret-v2, saw %v", usedSecrets)
+	}
+}
+
+// Audit 2026-12-03 #3: Weighted rotation must allocate equal cooldown dwell time per weight slot
+// (3:1 -> 75:25, 1:1 -> 50:50) while still failing over immediately on active node outage.
+func TestWeightedRotationHonorsSlotWeightsAndImmediateFailover(t *testing.T) {
+	runSim := func(wA, wB, totalTicks int) (int, int) {
+		g := database.ForwardGroup{Strategy: ForwardStrategyWeighted, CooldownSec: 120}
+		cands := []ForwardCandidate{
+			{RouteID: "route-a", EntryName: "A", EntryIP: "198.51.100.1", Priority: 10, Weight: wA, Healthy: true},
+			{RouteID: "route-b", EntryName: "B", EntryIP: "198.51.100.2", Priority: 20, Weight: wB, Healthy: true},
+		}
+		now := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+		cursor := 0
+		countA, countB := 0, 0
+		for i := 0; i < totalTicks; i++ {
+			dec, nextCursor := ChooseForwardCandidate(g, cands, now, cursor)
+			cursor = nextCursor
+			if dec.Selected == nil {
+				t.Fatalf("tick %d: expected selected candidate", i)
+			}
+			if dec.Switched || dec.SlotAdvanced {
+				ts := now
+				g.LastSwitchAt = &ts
+				g.ActiveRouteID = dec.Selected.RouteID
+			}
+			if dec.Selected.RouteID == "route-a" {
+				countA++
+			} else {
+				countB++
+			}
+			now = now.Add(10 * time.Second)
+		}
+		return countA, countB
+	}
+
+	// 480 ticks * 10s = 4800s = 10 full 480s cycles of (3*120s + 1*120s).
+	a31, b31 := runSim(3, 1, 480)
+	if a31 != 360 || b31 != 120 {
+		t.Fatalf("3:1 weighted rotation expected 360:120 ticks, got %d:%d", a31, b31)
+	}
+	a11, b11 := runSim(1, 1, 240)
+	if a11 != 120 || b11 != 120 {
+		t.Fatalf("1:1 weighted rotation expected 120:120 ticks, got %d:%d", a11, b11)
+	}
+
+	// Immediate failover during cooldown if active node goes down.
+	t0 := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+	g := database.ForwardGroup{Strategy: ForwardStrategyWeighted, CooldownSec: 120, ActiveRouteID: "route-a", LastSwitchAt: &t0}
+	dec, _ := ChooseForwardCandidate(g, []ForwardCandidate{
+		{RouteID: "route-a", EntryName: "A", EntryIP: "198.51.100.1", Priority: 10, Weight: 3, Healthy: false},
+		{RouteID: "route-b", EntryName: "B", EntryIP: "198.51.100.2", Priority: 20, Weight: 1, Healthy: true},
+	}, t0.Add(10*time.Second), 1)
+	if dec.Selected == nil || dec.Selected.RouteID != "route-b" || !dec.Switched {
+		t.Fatalf("expected immediate failover to route-b during cooldown, got %+v", dec)
+	}
+}
+
+// Audit 2026-12-03: While active entry A is down and DDNS has not yet switched to healthy B,
+// subscriptions must NOT export the stale unified domain still pointing at A.
+func TestDDNSSubscriptionWithholdsStaleDomainWhileFailingOver(t *testing.T) {
+	oldLog := logger.Log
+	logger.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	t.Cleanup(func() { logger.Log = oldLog })
+
+	db := openSingleConnSQLite(t)
+	entryA := database.NodePool{UUID: "e-sub-a", InstallID: "inst-sub-a", Name: "前置A", RoutingType: 1, IPV4: "198.51.100.41"}
+	entryB := database.NodePool{UUID: "e-sub-b", InstallID: "inst-sub-b", Name: "前置B", RoutingType: 1, IPV4: "198.51.100.42"}
+	landing := database.NodePool{
+		UUID: "l-sub", InstallID: "inst-sub-l", Name: "落地L", RoutingType: 2, IPV4: "198.51.100.43",
+		Links: map[string]string{"reality": "vless://11111111-1111-4111-8111-111111111111@198.51.100.43:443?security=reality&pbk=abc&sni=example.com#land"},
+	}
+	db.Create(&entryA)
+	db.Create(&entryB)
+	db.Create(&landing)
+	idA := seedBoundAgent(t, db, entryA)
+	idB := seedBoundAgent(t, db, entryB)
+
+	oldReady := forwardReadyCheckFn
+	forwardReadyCheckFn = func(string, string) bool { return true }
+	t.Cleanup(func() { forwardReadyCheckFn = oldReady })
+
+	mockProv := &blockingDDNSProvider{}
+	oldFactory := ddnsProviderFactory
+	ddnsProviderFactory = func(ddns.Credentials) (ddns.Provider, error) { return mockProv, nil }
+	t.Cleanup(func() { ddnsProviderFactory = oldFactory })
+
+	grp, err := CreateForwardGroup(ForwardGroupRequest{
+		Name: "故障切换订阅组", PeerUUID: landing.UUID, Protocol: "reality", EntryPort: 18930, Strategy: "failover",
+		DDNSEnabled: true, DDNSProvider: ddns.ProviderCloudflare, DDNSKeySecret: "tok-sub", DDNSDomain: "failover.example.com", DDNSTTL: 60,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pfA := database.PortForward{
+		ID: "pf-sub-a", GroupID: grp.ID, EntryUUID: entryA.UUID, EntryPort: 18930, PeerUUID: landing.UUID,
+		Mode: "public", Protocol: "reality", Priority: 10, Weight: 1, Enabled: true, Revision: 1,
+		EntryInstallID: entryA.InstallID, PeerInstallID: landing.InstallID, EntryIdentity: idA,
+	}
+	pfB := database.PortForward{
+		ID: "pf-sub-b", GroupID: grp.ID, EntryUUID: entryB.UUID, EntryPort: 18930, PeerUUID: landing.UUID,
+		Mode: "public", Protocol: "reality", Priority: 20, Weight: 1, Enabled: true, Revision: 1,
+		EntryInstallID: entryB.InstallID, PeerInstallID: landing.InstallID, EntryIdentity: idB,
+	}
+	db.Create(&pfA)
+	db.Create(&pfB)
+	t.Cleanup(func() {
+		forwardHealth.Delete(pfA.ID)
+		forwardHealth.Delete(pfB.ID)
+	})
+	tgtA, _ := forwardNodes(db, pfA)
+	tgtB, _ := forwardNodes(db, pfB)
+	forwardHealth.Store(pfA.ID, forwardObservation{at: time.Now(), confirmedAt: time.Now(), link: wgHash(forwardedLink(tgtA, pfA)), specHash: forwardSpecHash(pfA, tgtA), activeRev: 1})
+	forwardHealth.Store(pfB.ID, forwardObservation{at: time.Now(), confirmedAt: time.Now(), link: wgHash(forwardedLink(tgtB, pfB)), specHash: forwardSpecHash(pfB, tgtB), activeRev: 1})
+
+	// 1. Reconcile so A is active and DDNS synced to A; subscription exports unified domain.
+	reconcileForwardGroups(context.Background())
+	var g database.ForwardGroup
+	db.First(&g, "id = ?", grp.ID)
+	if links := managedGroupSubscriptionLinks(SubscriptionVisibilityConfig{}, g); len(links) != 1 {
+		t.Fatalf("expected unified domain while A healthy, got %v", links)
+	}
+
+	// 2. A goes down, B is still healthy, DDNS has NOT switched to B yet -> must NOT export stale domain pointing to A.
+	forwardHealth.Store(pfA.ID, forwardObservation{at: time.Now(), message: "probe failed", consecutiveFails: 3})
+	if links := managedGroupSubscriptionLinks(SubscriptionVisibilityConfig{}, g); len(links) != 0 {
+		t.Fatalf("expected stale unified domain withheld before DDNS switches to B, got %v", links)
+	}
+
+	// 3. Reconcile switches DDNS to B -> now unified domain is published again.
+	reconcileForwardGroups(context.Background())
+	db.First(&g, "id = ?", grp.ID)
+	if g.ActiveRouteID != pfB.ID || g.ActiveIP != entryB.IPV4 {
+		t.Fatalf("expected failover to B, got route=%s ip=%s", g.ActiveRouteID, g.ActiveIP)
+	}
+	if links := managedGroupSubscriptionLinks(SubscriptionVisibilityConfig{}, g); len(links) != 1 {
+		t.Fatalf("expected unified domain published after DDNS synced to B, got %v", links)
+	}
+}
+
+// Audit 2026-12-03: ForwardList must reflect actual persisted stop confirmations (offline, partial, full, restart).
+func TestForwardListDisabledStatusReflectsStopConfirmation(t *testing.T) {
+	db := openSingleConnSQLite(t)
+	slot := 2
+	wgPF := database.PortForward{
+		ID: "pf-dis-wg", EntryUUID: "e1", EntryPort: 18940, PeerUUID: "p1", Mode: "wireguard", Protocol: "reality",
+		Enabled: true, Revision: 2, Slot: &slot, EntryInstallID: "inst-e1", PeerInstallID: "inst-p1",
+		EntryRemoved: false, PeerRemoved: false,
+	}
+	pubPF := database.PortForward{
+		ID: "pf-dis-pub", EntryUUID: "e2", EntryPort: 18941, PeerUUID: "p1", Mode: "public", Protocol: "reality",
+		Enabled: true, Revision: 2, EntryInstallID: "inst-e2", PeerInstallID: "inst-p1",
+		EntryRemoved: false, PeerRemoved: false,
+	}
+	db.Create(&wgPF)
+	db.Create(&pubPF)
+	db.Model(&database.PortForward{}).Where("id IN ?", []string{wgPF.ID, pubPF.ID}).Update("enabled", false)
+	// Simulate cold restart (no in-memory forwardHealth entries).
+	forwardHealth.Delete(wgPF.ID)
+	forwardHealth.Delete(pubPF.ID)
+
+	statusOf := func(id string) string {
+		list, err := ForwardList()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range list {
+			if v.ID == id {
+				return v.Status
+			}
+		}
+		t.Fatalf("forward %s not found", id)
+		return ""
+	}
+
+	// Offline / unconfirmed on both sides -> pending stop confirmation.
+	if got := statusOf(wgPF.ID); got != "停用中，等待 Agent 停止监听" {
+		t.Fatalf("unconfirmed WG disabled status = %q", got)
+	}
+	if got := statusOf(pubPF.ID); got != "停用中，等待 Agent 停止监听" {
+		t.Fatalf("unconfirmed public disabled status = %q", got)
+	}
+
+	// Partial confirmation (only entry confirmed on WG) -> still pending landing stop.
+	db.Model(&database.PortForward{}).Where("id = ?", wgPF.ID).Update("entry_removed", true)
+	if got := statusOf(wgPF.ID); got != "停用中，等待 Agent 停止监听" {
+		t.Fatalf("partially confirmed WG disabled status = %q", got)
+	}
+
+	// Full confirmation (entry + peer on WG; entry on public) -> 已停用 even with empty forwardHealth.
+	db.Model(&database.PortForward{}).Where("id = ?", wgPF.ID).Update("peer_removed", true)
+	db.Model(&database.PortForward{}).Where("id = ?", pubPF.ID).Update("entry_removed", true)
+	if got := statusOf(wgPF.ID); got != "已停用" {
+		t.Fatalf("fully confirmed WG disabled status = %q", got)
+	}
+	if got := statusOf(pubPF.ID); got != "已停用" {
+		t.Fatalf("fully confirmed public disabled status = %q", got)
+	}
+}

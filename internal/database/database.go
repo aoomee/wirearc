@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
+	"gorm.io/gorm/schema"
 )
 
 // DB 全局数据库实例
@@ -767,10 +769,10 @@ func SwitchDatabase(cfg DBConfig) error {
 
 	switch cfg.Type {
 	case "postgres":
-		newDB, err = openPostgres(cfg)
+		newDB, err = openPostgresFn(cfg)
 	default:
 		cfg.Type = "sqlite"
-		newDB, err = openSQLite()
+		newDB, err = openSQLiteFn()
 	}
 
 	if err != nil {
@@ -1079,6 +1081,45 @@ func migrateTableTx[T any](srcTx, dstTx *gorm.DB, tableName string, required boo
 	}
 	if err := dstTx.Session(&gorm.Session{SkipHooks: true}).CreateInBatches(records, 100).Error; err != nil {
 		return 0, fmt.Errorf("写入目标表 %s 失败: %w", tableName, err)
+	}
+	// GORM CreateInBatches omits Go zero values (e.g. false / 0) for columns tagged with
+	// non-zero `default:...` (such as ForwardGroup.Switchback=false, PortForward.Enabled=false).
+	// Explicitly write back any zero-valued defaulted fields so migrated state is exact.
+	stmt := &gorm.Statement{DB: dstTx}
+	if err := stmt.Parse(&records[0]); err == nil && stmt.Schema != nil && len(stmt.Schema.PrimaryFields) > 0 {
+		var defaultedFields []*schema.Field
+		for _, f := range stmt.Schema.Fields {
+			if f.DBName == "" || f.PrimaryKey || !f.HasDefaultValue {
+				continue
+			}
+			dv := strings.TrimSpace(strings.ToLower(f.DefaultValue))
+			if dv == "" || dv == "''" || dv == "0" || dv == "false" || dv == "null" {
+				continue
+			}
+			defaultedFields = append(defaultedFields, f)
+		}
+		if len(defaultedFields) > 0 {
+			for i := range records {
+				rv := reflect.ValueOf(&records[i]).Elem()
+				zeroUpdates := make(map[string]interface{})
+				for _, f := range defaultedFields {
+					if val, isZero := f.ValueOf(dstTx.Statement.Context, rv); isZero {
+						zeroUpdates[f.DBName] = val
+					}
+				}
+				if len(zeroUpdates) == 0 {
+					continue
+				}
+				q := dstTx.Session(&gorm.Session{SkipHooks: true}).Table(tableName)
+				for _, pk := range stmt.Schema.PrimaryFields {
+					pkVal, _ := pk.ValueOf(dstTx.Statement.Context, rv)
+					q = q.Where(pk.DBName+" = ?", pkVal)
+				}
+				if err := q.Updates(zeroUpdates).Error; err != nil {
+					return 0, fmt.Errorf("同步目标表 %s 零值字段失败: %w", tableName, err)
+				}
+			}
+		}
 	}
 	if logger.Log != nil {
 		logger.Log.Info("表迁移成功", "table", tableName, "records", len(records))

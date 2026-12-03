@@ -161,6 +161,118 @@ func TestDNSPodProviderUpsert(t *testing.T) {
 	}
 }
 
+func TestDNSPodProviderPreservesNonDefaultLines(t *testing.T) {
+	type rec struct {
+		RecordID uint64 `json:"RecordId"`
+		Value    string `json:"Value"`
+		TTL      int    `json:"TTL"`
+		Line     string `json:"Line"`
+	}
+	cases := []struct {
+		name           string
+		initial        []rec
+		wantCreated    bool
+		wantModifiedID uint64
+		wantDeletedIDs []uint64
+	}{
+		{
+			name: "default_then_telecom",
+			initial: []rec{
+				{RecordID: 10, Value: "198.51.100.1", TTL: 60, Line: "默认"},
+				{RecordID: 20, Value: "203.0.113.9", TTL: 600, Line: "电信"},
+			},
+			wantModifiedID: 10,
+		},
+		{
+			name: "telecom_then_default",
+			initial: []rec{
+				{RecordID: 20, Value: "203.0.113.9", TTL: 600, Line: "电信"},
+				{RecordID: 10, Value: "198.51.100.1", TTL: 60, Line: "默认"},
+			},
+			wantModifiedID: 10,
+		},
+		{
+			name: "telecom_only_creates_default",
+			initial: []rec{
+				{RecordID: 20, Value: "203.0.113.9", TTL: 600, Line: "电信"},
+			},
+			wantCreated: true,
+		},
+		{
+			name: "telecom_and_duplicate_defaults",
+			initial: []rec{
+				{RecordID: 20, Value: "203.0.113.9", TTL: 600, Line: "电信"},
+				{RecordID: 10, Value: "198.51.100.1", TTL: 60, Line: "默认"},
+				{RecordID: 11, Value: "198.51.100.8", TTL: 60, Line: "默认"},
+			},
+			wantModifiedID: 10,
+			wantDeletedIDs: []uint64{11},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var created bool
+			var modifiedID uint64
+			var deletedIDs []uint64
+			var listLineFilter string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				act := r.Header.Get("X-TC-Action")
+				var body map[string]any
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				switch act {
+				case "DescribeRecordList":
+					listLineFilter, _ = body["RecordLine"].(string)
+					// Intentionally return all lines (simulating upstream ignoring filter) to verify client-side safety too.
+					_ = json.NewEncoder(w).Encode(map[string]any{"Response": map[string]any{"RecordList": tc.initial}})
+				case "CreateRecord":
+					if body["RecordLine"] != "默认" {
+						t.Errorf("CreateRecord must target 默认 line, got %v", body["RecordLine"])
+					}
+					created = true
+					_ = json.NewEncoder(w).Encode(map[string]any{"Response": map[string]any{"RecordId": 99}})
+				case "ModifyRecord":
+					if body["RecordLine"] != "默认" {
+						t.Errorf("ModifyRecord must target 默认 line, got %v", body["RecordLine"])
+					}
+					modifiedID = uint64(body["RecordId"].(float64))
+					_ = json.NewEncoder(w).Encode(map[string]any{"Response": map[string]any{"RecordId": modifiedID}})
+				case "DeleteRecord":
+					id := uint64(body["RecordId"].(float64))
+					deletedIDs = append(deletedIDs, id)
+					_ = json.NewEncoder(w).Encode(map[string]any{"Response": map[string]any{}})
+				}
+			}))
+			defer srv.Close()
+
+			p, err := NewProvider(Credentials{Provider: ProviderDNSPod, KeyID: "tc-id", KeySecret: "tc-key", Endpoint: srv.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.UpsertRecord(context.Background(), RecordConfig{Domain: "hk.example.com", TTL: 60}, "198.51.100.2"); err != nil {
+				t.Fatalf("UpsertRecord failed: %v", err)
+			}
+			if listLineFilter != "默认" {
+				t.Fatalf("expected DescribeRecordList RecordLine=默认, got %q", listLineFilter)
+			}
+			if created != tc.wantCreated {
+				t.Fatalf("created=%v want %v", created, tc.wantCreated)
+			}
+			if modifiedID != tc.wantModifiedID {
+				t.Fatalf("modifiedID=%d want %d", modifiedID, tc.wantModifiedID)
+			}
+			if len(deletedIDs) != len(tc.wantDeletedIDs) {
+				t.Fatalf("deletedIDs=%v want %v", deletedIDs, tc.wantDeletedIDs)
+			}
+			for i := range deletedIDs {
+				if deletedIDs[i] != tc.wantDeletedIDs[i] {
+					t.Fatalf("deletedIDs=%v want %v", deletedIDs, tc.wantDeletedIDs)
+				}
+			}
+		})
+	}
+}
+
 func TestHuaweiCloudProviderUpsert(t *testing.T) {
 	var curIP string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

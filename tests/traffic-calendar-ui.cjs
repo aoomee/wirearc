@@ -61,6 +61,135 @@ const assert = require('node:assert/strict');
    assert.deepEqual(errors, []);
    await page.close();
   }
-  console.log('Traffic calendar: month navigation, date selection, today, outside close, mobile bounds and JavaScript errors passed.');
+
+  // Race-condition regressions:
+  // 1. Out-of-order date switches must keep the latest selected date, rank, and series.
+  // 2. Overlapping bar + line refreshes (and joint refresh + single-chart switch) must clear both spinners and render latest data.
+  {
+   const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
+   const errors = [];
+   page.on('pageerror', e => errors.push(e.message));
+   const pendingRank = new Map();
+   const pendingSeries = [];
+   const seenSeriesDates = [];
+
+   const makeRank = (date, name, bytes) => ({
+    status: 'success',
+    rank: {
+     generated_at: date,
+     total_up: bytes / 2,
+     total_down: bytes / 2,
+     total_bytes: bytes,
+     items: [{ uuid: 'node-1', name, region: 'HK', traffic_up: bytes / 2, traffic_down: bytes / 2, total_bytes: bytes }]
+    }
+   });
+   const makePoints = (tag, mult) => ([
+    { label: '00:00', up_bytes: 100 * mult, down_bytes: 200 * mult, total_bytes: 300 * mult, tag },
+    { label: '02:00', up_bytes: 200 * mult, down_bytes: 300 * mult, total_bytes: 500 * mult, tag }
+   ]);
+
+   let deferRank = false;
+   let deferSeries = false;
+   await page.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${globalStyles}${component}` });
+    if (url.pathname === '/api/traffic/landing-nodes') {
+     return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ status: 'success', nodes: [{ uuid: 'node-1', name: '初始节点', region: 'HK' }] }) });
+    }
+    if (url.pathname === '/api/traffic/consumption-rank') {
+     const date = url.searchParams.get('date') || '';
+     if (deferRank) {
+      await new Promise(resolve => pendingRank.set(date, resolve));
+     }
+     const payload = date === '2026-12-01' ? makeRank(date, '一日节点', 1e9) : makeRank(date, '二日节点', 2e9);
+     return route.fulfill({ contentType: 'application/json', body: JSON.stringify(payload) });
+    }
+    if (url.pathname === '/api/traffic/series') {
+     const mode = url.searchParams.get('mode') || 'increment';
+     const interval = url.searchParams.get('interval_hours') || '1';
+     const date = url.searchParams.get('date') || '';
+     seenSeriesDates.push(date);
+     if (deferSeries) {
+      await new Promise(resolve => pendingSeries.push({ mode, interval, resolve }));
+     }
+     const mult = mode === 'total' ? 5 : Number(interval) || 1;
+     return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ status: 'success', points: makePoints(`${mode}-${interval}`, mult) }) });
+    }
+    return route.abort();
+   });
+   await page.routeWebSocket('**/*', () => {});
+   await page.goto('http://calendar.test/');
+   await page.waitForSelector('.ts-rank-item');
+
+   // Case 1: Select 2026-12-01 then immediately 2026-12-02; resolve 2026-12-02 FIRST, 2026-12-01 SECOND.
+   deferRank = true;
+   seenSeriesDates.length = 0;
+   await page.evaluate(() => {
+    const el = document.getElementById('ts-rank-date-picker');
+    el.value = '2026-12-01';
+    el.dispatchEvent(new Event('change'));
+    el.value = '2026-12-02';
+    el.dispatchEvent(new Event('change'));
+   });
+   await new Promise(r => setTimeout(r, 80));
+   assert.ok(pendingRank.has('2026-12-01') && pendingRank.has('2026-12-02'), 'both rank requests should be in flight');
+   pendingRank.get('2026-12-02')();
+   pendingRank.delete('2026-12-02');
+   await page.waitForFunction(() => document.querySelector('.ts-rank-name-text')?.textContent === '二日节点');
+   // Now resolve stale 2026-12-01 response: date, rank, and series must NOT revert to 2026-12-01.
+   pendingRank.get('2026-12-01')();
+   pendingRank.delete('2026-12-01');
+   await new Promise(r => setTimeout(r, 120));
+   assert.equal(await page.locator('#ts-rank-date-picker').inputValue(), '2026-12-02');
+   assert.equal(await page.locator('#ts-rank-date-label').textContent(), '2026 / 12 / 02');
+   assert.equal(await page.locator('.ts-rank-name-text').first().textContent(), '二日节点');
+   assert.ok(seenSeriesDates.length > 0 && seenSeriesDates.every(d => d === '2026-12-02'), `unexpected series dates: ${seenSeriesDates}`);
+   deferRank = false;
+
+   // Case 2: Overlapping bar switch + line switch (bar finishes first, then reversed).
+   deferSeries = true;
+   pendingSeries.length = 0;
+   await page.locator('#ts-dist-switch button[data-interval="2"]').click();
+   await page.locator('#ts-trend-switch button[data-mode="total"]').click();
+   await new Promise(r => setTimeout(r, 80));
+   assert.equal(pendingSeries.length, 2, 'expected both bar and line requests in flight');
+   pendingSeries.shift().resolve();
+   pendingSeries.shift().resolve();
+   await page.waitForFunction(() =>
+    document.getElementById('ts-bar-loading').classList.contains('is-hidden') &&
+    document.getElementById('ts-line-loading').classList.contains('is-hidden')
+   );
+
+   pendingSeries.length = 0;
+   await page.locator('#ts-dist-switch button[data-interval="1"]').click();
+   await page.locator('#ts-trend-switch button[data-mode="increment"]').click();
+   await new Promise(r => setTimeout(r, 80));
+   assert.equal(pendingSeries.length, 2);
+   pendingSeries.pop().resolve();
+   pendingSeries.pop().resolve();
+   await page.waitForFunction(() =>
+    document.getElementById('ts-bar-loading').classList.contains('is-hidden') &&
+    document.getElementById('ts-line-loading').classList.contains('is-hidden')
+   );
+
+   // Case 3: Joint refresh while switching only line chart mid-flight.
+   pendingSeries.length = 0;
+   const refreshPromise = page.evaluate(() => window.trafficStatsRefresh());
+   await new Promise(r => setTimeout(r, 100));
+   assert.equal(pendingSeries.length, 2, 'joint refresh should issue bar + line');
+   await page.locator('#ts-trend-switch button[data-mode="total"]').click();
+   await new Promise(r => setTimeout(r, 80));
+   assert.equal(pendingSeries.length, 3, 'single-chart switch adds one newer line request');
+   while (pendingSeries.length) pendingSeries.shift().resolve();
+   await refreshPromise;
+   await page.waitForFunction(() =>
+    document.getElementById('ts-bar-loading').classList.contains('is-hidden') &&
+    document.getElementById('ts-line-loading').classList.contains('is-hidden')
+   );
+
+   assert.deepEqual(errors, []);
+   await page.close();
+  }
+  console.log('Traffic calendar: month navigation, date selection, today, outside close, mobile bounds, race guards and JavaScript errors passed.');
  } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exit(1); });

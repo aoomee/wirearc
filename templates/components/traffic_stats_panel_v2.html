@@ -22,12 +22,12 @@
     }
 
     .ts-panel {
-        border: 1px solid rgba(255, 255, 255, 0.92);
+        border: 1px solid rgba(255, 254, 251, 0.92);
         border-radius: 18px;
-        background: linear-gradient(180deg, rgba(250, 252, 255, 0.78) 0%, rgba(242, 246, 252, 0.64) 100%);
+        background: linear-gradient(180deg, rgba(249, 247, 243, 0.82) 0%, rgba(242, 238, 232, 0.68) 100%);
         backdrop-filter: blur(12px);
         -webkit-backdrop-filter: blur(12px);
-        box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03), 0 0 0 1px rgba(148, 163, 184, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+        box-shadow: 0 2px 10px rgba(47, 43, 39, 0.03), 0 0 0 1px rgba(148, 138, 126, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.95);
         padding: 12px 14px;
         display: flex;
         flex-direction: column;
@@ -36,9 +36,9 @@
     }
 
     .ts-panel:hover {
-        background: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(246, 249, 254, 0.74) 100%);
-        border-color: rgba(147, 197, 253, 0.65);
-        box-shadow: 0 6px 18px rgba(15, 23, 42, 0.045), 0 0 0 1px rgba(59, 130, 246, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+        background: linear-gradient(180deg, rgba(255, 254, 252, 0.9) 0%, rgba(247, 244, 239, 0.78) 100%);
+        border-color: rgba(139, 157, 174, 0.52);
+        box-shadow: 0 6px 18px rgba(47, 43, 39, 0.045), 0 0 0 1px rgba(92, 118, 141, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.96);
     }
 
     .ts-panel-header {
@@ -60,7 +60,7 @@
     .ts-panel-title {
         font-size: 14.5px;
         font-weight: 600;
-        color: #111827;
+        color: #2f2c28;
         letter-spacing: -0.02em;
         display: inline-flex;
         align-items: center;
@@ -70,21 +70,21 @@
     .ts-panel-title .ui-icon-badge,
     .ts-rank-title .ui-icon-badge {
         border-radius: 50% !important;
-        background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(244, 247, 252, 0.88) 100%) !important;
-        color: #475569 !important;
+        background: linear-gradient(180deg, rgba(255, 254, 252, 0.96) 0%, rgba(244, 240, 234, 0.88) 100%) !important;
+        color: #666058 !important;
         border: 1px solid rgba(255, 255, 255, 0.96);
-        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05), 0 0 0 1px rgba(148, 163, 184, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.98);
+        box-shadow: 0 2px 6px rgba(47, 43, 39, 0.05), 0 0 0 1px rgba(148, 138, 126, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.98);
     }
 
     .ts-switch {
         display: inline-flex;
         align-items: center;
-        background: linear-gradient(180deg, rgba(241, 245, 251, 0.85) 0%, rgba(232, 238, 247, 0.72) 100%);
+        background: linear-gradient(180deg, rgba(240, 236, 230, 0.88) 0%, rgba(232, 227, 220, 0.74) 100%);
         backdrop-filter: blur(10px);
         -webkit-backdrop-filter: blur(10px);
         border-radius: 999px;
-        border: 1px solid rgba(255, 255, 255, 0.92);
-        box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.045), 0 0 0 1px rgba(148, 163, 184, 0.16);
+        border: 1px solid rgba(255, 254, 251, 0.92);
+        box-shadow: inset 0 1px 2px rgba(47, 43, 39, 0.045), 0 0 0 1px rgba(148, 138, 126, 0.16);
         padding: 2px;
         gap: 2px;
     }
@@ -92,7 +92,7 @@
     .ts-switch button {
         border: 1px solid transparent;
         background: transparent;
-        color: #64748b;
+        color: #746e67;
         height: 24px;
         padding: 0 11px;
         border-radius: 999px;
@@ -107,35 +107,35 @@
     }
 
     .ts-switch button:hover {
-        color: #111827;
+        color: #2f2c28;
     }
 
     .ts-switch button.active {
-        background: linear-gradient(180deg, rgba(235, 244, 255, 0.96) 0%, rgba(214, 230, 254, 0.84) 100%);
-        color: #1d4ed8;
+        background: linear-gradient(180deg, rgba(232, 239, 245, 0.96) 0%, rgba(214, 225, 235, 0.84) 100%);
+        color: #3f586e;
         font-weight: 600;
-        border-color: rgba(147, 197, 253, 0.72);
-        box-shadow: 0 2px 8px rgba(37, 99, 235, 0.11), 0 0 0 1px rgba(59, 130, 246, 0.14), inset 0 1px 1px rgba(255, 255, 255, 0.96);
+        border-color: rgba(139, 157, 174, 0.56);
+        box-shadow: 0 2px 8px rgba(92, 118, 141, 0.12), 0 0 0 1px rgba(92, 118, 141, 0.14), inset 0 1px 1px rgba(255, 255, 255, 0.96);
     }
 
-    /* 胶囊化选中节点指示器，与全局玻璃胶囊保持一致 */
+    /* 胶囊化选中节点指示器，与全局莫兰迪玻璃胶囊保持一致 */
     .ts-selected-node {
         font-size: 12px;
         font-weight: 600;
-        color: #111827;
+        color: #2f2c28;
         display: inline-flex;
         align-items: center;
         justify-content: center;
         gap: 6px;
         height: 28px;
         line-height: 1;
-        background: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(244, 247, 251, 0.78) 100%);
+        background: linear-gradient(180deg, rgba(255, 254, 252, 0.92) 0%, rgba(244, 240, 234, 0.8) 100%);
         backdrop-filter: blur(10px);
         -webkit-backdrop-filter: blur(10px);
         padding: 0 11px;
         border-radius: 999px;
-        border: 1px solid rgba(255, 255, 255, 0.94);
-        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04), 0 0 0 1px rgba(148, 163, 184, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+        border: 1px solid rgba(255, 254, 251, 0.94);
+        box-shadow: 0 1px 4px rgba(47, 43, 39, 0.04), 0 0 0 1px rgba(148, 138, 126, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.96);
     }
 
     .ts-selected-node .dot {
@@ -395,12 +395,12 @@
     }
 
     .ts-right {
-        border: 1px solid rgba(255, 255, 255, 0.92);
+        border: 1px solid rgba(255, 254, 251, 0.92);
         border-radius: 20px;
-        background: linear-gradient(180deg, rgba(250, 252, 255, 0.78) 0%, rgba(242, 246, 252, 0.64) 100%);
+        background: linear-gradient(180deg, rgba(249, 247, 243, 0.82) 0%, rgba(242, 238, 232, 0.68) 100%);
         backdrop-filter: blur(12px);
         -webkit-backdrop-filter: blur(12px);
-        box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03), 0 0 0 1px rgba(148, 163, 184, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+        box-shadow: 0 2px 10px rgba(47, 43, 39, 0.03), 0 0 0 1px rgba(148, 138, 126, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.95);
         padding: 13px 14px;
         display: flex;
         flex-direction: column;
@@ -423,24 +423,24 @@
     .ts-rank-title {
         font-size: 14px;
         font-weight: 600;
-        color: #111827;
+        color: #2f2c28;
         letter-spacing: -0.015em;
         display: inline-flex;
         align-items: center;
         gap: 7px;
     }
 
-    /* 紧凑玻璃胶囊日期选择器 + 弹出日历面板 */
+    /* 紧凑莫兰迪玻璃胶囊日期选择器 + 弹出日历面板 */
     .ts-rank-date {
         position: relative;
         height: 28px;
-        border: 1px solid rgba(255, 255, 255, 0.94);
+        border: 1px solid rgba(255, 254, 251, 0.94);
         border-radius: 999px;
         padding: 0 10px;
         font-size: 11px;
         font-weight: 600;
-        color: #334155;
-        background: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(244, 247, 251, 0.78) 100%);
+        color: #4a453f;
+        background: linear-gradient(180deg, rgba(255, 254, 252, 0.92) 0%, rgba(244, 240, 234, 0.8) 100%);
         backdrop-filter: blur(10px);
         -webkit-backdrop-filter: blur(10px);
         display: inline-flex;
@@ -450,20 +450,20 @@
         line-height: 1;
         cursor: pointer;
         user-select: none;
-        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04), 0 0 0 1px rgba(148, 163, 184, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+        box-shadow: 0 1px 4px rgba(47, 43, 39, 0.04), 0 0 0 1px rgba(148, 138, 126, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.96);
         transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     .ts-rank-date:hover {
-        border-color: rgba(147, 197, 253, 0.75);
-        background: rgba(255, 255, 255, 0.96);
-        color: #2563eb;
+        border-color: rgba(139, 157, 174, 0.62);
+        background: rgba(255, 254, 252, 0.96);
+        color: #496277;
     }
 
     .ts-rank-date svg {
         width: 12px;
         height: 12px;
-        color: #2563eb;
+        color: #5c768d;
         flex-shrink: 0;
     }
 
@@ -673,15 +673,15 @@
     }
 
     .ts-rank-kpi .v.up {
-        color: #059669;
+        color: #547460;
     }
 
     .ts-rank-kpi .v.down {
-        color: #2563eb;
+        color: #496277;
     }
 
     .ts-rank-kpi .v.all {
-        color: #6d28d9;
+        color: #705f79;
     }
 
     .ts-rank-list {
@@ -704,7 +704,7 @@
     }
 
     .ts-rank-item {
-        border: 1px solid rgba(255, 255, 255, 0.94);
+        border: 1px solid rgba(255, 254, 251, 0.94);
         border-radius: 999px;
         padding: 8px 12px;
         flex-shrink: 0;
@@ -715,18 +715,18 @@
         min-width: 0;
         container-type: inline-size;
         transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-        background: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(248, 250, 254, 0.82) 100%);
+        background: linear-gradient(180deg, rgba(255, 254, 252, 0.92) 0%, rgba(247, 244, 239, 0.82) 100%);
         backdrop-filter: blur(10px);
         -webkit-backdrop-filter: blur(10px);
-        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.032), 0 0 0 1px rgba(148, 163, 184, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+        box-shadow: 0 2px 6px rgba(47, 43, 39, 0.032), 0 0 0 1px rgba(148, 138, 126, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.96);
     }
 
     .ts-rank-item:hover {
-        border-color: rgba(147, 197, 253, 0.72);
-        background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(244, 248, 255, 0.92) 100%);
+        border-color: rgba(139, 157, 174, 0.62);
+        background: linear-gradient(180deg, rgba(255, 254, 252, 0.98) 0%, rgba(240, 244, 247, 0.92) 100%);
         box-shadow:
-            0 4px 12px rgba(37, 99, 235, 0.08),
-            0 0 0 1px rgba(59, 130, 246, 0.16),
+            0 4px 12px rgba(92, 118, 141, 0.09),
+            0 0 0 1px rgba(92, 118, 141, 0.16),
             inset 0 1px 0 rgba(255, 255, 255, 0.96);
     }
 
@@ -736,11 +736,11 @@
 
     .ts-rank-item.active,
     .ts-rank-item.active:hover {
-        border-color: rgba(147, 197, 253, 0.84);
-        background: linear-gradient(180deg, rgba(235, 244, 255, 0.94) 0%, rgba(216, 232, 254, 0.78) 100%);
+        border-color: rgba(139, 157, 174, 0.72);
+        background: linear-gradient(180deg, rgba(235, 241, 246, 0.94) 0%, rgba(220, 229, 238, 0.8) 100%);
         box-shadow:
-            0 4px 12px rgba(37, 99, 235, 0.11),
-            0 0 0 1px rgba(59, 130, 246, 0.18),
+            0 4px 12px rgba(92, 118, 141, 0.12),
+            0 0 0 1px rgba(92, 118, 141, 0.18),
             inset 0 1px 1px rgba(255, 255, 255, 0.96);
     }
 
@@ -827,10 +827,10 @@
         min-width: 0;
         min-height: 26px;
         border-radius: 999px;
-        background: rgba(226, 232, 240, 0.48);
+        background: rgba(224, 219, 211, 0.48);
         box-shadow:
-            inset 0 1px 2px rgba(15, 23, 42, 0.055),
-            0 0 0 1px rgba(148, 163, 184, 0.16);
+            inset 0 1px 2px rgba(47, 43, 39, 0.055),
+            0 0 0 1px rgba(148, 138, 126, 0.16);
         margin-top: 0;
         overflow: hidden;
         display: flex;
@@ -855,14 +855,14 @@
     }
 
     .ts-rank-bar-up {
-        background: linear-gradient(180deg, rgba(16, 185, 129, 0.24) 0%, rgba(16, 185, 129, 0.16) 100%);
-        box-shadow: inset 0 -2px 0 rgba(16, 185, 129, 0.62);
+        background: linear-gradient(180deg, rgba(109, 140, 120, 0.25) 0%, rgba(109, 140, 120, 0.17) 100%);
+        box-shadow: inset 0 -2px 0 rgba(109, 140, 120, 0.65);
         transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     .ts-rank-bar-down {
-        background: linear-gradient(180deg, rgba(59, 130, 246, 0.23) 0%, rgba(59, 130, 246, 0.15) 100%);
-        box-shadow: inset 0 -2px 0 rgba(59, 130, 246, 0.62);
+        background: linear-gradient(180deg, rgba(92, 118, 141, 0.24) 0%, rgba(92, 118, 141, 0.16) 100%);
+        box-shadow: inset 0 -2px 0 rgba(92, 118, 141, 0.65);
         transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
     }
 
@@ -1243,8 +1243,8 @@
                         <div class="ts-tooltip" id="ts-bar-tooltip"></div>
                     </div>
                     <div class="ts-legend">
-                        <span><i class="ts-dot" style="background:#10b981"></i>上传</span>
-                        <span><i class="ts-dot" style="background:#3b82f6"></i>下载</span>
+                        <span><i class="ts-dot" style="background:#6d8c78"></i>上传</span>
+                        <span><i class="ts-dot" style="background:#5c768d"></i>下载</span>
                     </div>
                 </div>
             </div>
@@ -1278,9 +1278,9 @@
                         <div class="ts-tooltip" id="ts-line-tooltip"></div>
                     </div>
                     <div class="ts-legend">
-                        <span><i class="ts-dot" style="background:#10b981"></i>上传</span>
-                        <span><i class="ts-dot" style="background:#3b82f6"></i>下载</span>
-                        <span><i class="ts-dot" style="background:#7c3aed"></i>总计</span>
+                        <span><i class="ts-dot" style="background:#6d8c78"></i>上传</span>
+                        <span><i class="ts-dot" style="background:#5c768d"></i>下载</span>
+                        <span><i class="ts-dot" style="background:#85758e"></i>总计</span>
                     </div>
                 </div>
             </div>
@@ -1584,7 +1584,7 @@
         function buildLiveRateHtml(nodeUUID, offline) {
             const live = state.liveRates[nodeUUID];
             if (live && !offline) {
-                return '<span style="color:#047857;">↑' + fmtRate(live.tx_rate_bps) + '</span><span style="color:#1d4ed8;">↓' + fmtRate(live.rx_rate_bps) + '</span>';
+                return '<span style="color:#4c6b57;">↑' + fmtRate(live.tx_rate_bps) + '</span><span style="color:#3f586e;">↓' + fmtRate(live.rx_rate_bps) + '</span>';
             }
             return '<span class="ts-rate-offline">--</span>';
         }
@@ -1897,15 +1897,20 @@
             updateTrendUsageMetric();
         }
 
-        async function loadRank() {
+        async function loadRank(requestedDate) {
+            const targetDate = requestedDate || state.rankDate || todayDateStr();
+            const reqId = ++rankReqSeq;
             const q = new URLSearchParams({
                 limit: String(RANK_REQUEST_LIMIT),
-                date: state.rankDate || todayDateStr()
+                date: targetDate
             });
             const res = await fetch('/api/traffic/consumption-rank?' + q.toString());
             const data = await res.json();
+            if (reqId !== rankReqSeq) return false;
+            if ((state.rankDate || todayDateStr()) !== targetDate) return false;
             if (!data || data.status !== 'success') throw new Error((data && data.message) || '读取流量排行失败');
             applyRankData(data.rank || null);
+            return true;
         }
 
         function renderRank() {
@@ -1999,13 +2004,13 @@
                         if (el.getAttribute('data-name') !== nextName || el.getAttribute('data-region') !== nextRegion) {
                             el.setAttribute('data-name', nextName);
                             el.setAttribute('data-region', nextRegion);
-                            nameEl.innerHTML = `${flagEmoji(nextRegion)}<span class="ts-rank-name-text">${esc(nextName)}</span>${isActive ? '<i class="ts-dot" style="background:#10b981; margin:0; width:6px; height:6px;"></i>' : ''}`;
+                            nameEl.innerHTML = `${flagEmoji(nextRegion)}<span class="ts-rank-name-text">${esc(nextName)}</span>${isActive ? '<i class="ts-dot" style="background:#6d8c78; margin:0; width:6px; height:6px;"></i>' : ''}`;
                         } else {
                             const dot = nameEl.querySelector('.ts-dot');
                             if (isActive && !dot) {
                                 const newDot = document.createElement('i');
                                 newDot.className = 'ts-dot';
-                                newDot.style.cssText = 'background:#10b981; margin:0; width:6px; height:6px;';
+                                newDot.style.cssText = 'background:#6d8c78; margin:0; width:6px; height:6px;';
                                 nameEl.appendChild(newDot);
                             } else if (!isActive && dot) {
                                 dot.remove();
@@ -2045,7 +2050,7 @@
                             <div class="ts-rank-name" title="${esc(item.name || item.uuid)}">
                                 ${flagEmoji(item.region)}
                                 <span class="ts-rank-name-text">${esc(item.name || item.uuid)}</span>
-                                ${active ? '<i class="ts-dot" style="background:#10b981; margin:0; width:6px; height:6px;"></i>' : ''}
+                                ${active ? '<i class="ts-dot" style="background:#6d8c78; margin:0; width:6px; height:6px;"></i>' : ''}
                             </div>
                         </div>
                         <div class="ts-rank-body">
@@ -2056,8 +2061,8 @@
                                 </div>
                                 <div class="ts-rank-meta">
                                     <div class="ts-rank-meta-totals">
-                                        <span style="color:#047857;">↑${fmtGb(up)}</span>
-                                        <span style="color:#1d4ed8;">↓${fmtGb(down)}</span>
+                                        <span style="color:#4c6b57;">↑${fmtGb(up)}</span>
+                                        <span style="color:#3f586e;">↓${fmtGb(down)}</span>
                                     </div>
                                     <span class="ts-meta-sep" aria-hidden="true"></span>
                                     <div class="ts-live-rate">${rateHtml}</div>
@@ -2242,16 +2247,16 @@
                         const uH = upH - 1;
                         const rDown = Math.min(maxR, dH / 2);
                         const rUp = Math.min(maxR, uH / 2);
-                        out += `<rect x="${x.toFixed(2)}" y="${yDown.toFixed(2)}" width="${barW.toFixed(2)}" height="${dH.toFixed(2)}" fill="#2563eb" rx="${rDown.toFixed(2)}" ry="${rDown.toFixed(2)}"/>`;
-                        out += `<rect x="${x.toFixed(2)}" y="${(yUp + 1).toFixed(2)}" width="${barW.toFixed(2)}" height="${uH.toFixed(2)}" fill="#10b981" rx="${rUp.toFixed(2)}" ry="${rUp.toFixed(2)}"/>`;
+                        out += `<rect x="${x.toFixed(2)}" y="${yDown.toFixed(2)}" width="${barW.toFixed(2)}" height="${dH.toFixed(2)}" fill="#5c768d" rx="${rDown.toFixed(2)}" ry="${rDown.toFixed(2)}"/>`;
+                        out += `<rect x="${x.toFixed(2)}" y="${(yUp + 1).toFixed(2)}" width="${barW.toFixed(2)}" height="${uH.toFixed(2)}" fill="#6d8c78" rx="${rUp.toFixed(2)}" ry="${rUp.toFixed(2)}"/>`;
                     } else {
                         if (downH > 0) {
                             const rDown = Math.min(maxR, downH / 2);
-                            out += `<rect x="${x.toFixed(2)}" y="${yDown.toFixed(2)}" width="${barW.toFixed(2)}" height="${downH.toFixed(2)}" fill="#2563eb" rx="${rDown.toFixed(2)}" ry="${rDown.toFixed(2)}"/>`;
+                            out += `<rect x="${x.toFixed(2)}" y="${yDown.toFixed(2)}" width="${barW.toFixed(2)}" height="${downH.toFixed(2)}" fill="#5c768d" rx="${rDown.toFixed(2)}" ry="${rDown.toFixed(2)}"/>`;
                         }
                         if (upH > 0) {
                             const rUp = Math.min(maxR, upH / 2);
-                            out += `<rect x="${x.toFixed(2)}" y="${yUp.toFixed(2)}" width="${barW.toFixed(2)}" height="${upH.toFixed(2)}" fill="#10b981" rx="${rUp.toFixed(2)}" ry="${rUp.toFixed(2)}"/>`;
+                            out += `<rect x="${x.toFixed(2)}" y="${yUp.toFixed(2)}" width="${barW.toFixed(2)}" height="${upH.toFixed(2)}" fill="#6d8c78" rx="${rUp.toFixed(2)}" ry="${rUp.toFixed(2)}"/>`;
                         }
                     }
                     out += `</g>`;
@@ -2282,7 +2287,7 @@
                     const down = Number(p.down_bytes || 0);
                     const total = Number(p.total_bytes || 0);
                     const label = p.label || '';
-                    tip.innerHTML = `<div class="tt-label">${esc(label)}</div><div class="tt-row"><span class="tt-dot" style="background:#10b981"></span>上传: ${esc(fmtBytes(up))}</div><div class="tt-row"><span class="tt-dot" style="background:#2563eb"></span>下载: ${esc(fmtBytes(down))}</div><div class="tt-row" style="border-top:1px solid rgba(255,255,255,0.12);padding-top:3px;margin-top:2px;"><span class="tt-dot" style="background:#aaa"></span>总计: ${esc(fmtBytes(total))}</div>`;
+                    tip.innerHTML = `<div class="tt-label">${esc(label)}</div><div class="tt-row"><span class="tt-dot" style="background:#6d8c78"></span>上传: ${esc(fmtBytes(up))}</div><div class="tt-row"><span class="tt-dot" style="background:#5c768d"></span>下载: ${esc(fmtBytes(down))}</div><div class="tt-row" style="border-top:1px solid rgba(255,255,255,0.12);padding-top:3px;margin-top:2px;"><span class="tt-dot" style="background:#a39c94"></span>总计: ${esc(fmtBytes(total))}</div>`;
                     tip.classList.add('visible');
                     positionTooltip(tip, wrap, e);
                 });
@@ -2425,43 +2430,43 @@
             let singlePointMark = '';
             if (points.length === 1) {
                 singlePointMark = `
-                    <circle cx="${upCoords[0][0].toFixed(2)}" cy="${upCoords[0][1].toFixed(2)}" r="4" fill="#10b981" stroke="#fff" stroke-width="1.8"/>
-                    <circle cx="${downCoords[0][0].toFixed(2)}" cy="${downCoords[0][1].toFixed(2)}" r="4" fill="#2563eb" stroke="#fff" stroke-width="1.8"/>
-                    <circle cx="${totalCoords[0][0].toFixed(2)}" cy="${totalCoords[0][1].toFixed(2)}" r="4.5" fill="#7c3aed" stroke="#fff" stroke-width="2"/>
+                    <circle cx="${upCoords[0][0].toFixed(2)}" cy="${upCoords[0][1].toFixed(2)}" r="4" fill="#6d8c78" stroke="#fff" stroke-width="1.8"/>
+                    <circle cx="${downCoords[0][0].toFixed(2)}" cy="${downCoords[0][1].toFixed(2)}" r="4" fill="#5c768d" stroke="#fff" stroke-width="1.8"/>
+                    <circle cx="${totalCoords[0][0].toFixed(2)}" cy="${totalCoords[0][1].toFixed(2)}" r="4.5" fill="#85758e" stroke="#fff" stroke-width="2"/>
                 `;
             }
 
             svg.innerHTML = `
                 <defs>
                     <linearGradient id="ts-grad-total" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stop-color="#7c3aed" stop-opacity="0.18"/>
-                        <stop offset="65%" stop-color="#7c3aed" stop-opacity="0.04"/>
-                        <stop offset="100%" stop-color="#7c3aed" stop-opacity="0"/>
+                        <stop offset="0%" stop-color="#85758e" stop-opacity="0.18"/>
+                        <stop offset="65%" stop-color="#85758e" stop-opacity="0.04"/>
+                        <stop offset="100%" stop-color="#85758e" stop-opacity="0"/>
                     </linearGradient>
                     <linearGradient id="ts-grad-down" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stop-color="#2563eb" stop-opacity="0.13"/>
-                        <stop offset="100%" stop-color="#2563eb" stop-opacity="0"/>
+                        <stop offset="0%" stop-color="#5c768d" stop-opacity="0.14"/>
+                        <stop offset="100%" stop-color="#5c768d" stop-opacity="0"/>
                     </linearGradient>
                     <linearGradient id="ts-grad-up" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stop-color="#10b981" stop-opacity="0.12"/>
-                        <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+                        <stop offset="0%" stop-color="#6d8c78" stop-opacity="0.13"/>
+                        <stop offset="100%" stop-color="#6d8c78" stop-opacity="0"/>
                     </linearGradient>
                 </defs>
                 ${yGuides}
-                <line x1="${left}" y1="${baseY.toFixed(2)}" x2="${w - right}" y2="${baseY.toFixed(2)}" stroke="#e5e7eb" stroke-width="1"/>
+                <line x1="${left}" y1="${baseY.toFixed(2)}" x2="${w - right}" y2="${baseY.toFixed(2)}" stroke="#e3ded6" stroke-width="1"/>
                 ${totalAreaPath ? `<path class="ts-line-area${animate ? ' ts-area-anim' : ''}" d="${totalAreaPath}" fill="url(#ts-grad-total)" stroke="none"/>` : ''}
                 ${downAreaPath ? `<path class="ts-line-area${animate ? ' ts-area-anim' : ''}" d="${downAreaPath}" fill="url(#ts-grad-down)" stroke="none"/>` : ''}
                 ${upAreaPath ? `<path class="ts-line-area${animate ? ' ts-area-anim' : ''}" d="${upAreaPath}" fill="url(#ts-grad-up)" stroke="none"/>` : ''}
-                <path class="ts-line-stroke" data-order="2" d="${upPath}" fill="none" stroke="#10b981" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-                <path class="ts-line-stroke" data-order="1" d="${downPath}" fill="none" stroke="#2563eb" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-                <path class="ts-line-stroke" data-order="0" d="${totalPath}" fill="none" stroke="#7c3aed" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+                <path class="ts-line-stroke" data-order="2" d="${upPath}" fill="none" stroke="#6d8c78" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+                <path class="ts-line-stroke" data-order="1" d="${downPath}" fill="none" stroke="#5c768d" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+                <path class="ts-line-stroke" data-order="0" d="${totalPath}" fill="none" stroke="#85758e" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
                 ${singlePointMark}
                 ${axisLabels}
                 <g class="ts-line-hover-group" style="display:none;pointer-events:none;">
-                    <line class="ts-crosshair-line" x1="0" y1="${top}" x2="0" y2="${baseY.toFixed(2)}" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="3 3"/>
-                    <circle class="ts-focus-up" r="4" fill="#10b981" stroke="#ffffff" stroke-width="2"/>
-                    <circle class="ts-focus-down" r="4" fill="#2563eb" stroke="#ffffff" stroke-width="2"/>
-                    <circle class="ts-focus-total" r="4.8" fill="#7c3aed" stroke="#ffffff" stroke-width="2.2"/>
+                    <line class="ts-crosshair-line" x1="0" y1="${top}" x2="0" y2="${baseY.toFixed(2)}" stroke="#c9c2b8" stroke-width="1" stroke-dasharray="3 3"/>
+                    <circle class="ts-focus-up" r="4" fill="#6d8c78" stroke="#ffffff" stroke-width="2"/>
+                    <circle class="ts-focus-down" r="4" fill="#5c768d" stroke="#ffffff" stroke-width="2"/>
+                    <circle class="ts-focus-total" r="4.8" fill="#85758e" stroke="#ffffff" stroke-width="2.2"/>
                 </g>
                 <rect class="ts-line-hit-area" x="${left}" y="${top}" width="${chartW.toFixed(2)}" height="${chartH.toFixed(2)}" fill="transparent" style="cursor:crosshair;"/>
             `;
@@ -2529,7 +2534,7 @@
                     const down = Number(p.down_bytes || 0);
                     const total = Number(p.total_bytes || 0);
                     const label = p.label || '';
-                    tip.innerHTML = `<div class="tt-label">${esc(label)}</div><div class="tt-row"><span class="tt-dot" style="background:#10b981"></span>上传: ${esc(fmtBytes(up))}</div><div class="tt-row"><span class="tt-dot" style="background:#2563eb"></span>下载: ${esc(fmtBytes(down))}</div><div class="tt-row" style="border-top:1px solid rgba(255,255,255,0.12);padding-top:3px;margin-top:2px;"><span class="tt-dot" style="background:#7c3aed"></span>总计: ${esc(fmtBytes(total))}</div>`;
+                    tip.innerHTML = `<div class="tt-label">${esc(label)}</div><div class="tt-row"><span class="tt-dot" style="background:#6d8c78"></span>上传: ${esc(fmtBytes(up))}</div><div class="tt-row"><span class="tt-dot" style="background:#5c768d"></span>下载: ${esc(fmtBytes(down))}</div><div class="tt-row" style="border-top:1px solid rgba(255,255,255,0.12);padding-top:3px;margin-top:2px;"><span class="tt-dot" style="background:#85758e"></span>总计: ${esc(fmtBytes(total))}</div>`;
                 }
                 hoverGroup.style.display = '';
                 tip.classList.add('visible');
@@ -2559,7 +2564,9 @@
             tip.style.top = y + 'px';
         }
 
-        let seriesReqSeq = 0;
+        let rankReqSeq = 0;
+        let barReqSeq = 0;
+        let lineReqSeq = 0;
 
         function normalizeLineSeries(points) {
             if (state.trendMode === 'total' && points && points.length > 0) {
@@ -2577,56 +2584,66 @@
         }
 
         async function loadBarSeriesAndRender() {
-            const reqId = ++seriesReqSeq;
+            const reqId = ++barReqSeq;
             setChartLoading('bar', true);
             try {
                 const barPts = await fetchSeries('increment', state.barInterval, false);
-                if (reqId !== seriesReqSeq) return;
+                if (reqId !== barReqSeq) return;
                 state.barPoints = barPts;
                 renderBar();
                 setStatus('', false);
             } finally {
-                if (reqId === seriesReqSeq) setChartLoading('bar', false);
+                if (reqId === barReqSeq) setChartLoading('bar', false);
             }
         }
 
         async function loadLineSeriesAndRender() {
-            const reqId = ++seriesReqSeq;
+            const reqId = ++lineReqSeq;
             setChartLoading('line', true);
             try {
                 const linePts = await fetchSeries(state.trendMode, 1, true);
-                if (reqId !== seriesReqSeq) return;
+                if (reqId !== lineReqSeq) return;
                 state.linePoints = normalizeLineSeries(linePts);
                 renderLine();
                 updateTrendUsageMetric();
                 setStatus('', false);
             } finally {
-                if (reqId === seriesReqSeq) setChartLoading('line', false);
+                if (reqId === lineReqSeq) setChartLoading('line', false);
             }
         }
 
         async function loadSeriesAndRender() {
-            const reqId = ++seriesReqSeq;
+            const barReqId = ++barReqSeq;
+            const lineReqId = ++lineReqSeq;
             setChartLoading('both', true);
-            try {
-                const [barPts, linePts] = await Promise.all([
-                    fetchSeries('increment', state.barInterval, false),
-                    fetchSeries(state.trendMode, 1, true)
-                ]);
-                if (reqId !== seriesReqSeq) return;
 
-                state.barPoints = barPts;
-                state.linePoints = normalizeLineSeries(linePts);
+            const barTask = (async () => {
+                try {
+                    const barPts = await fetchSeries('increment', state.barInterval, false);
+                    if (barReqId !== barReqSeq) return;
+                    state.barPoints = barPts;
+                    renderBar();
+                    updateSelectedBadge();
+                    setStatus('', false);
+                } finally {
+                    if (barReqId === barReqSeq) setChartLoading('bar', false);
+                }
+            })();
 
-                renderBar();
-                renderLine();
-                updateSelectedBadge();
-                updateTrendUsageMetric();
+            const lineTask = (async () => {
+                try {
+                    const linePts = await fetchSeries(state.trendMode, 1, true);
+                    if (lineReqId !== lineReqSeq) return;
+                    state.linePoints = normalizeLineSeries(linePts);
+                    renderLine();
+                    updateTrendUsageMetric();
+                    setStatus('', false);
+                } finally {
+                    if (lineReqId === lineReqSeq) setChartLoading('line', false);
+                }
+            })();
 
-                setStatus('', false);
-            } finally {
-                if (reqId === seriesReqSeq) setChartLoading('both', false);
-            }
+            await Promise.all([barTask, lineTask]);
         }
 
         let calViewYear = new Date().getFullYear();
@@ -2733,9 +2750,11 @@
 
             if (rankDatePicker()) {
                 rankDatePicker().addEventListener('change', async function () {
-                    state.rankDate = rankDatePicker().value || todayDateStr();
+                    const targetDate = rankDatePicker().value || todayDateStr();
+                    state.rankDate = targetDate;
                     syncCustomDateDisplay();
-                    await loadRank();
+                    const applied = await loadRank(targetDate);
+                    if (!applied) return;
                     if (nodeSelect()) nodeSelect().value = state.selectedNodeUUID;
                     updateSelectedBadge();
                     renderRank();
@@ -2818,7 +2837,9 @@
         }
 
         window.trafficStatsRefresh = async function () {
-            await loadRank();
+            const targetDate = state.rankDate || todayDateStr();
+            const applied = await loadRank(targetDate);
+            if (!applied) return;
             if (nodeSelect()) nodeSelect().value = state.selectedNodeUUID;
             updateSelectedBadge();
             renderRank();
@@ -2888,7 +2909,8 @@
 
                 // 无内联引导数据时，立即并行建立实时 WS 订阅与拉取节点/排行数据
                 connectLiveWS();
-                await Promise.all([loadLandingNodes(), loadRank()]);
+                const [, rankApplied] = await Promise.all([loadLandingNodes(), loadRank(browserToday)]);
+                if (!rankApplied) return;
 
                 if (!state.selectedNodeUUID && state.nodes.length) {
                     state.selectedNodeUUID = state.nodes[0].uuid;
