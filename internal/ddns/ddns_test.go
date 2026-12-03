@@ -3,8 +3,10 @@ package ddns
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -97,7 +99,7 @@ func TestAliDNSProviderUpsert(t *testing.T) {
 			if lastValue == "" {
 				_ = json.NewEncoder(w).Encode(map[string]any{"DomainRecords": map[string]any{"Record": []any{}}})
 			} else {
-				_ = json.NewEncoder(w).Encode(map[string]any{"DomainRecords": map[string]any{"Record": []map[string]any{{"RecordId": "r1", "Value": lastValue, "TTL": 60}}}})
+				_ = json.NewEncoder(w).Encode(map[string]any{"DomainRecords": map[string]any{"Record": []map[string]any{{"RecordId": "r1", "Line": "default", "Value": lastValue, "TTL": 60}}}})
 			}
 		case "AddDomainRecord", "UpdateDomainRecord":
 			lastValue = q.Get("Value")
@@ -137,7 +139,7 @@ func TestDNSPodProviderUpsert(t *testing.T) {
 			if curIP == "" {
 				_ = json.NewEncoder(w).Encode(map[string]any{"Response": map[string]any{"Error": map[string]string{"Code": "ResourceNotFound.NoDataOfRecord", "Message": "empty"}}})
 			} else {
-				_ = json.NewEncoder(w).Encode(map[string]any{"Response": map[string]any{"RecordList": []map[string]any{{"RecordId": 42, "Value": curIP, "TTL": 60, "Line": "默认"}}}})
+				_ = json.NewEncoder(w).Encode(map[string]any{"Response": map[string]any{"RecordList": []map[string]any{{"RecordId": 42, "Value": curIP, "TTL": 60, "Line": "默认", "Status": "ENABLE"}}}})
 			}
 		case "CreateRecord", "ModifyRecord":
 			curIP = body["Value"].(string)
@@ -167,6 +169,7 @@ func TestDNSPodProviderPreservesNonDefaultLines(t *testing.T) {
 		Value    string `json:"Value"`
 		TTL      int    `json:"TTL"`
 		Line     string `json:"Line"`
+		Status   string `json:"Status"`
 	}
 	cases := []struct {
 		name           string
@@ -178,7 +181,7 @@ func TestDNSPodProviderPreservesNonDefaultLines(t *testing.T) {
 		{
 			name: "default_then_telecom",
 			initial: []rec{
-				{RecordID: 10, Value: "198.51.100.1", TTL: 60, Line: "默认"},
+				{RecordID: 10, Value: "198.51.100.1", TTL: 60, Line: "默认", Status: "ENABLE"},
 				{RecordID: 20, Value: "203.0.113.9", TTL: 600, Line: "电信"},
 			},
 			wantModifiedID: 10,
@@ -187,7 +190,7 @@ func TestDNSPodProviderPreservesNonDefaultLines(t *testing.T) {
 			name: "telecom_then_default",
 			initial: []rec{
 				{RecordID: 20, Value: "203.0.113.9", TTL: 600, Line: "电信"},
-				{RecordID: 10, Value: "198.51.100.1", TTL: 60, Line: "默认"},
+				{RecordID: 10, Value: "198.51.100.1", TTL: 60, Line: "默认", Status: "ENABLE"},
 			},
 			wantModifiedID: 10,
 		},
@@ -202,8 +205,8 @@ func TestDNSPodProviderPreservesNonDefaultLines(t *testing.T) {
 			name: "telecom_and_duplicate_defaults",
 			initial: []rec{
 				{RecordID: 20, Value: "203.0.113.9", TTL: 600, Line: "电信"},
-				{RecordID: 10, Value: "198.51.100.1", TTL: 60, Line: "默认"},
-				{RecordID: 11, Value: "198.51.100.8", TTL: 60, Line: "默认"},
+				{RecordID: 10, Value: "198.51.100.1", TTL: 60, Line: "默认", Status: "ENABLE"},
+				{RecordID: 11, Value: "198.51.100.8", TTL: 60, Line: "默认", Status: "ENABLE"},
 			},
 			wantModifiedID: 10,
 			wantDeletedIDs: []uint64{11},
@@ -318,5 +321,51 @@ func TestHuaweiCloudProviderUpsert(t *testing.T) {
 	}
 	if curIP != "198.51.100.2" {
 		t.Fatalf("unexpected Huawei IP: %s", curIP)
+	}
+}
+
+type recordTestTransport func(*http.Request) (*http.Response, error)
+
+func (f recordTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestManagedRecordBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name, vendor, listResponse string
+		wantActions                []string
+		wantError                  bool
+	}{
+		{"ali default and carrier", ProviderAliDNS, `{"DomainRecords":{"Record":[{"RecordId":"default","Line":"default","Value":"198.51.100.2","TTL":60},{"RecordId":"carrier","Line":"telecom"}]}}`, []string{"DescribeSubDomainRecords"}, false},
+		{"ali carrier then default", ProviderAliDNS, `{"DomainRecords":{"Record":[{"RecordId":"carrier","Line":"telecom"},{"RecordId":"default","Line":"default","Value":"198.51.100.2","TTL":60}]}}`, []string{"DescribeSubDomainRecords"}, false},
+		{"ali carrier only", ProviderAliDNS, `{"DomainRecords":{"Record":[{"RecordId":"carrier","Line":"telecom"}]}}`, []string{"DescribeSubDomainRecords", "AddDomainRecord"}, false},
+		{"dnspod disabled default", ProviderDNSPod, `{"Response":{"RecordList":[{"RecordId":1,"Line":"默认","Status":"DISABLE","Value":"198.51.100.2","TTL":60}]}}`, []string{"DescribeRecordList"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var actions []string
+			client := &http.Client{Transport: recordTestTransport(func(req *http.Request) (*http.Response, error) {
+				action := req.Header.Get("X-TC-Action")
+				if tc.vendor == ProviderAliDNS {
+					action = req.URL.Query().Get("Action")
+					if req.URL.Query().Get("Line") != "default" {
+						t.Errorf("%s missing default line filter", action)
+					}
+				}
+				actions = append(actions, action)
+				body := "{}"
+				if strings.HasPrefix(action, "Describe") {
+					body = tc.listResponse
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+			})}
+			p, err := NewProvider(Credentials{Provider: tc.vendor, KeyID: "test", KeySecret: "test", Client: client})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = p.UpsertRecord(context.Background(), RecordConfig{Domain: "entry.example.com", TTL: 60}, "198.51.100.2")
+			if (err != nil) != tc.wantError || !slices.Equal(actions, tc.wantActions) {
+				t.Fatalf("actions=%v err=%v", actions, err)
+			}
+		})
 	}
 }

@@ -223,6 +223,7 @@ func TestForwardGroupDDNSFailoverAllDownAndRecovery(t *testing.T) {
 			at:          now,
 			confirmedAt: now,
 			link:        wgHash(forwardedLink(target, m)),
+			specHash:    forwardSpecHash(m, target),
 			activeRev:   1,
 			latencyMs:   lat,
 		})

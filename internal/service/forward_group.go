@@ -21,6 +21,7 @@ import (
 )
 
 var (
+	forwardGroupOps      sync.Map // group ID -> channel closed when the current DNS operation finishes
 	forwardGroupCursorMu sync.Mutex
 	forwardGroupCursors  = map[string]int{}
 	ddnsProviderFactory  = ddns.NewProvider
@@ -456,9 +457,33 @@ func groupDDNSSpecStillCurrent(groupID, targetIP, expectedSpec string) bool {
 	return forwardGroupDDNSSpec(latest, targetIP) == expectedSpec
 }
 
+// Serialize provider writes and their database acknowledgements for a single group.
+func lockForwardGroup(ctx context.Context, id string) (func(), error) {
+	done := make(chan struct{})
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		active, busy := forwardGroupOps.LoadOrStore(id, done)
+		if !busy {
+			return func() { forwardGroupOps.Delete(id); close(done) }, nil
+		}
+		select {
+		case <-active.(chan struct{}):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
 func ForceSwitchForwardGroup(ctx context.Context, groupID, routeID string) error {
 	groupID = strings.TrimSpace(groupID)
 	routeID = strings.TrimSpace(routeID)
+	unlock, err := lockForwardGroup(ctx, groupID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	var g database.ForwardGroup
 	if err := database.DB.First(&g, "id = ?", groupID).Error; err != nil {
 		return errors.New("中转调度组不存在")
@@ -470,16 +495,17 @@ func ForceSwitchForwardGroup(ctx context.Context, groupID, routeID string) error
 	if !r.Enabled {
 		return errors.New("该前置线路已停用，无法切换为主用")
 	}
-	var entry database.NodePool
-	if err := database.DB.First(&entry, "uuid = ?", r.EntryUUID).Error; err != nil {
-		return errors.New("前置节点不存在")
+	target, err := forwardNodes(database.DB, r)
+	if err != nil {
+		return err
 	}
+	entry := target.entry
 	v, ok := forwardHealth.Load(r.ID)
 	if !ok {
 		return errors.New("目标前置尚未通过探活确认，暂不可切换")
 	}
 	obs := v.(forwardObservation)
-	if obs.link == "" || obs.confirmedAt.IsZero() || time.Since(obs.confirmedAt) > forwardFreshnessTTL {
+	if !obs.matchesTarget(r, target) || obs.confirmedAt.IsZero() || time.Since(obs.confirmedAt) > forwardFreshnessTTL {
 		return errors.New("目标前置当前不健康，拒绝切换")
 	}
 	ip := strings.TrimSpace(entry.IPV4)
@@ -511,6 +537,12 @@ func ForceSwitchForwardGroup(ctx context.Context, groupID, routeID string) error
 }
 
 func TestForwardGroupDDNS(ctx context.Context, groupID string) (string, error) {
+	groupID = strings.TrimSpace(groupID)
+	unlock, err := lockForwardGroup(ctx, groupID)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	var g database.ForwardGroup
 	if err := database.DB.First(&g, "id = ?", strings.TrimSpace(groupID)).Error; err != nil {
 		return "", errors.New("中转调度组不存在")
@@ -586,7 +618,16 @@ func reconcileForwardGroups(ctx context.Context) {
 	}
 }
 
-func reconcileOneForwardGroup(ctx context.Context, g database.ForwardGroup, now time.Time) {
+func reconcileOneForwardGroup(ctx context.Context, snapshot database.ForwardGroup, now time.Time) {
+	unlock, err := lockForwardGroup(ctx, snapshot.ID)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	var g database.ForwardGroup
+	if database.DB.WithContext(ctx).First(&g, "id = ?", snapshot.ID).Error != nil {
+		return
+	}
 	var members []database.PortForward
 	if err := database.DB.Where("group_id = ? AND removing = ? AND enabled = ?", g.ID, false, true).Order("priority ASC, id ASC").Find(&members).Error; err != nil {
 		return
@@ -597,18 +638,18 @@ func reconcileOneForwardGroup(ctx context.Context, g database.ForwardGroup, now 
 
 	candidates := make([]ForwardCandidate, 0, len(members))
 	for _, m := range members {
-		var entry database.NodePool
-		if err := database.DB.First(&entry, "uuid = ?", m.EntryUUID).Error; err != nil {
-			continue
-		}
-		if entry.IsBlocked || entry.TrafficThresholdReached {
+		target, err := forwardNodes(database.DB, m)
+		if err != nil {
 			continue
 		}
 		var obs forwardObservation
 		if v, ok := forwardHealth.Load(m.ID); ok {
 			obs = v.(forwardObservation)
 		}
-		candidates = append(candidates, buildForwardCandidate(m, entry, obs, now))
+		if !obs.matchesTarget(m, target) {
+			obs = forwardObservation{}
+		}
+		candidates = append(candidates, buildForwardCandidate(m, target.entry, obs, now))
 	}
 
 	forwardGroupCursorMu.Lock()

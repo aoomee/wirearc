@@ -326,6 +326,10 @@ func forwardSpecHash(r database.PortForward, t forwardTarget) string {
 	))
 }
 
+func (obs forwardObservation) matchesTarget(r database.PortForward, t forwardTarget) bool {
+	return obs.activeRev == forwardRevision(r) && obs.specHash == forwardSpecHash(r, t) && obs.link == wgHash(forwardedLink(t, r))
+}
+
 func forwardDisabledConfirmed(r database.PortForward) bool {
 	entryDone := r.EntryRemoved || r.EntryInstallID == ""
 	peerDone := r.Mode == "public" || r.PeerRemoved || r.PeerInstallID == ""
@@ -853,7 +857,7 @@ func forwardSubscriptions(vis SubscriptionVisibilityConfig) []forwardSubEntry {
 			continue
 		}
 		link := forwardedLink(t, r)
-		if wgHash(link) == obs.link {
+		if obs.matchesTarget(r, t) {
 			out = append(out, forwardSubEntry{t.entry, t.peer, link})
 		}
 	}

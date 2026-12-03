@@ -239,7 +239,7 @@ func TestEnableDDNSOnActiveGroupRequiresSyncBeforePublishing(t *testing.T) {
 		t.Fatal(err)
 	}
 	forwardHealth.Store(pf.ID, forwardObservation{
-		at: time.Now(), confirmedAt: time.Now(), link: wgHash(forwardedLink(tgt, pf)), activeRev: 1,
+		at: time.Now(), confirmedAt: time.Now(), link: wgHash(forwardedLink(tgt, pf)), specHash: forwardSpecHash(pf, tgt), activeRev: 1,
 	})
 
 	// Step 1: Reconcile without DDNS so ActiveIP is already set to 198.51.100.10.
@@ -952,6 +952,61 @@ func TestDDNSSubscriptionWithholdsStaleDomainWhileFailingOver(t *testing.T) {
 	if links := managedGroupSubscriptionLinks(SubscriptionVisibilityConfig{}, g); len(links) != 1 {
 		t.Fatalf("expected unified domain while A healthy, got %v", links)
 	}
+
+	// Delay a write for A while a manual switch requests B.
+	stale := g
+	if err := db.Model(&g).Updates(map[string]interface{}{"switchback": false, "ddns_synced_spec": ""}).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	slow := &blockingDDNSProvider{entered: make(chan struct{}), blockCh: make(chan struct{})}
+	ddnsProviderFactory = func(ddns.Credentials) (ddns.Provider, error) { return slow, nil }
+	backgroundDone := make(chan struct{})
+	go func() { defer close(backgroundDone); reconcileOneForwardGroup(ctx, stale, time.Now()) }()
+	select {
+	case <-slow.entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	manualDone := make(chan error, 1)
+	go func() { manualDone <- ForceSwitchForwardGroup(ctx, g.ID, pfB.ID) }()
+	close(slow.blockCh)
+	<-backgroundDone
+	if err := <-manualDone; err != nil {
+		t.Fatal(err)
+	}
+	if len(slow.domains) != 2 || !strings.HasSuffix(slow.domains[1], entryB.IPV4) {
+		t.Fatalf("unexpected DNS write order: %v", slow.domains)
+	}
+	ddnsProviderFactory = func(ddns.Credentials) (ddns.Provider, error) { return mockProv, nil }
+	// A tick dispatched with the old snapshot must read the committed manual selection.
+	reconcileOneForwardGroup(context.Background(), stale, time.Now())
+	db.First(&g, "id = ?", grp.ID)
+	if g.ActiveRouteID != pfB.ID {
+		t.Fatalf("old snapshot overwrote manual switch: %s", g.ActiveRouteID)
+	}
+
+	// Both routes still have fresh observations for port 443. Neither confirms 8443.
+	oldLink := landing.Links["reality"]
+	landing.Links["reality"] = strings.Replace(oldLink, ":443?", ":8443?", 1)
+	if err := db.Save(&landing).Error; err != nil {
+		t.Fatal(err)
+	}
+	if links := managedGroupSubscriptionLinks(SubscriptionVisibilityConfig{}, g); len(links) != 0 {
+		t.Fatalf("exported unverified landing target: %v", links)
+	}
+	if err := ForceSwitchForwardGroup(context.Background(), g.ID, pfA.ID); err == nil {
+		t.Fatal("accepted unverified landing target")
+	}
+	landing.Links["reality"] = oldLink
+	if err := db.Save(&landing).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := ForceSwitchForwardGroup(context.Background(), g.ID, pfA.ID); err != nil {
+		t.Fatal(err)
+	}
+	db.First(&g, "id = ?", grp.ID)
 
 	// 2. A goes down, B is still healthy, DDNS has NOT switched to B yet -> must NOT export stale domain pointing to A.
 	forwardHealth.Store(pfA.ID, forwardObservation{at: time.Now(), message: "probe failed", consecutiveFails: 3})

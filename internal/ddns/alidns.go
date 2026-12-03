@@ -113,6 +113,7 @@ func (p *alidnsProvider) UpsertRecord(ctx context.Context, rec RecordConfig, ip 
 		DomainRecords struct {
 			Record []struct {
 				RecordID string `json:"RecordId"`
+				Line     string `json:"Line"`
 				Value    string `json:"Value"`
 				TTL      int    `json:"TTL"`
 			} `json:"Record"`
@@ -120,15 +121,22 @@ func (p *alidnsProvider) UpsertRecord(ctx context.Context, rec RecordConfig, ip 
 	}
 	if err := p.callRPC(ctx, "DescribeSubDomainRecords", map[string]string{
 		"SubDomain": rec.Domain,
+		"Line":      "default",
 		"Type":      rec.Type,
 	}, &listResp); err != nil {
 		return err
 	}
 
-	records := listResp.DomainRecords.Record
+	records := listResp.DomainRecords.Record[:0]
+	for _, record := range listResp.DomainRecords.Record {
+		if record.Line == "default" {
+			records = append(records, record)
+		}
+	}
 	if len(records) == 0 {
 		return p.callRPC(ctx, "AddDomainRecord", map[string]string{
 			"DomainName": root,
+			"Line":       "default",
 			"RR":         sub,
 			"Type":       rec.Type,
 			"Value":      ip,
@@ -140,6 +148,7 @@ func (p *alidnsProvider) UpsertRecord(ctx context.Context, rec RecordConfig, ip 
 	if primary.Value != ip || primary.TTL != ttl {
 		if err := p.callRPC(ctx, "UpdateDomainRecord", map[string]string{
 			"RecordId": primary.RecordID,
+			"Line":     "default",
 			"RR":       sub,
 			"Type":     rec.Type,
 			"Value":    ip,

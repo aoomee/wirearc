@@ -18,7 +18,7 @@ type ForwardGroup struct {
 
 func forwardGroupKey(peer string) string { return wgHash(peer)[:16] }
 func managedGroupKey(groupID string) string {
-	return "g" + wgHash("group:"+groupID)[:15]
+	return "g" + wgHash("group:" + groupID)[:15]
 }
 
 func forwardGroups() ([]ForwardGroup, error) {
@@ -115,7 +115,7 @@ func managedGroupSubscriptionLinks(vis SubscriptionVisibilityConfig, g database.
 			continue
 		}
 		link := forwardedLink(t, r)
-		if wgHash(link) != obs.link {
+		if !obs.matchesTarget(r, t) {
 			continue
 		}
 		candidates = append(candidates, buildForwardCandidate(r, t.entry, obs, now))
@@ -138,7 +138,7 @@ func managedGroupSubscriptionLinks(vis SubscriptionVisibilityConfig, g database.
 			}
 		}
 		desiredSpec := forwardGroupDDNSSpecWithDB(db, g, g.ActiveIP)
-		if g.AllDown || !activeHealthy || desiredSpec == "" || g.DDNSSyncedSpec != desiredSpec {
+		if g.AllDown || g.LastDDNSError != "" || !activeHealthy || desiredSpec == "" || g.DDNSSyncedSpec != desiredSpec {
 			return nil
 		}
 		if unified, err := groupUnifiedDDNSLink(peer, g); err == nil {
