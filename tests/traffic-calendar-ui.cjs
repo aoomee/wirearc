@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
  const globalStyles = fs.readFileSync(path.join(root, 'templates/index.html'), 'utf8').match(/<style>[\s\S]*?<\/style>/)[0];
  const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' });
  try {
-  for (const width of [1280, 375]) {
+  for (const width of [1280, 375, 320]) {
    const page = await browser.newPage({ viewport: { width, height: 1000 } });
    const errors = [], dates = [];
    page.on('pageerror', e => errors.push(e.message));

@@ -13,6 +13,8 @@ import (
 	"wirearc/internal/database"
 	"wirearc/internal/logger"
 	"wirearc/internal/service"
+
+	"gorm.io/gorm"
 )
 
 // ------------------- [机场订阅相关 API] -------------------
@@ -340,6 +342,8 @@ func apiAirportEdit(w http.ResponseWriter, r *http.Request) {
 		sendJSON(w, "error", "没有检测到变更内容")
 		return
 	}
+	updates["version"] = gorm.Expr("version + 1")
+	updates["updated_at"] = time.Now()
 
 	// 执行数据库更新
 	if err := database.DB.Model(&database.AirportSub{}).Where("id = ?", req.ID).Updates(updates).Error; err != nil {

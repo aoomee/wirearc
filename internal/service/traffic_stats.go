@@ -114,6 +114,9 @@ func saveNodeTrafficPointsBatchOnce(items []TrafficBatchItem, reportedAt time.Ti
 	thk := twoHourKey(reportedAt)
 	dk := dayKey(reportedAt)
 
+	trafficHistoryCountMu.RLock()
+	defer trafficHistoryCountMu.RUnlock()
+
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
 		var nodes []database.NodePool
 		if err := tx.Select("uuid", "install_id").Where("install_id IN ?", installIDs).Find(&nodes).Error; err != nil {
@@ -152,6 +155,9 @@ func saveNodeTrafficPointsBatchOnce(items []TrafficBatchItem, reportedAt time.Ti
 		if err := tx.CreateInBatches(records, 100).Error; err != nil {
 			return err
 		}
+		if err := BatchIncrementTrafficHistoryCountTx(tx, savedUUIDs); err != nil {
+			return err
+		}
 
 		if shouldRunTrafficCleanup(reportedAt) {
 			retentionDays := loadTrafficRetentionDays(tx)
@@ -161,14 +167,7 @@ func saveNodeTrafficPointsBatchOnce(items []TrafficBatchItem, reportedAt time.Ti
 		}
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-
-	if len(savedUUIDs) > 0 {
-		BatchIncrementTrafficHistoryCount(savedUUIDs)
-	}
-	return nil
+	return err
 }
 
 // SaveNodeTrafficPointsBatch 批量写入多个节点的历史流量采样点，并节流执行过期清理。
@@ -193,8 +192,10 @@ func SaveNodeTrafficPointsBatch(items []TrafficBatchItem, reportedAt time.Time) 
 }
 
 func saveNodeTrafficPointOnce(installID string, rxBytes, txBytes int64, reportedAt time.Time) (bool, error) {
+	trafficHistoryCountMu.RLock()
+	defer trafficHistoryCountMu.RUnlock()
+
 	found := false
-	var savedNodeUUID string
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
 		var node database.NodePool
 		if err := tx.Where("install_id = ?", installID).First(&node).Error; err != nil {
@@ -204,7 +205,6 @@ func saveNodeTrafficPointOnce(installID string, rxBytes, txBytes int64, reported
 			return err
 		}
 		found = true
-		savedNodeUUID = node.UUID
 
 		rec := database.NodeTrafficStat{
 			NodeUUID:   node.UUID,
@@ -218,6 +218,9 @@ func saveNodeTrafficPointOnce(installID string, rxBytes, txBytes int64, reported
 		if err := tx.Create(&rec).Error; err != nil {
 			return err
 		}
+		if err := IncrementTrafficHistoryCountTx(tx, node.UUID); err != nil {
+			return err
+		}
 
 		retentionDays := loadTrafficRetentionDays(tx)
 		if err := cleanupExpiredTrafficStats(tx, reportedAt, retentionDays); err != nil {
@@ -229,11 +232,6 @@ func saveNodeTrafficPointOnce(installID string, rxBytes, txBytes int64, reported
 
 	if err != nil {
 		return false, err
-	}
-
-	// 事务成功后递增历史流量记录计数
-	if found && savedNodeUUID != "" {
-		IncrementTrafficHistoryCount(savedNodeUUID)
 	}
 
 	return found, nil
@@ -387,24 +385,28 @@ func cleanupExpiredTrafficStats(tx *gorm.DB, now time.Time, retentionDays int) e
 		Cnt      int64  `gorm:"column:cnt"`
 	}
 	var counts []nodeDeleteCount
-	tx.Model(&database.NodeTrafficStat{}).
+	if err := tx.Model(&database.NodeTrafficStat{}).
 		Select("node_uuid, COUNT(*) as cnt").
 		Where("day_key < ?", cutoffDayKey).
 		Group("node_uuid").
-		Scan(&counts)
+		Scan(&counts).Error; err != nil {
+		return err
+	}
 
 	// 执行删除
 	if err := tx.Where("day_key < ?", cutoffDayKey).Delete(&database.NodeTrafficStat{}).Error; err != nil {
 		return err
 	}
 
-	// 删除成功后，异步递减各节点的历史记录计数（不阻塞事务）
+	// 在同一事务内同步递减各节点的历史记录计数（若外层事务回滚，计数扣减也会一并回滚）
 	if len(counts) > 0 {
 		deletedByNode := make(map[string]int64, len(counts))
 		for _, c := range counts {
 			deletedByNode[c.NodeUUID] = c.Cnt
 		}
-		go BatchDecrementTrafficHistoryCountByCleanup(deletedByNode)
+		if err := BatchDecrementTrafficHistoryCountByCleanupTx(tx, deletedByNode); err != nil {
+			return err
+		}
 	}
 
 	return nil

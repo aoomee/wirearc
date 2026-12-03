@@ -5,7 +5,7 @@ const modal=fs.readFileSync(path.join(root,'templates/components/pwd_modal.html'
 (async()=>{
  const browser=await chromium.launch(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{channel:'chrome'});
  try{
-  for(const width of [1280,375]){
+  for(const width of [1280,375,320]){
    const page=await browser.newPage({viewport:{width,height:900}}),requests=[],errors=[];
    let resetSuccess=false;
    page.on('dialog',d=>d.accept());

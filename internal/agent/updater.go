@@ -64,6 +64,15 @@ type Updater struct {
 	client               *http.Client // 复用 HTTP client
 	state                updateState  // 更新状态
 	skipBackgroundUpdate func() bool  // 后台自动更新跳过回调（如 WG 配对中避免静默重启断网）
+	apiBaseURL           string       // 可选覆盖 GitHub API 基础地址（测试注入）
+	reexecFn             func(string) // 可选覆盖就地重启函数（测试注入）
+}
+
+func (u *Updater) githubAPIBase() string {
+	if base := strings.TrimRight(strings.TrimSpace(u.apiBaseURL), "/"); base != "" {
+		return base
+	}
+	return "https://api.github.com"
 }
 
 // SetSkipBackgroundUpdate 注册后台定时自动更新的跳过判断回调。
@@ -223,11 +232,26 @@ func (u *Updater) TriggerCheck(ctx context.Context) error {
 
 // TriggerCheckWithNotify 手动触发一次更新检查，并在就地重启前回调通知调用方
 func (u *Updater) TriggerCheckWithNotify(ctx context.Context, onBeforeReexec func(targetVersion string)) error {
-	if AgentVersion == "dev" || AgentVersion == "" {
-		return fmt.Errorf("dev 版本不支持更新检查")
+	outcome, targetVer, err := u.CheckAndUpdateWithNotify(ctx, onBeforeReexec)
+	if err != nil {
+		return err
 	}
-	u.checkAndUpdateWithNotify(ctx, false, onBeforeReexec)
-	return nil
+	switch outcome {
+	case UpdateOutcomeInProgress:
+		return ErrUpdateInProgress
+	case UpdateOutcomeLocked:
+		return fmt.Errorf("版本 %s 曾连续崩溃已锁定，暂不自动升级", targetVer)
+	default:
+		return nil
+	}
+}
+
+// CheckAndUpdateWithNotify 手动触发一次更新检查并返回明确的结果状态与错误。
+func (u *Updater) CheckAndUpdateWithNotify(ctx context.Context, onBeforeReexec func(targetVersion string)) (UpdateCheckOutcome, string, error) {
+	if AgentVersion == "dev" || AgentVersion == "" {
+		return UpdateOutcomeFailed, "", fmt.Errorf("dev 版本不支持更新检查")
+	}
+	return u.checkAndUpdateWithNotify(ctx, false, onBeforeReexec)
 }
 
 // IsPostUpdatePending 返回当前是否处于"更新后待健康确认"阶段（存在 .bak）
@@ -251,12 +275,12 @@ func (u *Updater) checkAndUpdate(ctx context.Context) {
 		log.Printf("[Updater] 当前节点处于 WireGuard 转发配对状态，跳过后台自动更新（如需升级请在面板手动操作或先解除配对）")
 		return
 	}
-	u.checkAndUpdateWithNotify(ctx, true, nil)
+	_, _, _ = u.checkAndUpdateWithNotify(ctx, true, nil)
 }
 
-func (u *Updater) checkAndUpdateWithNotify(ctx context.Context, isBackground bool, onBeforeReexec func(targetVersion string)) {
+func (u *Updater) checkAndUpdateWithNotify(ctx context.Context, isBackground bool, onBeforeReexec func(targetVersion string)) (UpdateCheckOutcome, string, error) {
 	if !u.mu.TryLock() {
-		return // 另一个更新流程正在进行
+		return UpdateOutcomeInProgress, "", nil // 另一个更新流程正在进行
 	}
 	defer u.mu.Unlock()
 
@@ -267,7 +291,7 @@ func (u *Updater) checkAndUpdateWithNotify(ctx context.Context, isBackground boo
 	targetVersion, downloadURL, sha256URL, err := u.findLatestAgentRelease(ctx)
 	if err != nil {
 		log.Printf("[Updater] 检查更新失败: %v", err)
-		return
+		return UpdateOutcomeFailed, "", err
 	}
 
 	// 2. 版本比较
@@ -277,11 +301,11 @@ func (u *Updater) checkAndUpdateWithNotify(ctx context.Context, isBackground boo
 	}
 	if !semver.IsValid(localVer) {
 		log.Printf("[Updater] 本地版本号无效: %s，跳过更新", AgentVersion)
-		return
+		return UpdateOutcomeFailed, "", fmt.Errorf("本地版本号无效: %s", AgentVersion)
 	}
 	if !semver.IsValid(targetVersion) {
 		log.Printf("[Updater] 远端版本号无效: %s，跳过更新", targetVersion)
-		return
+		return UpdateOutcomeFailed, targetVersion, fmt.Errorf("远端版本号无效: %s", targetVersion)
 	}
 
 	// 渠道匹配检查：确保目标版本与当前渠道匹配
@@ -291,24 +315,24 @@ func (u *Updater) checkAndUpdateWithNotify(ctx context.Context, isBackground boo
 		// Alpha 渠道：目标必须是 alpha 版本
 		if !strings.Contains(strings.ToLower(targetPre), "alpha") {
 			log.Printf("[Updater] Alpha 渠道但目标版本 %s 不是 alpha 版本，跳过", targetVersion)
-			return
+			return UpdateOutcomeFailed, targetVersion, fmt.Errorf("Alpha 渠道目标版本无效: %s", targetVersion)
 		}
 	case ChannelStable:
 		// 正式渠道：目标必须是正式版本（无预发布后缀）
 		if targetPre != "" {
 			log.Printf("[Updater] 正式渠道但目标版本 %s 是预发布版本，跳过", targetVersion)
-			return
+			return UpdateOutcomeFailed, targetVersion, fmt.Errorf("正式渠道目标版本为预发布版: %s", targetVersion)
 		}
 	default:
 		log.Printf("[Updater] 未知渠道 %s，跳过更新", channel)
-		return
+		return UpdateOutcomeFailed, targetVersion, fmt.Errorf("未知更新渠道: %s", channel)
 	}
 
 	if semver.Compare(targetVersion, localVer) <= 0 {
 		log.Printf("[Updater] 已是最新版本 (%s >= %s)", localVer, targetVersion)
 		u.state.LastCheck = time.Now().Unix()
 		u.saveState()
-		return
+		return UpdateOutcomeUpToDate, targetVersion, nil
 	}
 
 	// 3. 锁定状态检查（必须在获取 targetVersion 之后才能判断是否有更新的新版可以解锁）
@@ -318,7 +342,7 @@ func (u *Updater) checkAndUpdateWithNotify(ctx context.Context, isBackground boo
 		if u.state.LockedVersion == targetVersion {
 			// 最新版本与锁定版本相同，仍在锁定范围内，跳过
 			log.Printf("[Updater] 版本 %s 更新已锁定（曾导致崩溃），跳过本次更新", targetVersion)
-			return
+			return UpdateOutcomeLocked, targetVersion, nil
 		}
 		// 远端已发布更新的新版本，解除旧锁定，尝试更新
 		log.Printf("[Updater] 检测到新版本 %s（锁定版本为 %s），解除锁定并尝试更新",
@@ -334,7 +358,7 @@ func (u *Updater) checkAndUpdateWithNotify(ctx context.Context, isBackground boo
 	expectedHash, err := u.downloadSHA256(ctx, sha256URL)
 	if err != nil {
 		log.Printf("[Updater] 下载 SHA256 文件失败: %v", err)
-		return
+		return UpdateOutcomeFailed, targetVersion, fmt.Errorf("下载 SHA256 文件失败: %w", err)
 	}
 
 	// 5. 流式下载二进制 + 边下载边计算哈希
@@ -343,14 +367,14 @@ func (u *Updater) checkAndUpdateWithNotify(ctx context.Context, isBackground boo
 	if err != nil {
 		log.Printf("[Updater] 下载二进制失败: %v", err)
 		os.Remove(tmpPath)
-		return
+		return UpdateOutcomeFailed, targetVersion, fmt.Errorf("下载二进制失败: %w", err)
 	}
 
 	// 6. 校验哈希
 	if actualHash != expectedHash {
 		log.Printf("[Updater] SHA256 校验失败: 预期 %s, 实际 %s", expectedHash, actualHash)
 		os.Remove(tmpPath)
-		return
+		return UpdateOutcomeFailed, targetVersion, fmt.Errorf("SHA256 校验失败: 预期 %s, 实际 %s", expectedHash, actualHash)
 	}
 	log.Printf("[Updater] SHA256 校验通过")
 
@@ -358,14 +382,14 @@ func (u *Updater) checkAndUpdateWithNotify(ctx context.Context, isBackground boo
 	if err := os.Chmod(tmpPath, 0755); err != nil {
 		log.Printf("[Updater] chmod 失败: %v", err)
 		os.Remove(tmpPath)
-		return
+		return UpdateOutcomeFailed, targetVersion, fmt.Errorf("设置可执行权限失败: %w", err)
 	}
 
 	// 二次复检：防止在下载二进制期间刚建立 WG 配对，绝不在配对态下静默替换进程
 	if isBackground && u.skipBackgroundUpdate != nil && u.skipBackgroundUpdate() {
 		log.Printf("[Updater] 下载期间检测到节点进入 WireGuard 配对状态，取消本次后台自动替换")
 		os.Remove(tmpPath)
-		return
+		return UpdateOutcomeSkipped, targetVersion, nil
 	}
 
 	// 8. staging → switching: 原子切换
@@ -373,7 +397,7 @@ func (u *Updater) checkAndUpdateWithNotify(ctx context.Context, isBackground boo
 	if err := os.Rename(tmpPath, newPath); err != nil {
 		log.Printf("[Updater] staging 重命名失败: %v", err)
 		os.Remove(tmpPath)
-		return
+		return UpdateOutcomeFailed, targetVersion, fmt.Errorf("staging 重命名失败: %w", err)
 	}
 
 	bakPath := u.selfPath + ".bak"
@@ -386,7 +410,7 @@ func (u *Updater) checkAndUpdateWithNotify(ctx context.Context, isBackground boo
 		// 恢复 .new 文件
 		os.Rename(newPath, tmpPath)
 		os.Remove(tmpPath)
-		return
+		return UpdateOutcomeFailed, targetVersion, fmt.Errorf("备份当前版本失败: %w", err)
 	}
 
 	// agent.new → agent
@@ -394,7 +418,7 @@ func (u *Updater) checkAndUpdateWithNotify(ctx context.Context, isBackground boo
 		log.Printf("[Updater] 切换新版本失败: %v", err)
 		// 回滚
 		os.Rename(bakPath, u.selfPath)
-		return
+		return UpdateOutcomeFailed, targetVersion, fmt.Errorf("切换新版本失败: %w", err)
 	}
 
 	// 9. 重置崩溃计数器（新的更新周期开始）
@@ -405,12 +429,19 @@ func (u *Updater) checkAndUpdateWithNotify(ctx context.Context, isBackground boo
 	log.Printf("[Updater] 更新完成 %s → %s，准备加载新进程", localVer, targetVersion)
 	if onBeforeReexec != nil {
 		onBeforeReexec(targetVersion)
-		time.Sleep(150 * time.Millisecond)
+		if u.reexecFn == nil {
+			time.Sleep(150 * time.Millisecond)
+		}
 	}
 
 	// 10. 就地替换进程镜像（execve），成功后不会返回
 	// 优点：PID 不变，systemd 无需感知；新二进制从 main() 重新初始化。
+	if u.reexecFn != nil {
+		u.reexecFn(u.selfPath)
+		return UpdateOutcomeUpdating, targetVersion, nil
+	}
 	u.reexec(u.selfPath)
+	return UpdateOutcomeUpdating, targetVersion, nil
 }
 
 // reexec 通过 execve 就地替换进程镜像为 binPath。
@@ -495,7 +526,7 @@ func (u *Updater) findLatestAgentRelease(ctx context.Context) (version, binaryUR
 
 // findLatestStableRelease 获取最新的正式版本（main 分支）
 func (u *Updater) findLatestStableRelease(ctx context.Context) (version, binaryURL, sha256URL string, err error) {
-	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", UpdateRepoOwner, UpdateRepoName)
+	apiURL := fmt.Sprintf("%s/repos/%s/%s/releases/latest", u.githubAPIBase(), UpdateRepoOwner, UpdateRepoName)
 
 	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
@@ -573,7 +604,7 @@ func (u *Updater) findLatestStableRelease(ctx context.Context) (version, binaryU
 // findLatestAlphaRelease 获取最新的 Alpha 版本（alpha 分支）
 // 从所有 releases 中筛选出最新的 alpha 版本
 func (u *Updater) findLatestAlphaRelease(ctx context.Context) (version, binaryURL, sha256URL string, err error) {
-	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", UpdateRepoOwner, UpdateRepoName)
+	apiURL := fmt.Sprintf("%s/repos/%s/%s/releases", u.githubAPIBase(), UpdateRepoOwner, UpdateRepoName)
 
 	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {

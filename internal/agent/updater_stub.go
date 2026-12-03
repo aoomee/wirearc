@@ -5,6 +5,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"time"
 )
 
@@ -27,11 +28,18 @@ func (u *Updater) Run(ctx context.Context) {}
 func (u *Updater) SetSkipBackgroundUpdate(fn func() bool) {}
 
 // TriggerCheck 非 Linux 不支持更新检查
-func (u *Updater) TriggerCheck(ctx context.Context) error { return nil }
+func (u *Updater) TriggerCheck(ctx context.Context) error {
+	return fmt.Errorf("当前平台不支持自动更新")
+}
 
-// TriggerCheckWithNotify 非 Linux 空操作
+// TriggerCheckWithNotify 非 Linux 返回不支持错误
 func (u *Updater) TriggerCheckWithNotify(ctx context.Context, onBeforeReexec func(targetVersion string)) error {
-	return nil
+	return fmt.Errorf("当前平台不支持自动更新")
+}
+
+// CheckAndUpdateWithNotify 非 Linux 返回不支持错误
+func (u *Updater) CheckAndUpdateWithNotify(ctx context.Context, onBeforeReexec func(targetVersion string)) (UpdateCheckOutcome, string, error) {
+	return UpdateOutcomeFailed, "", fmt.Errorf("当前平台不支持自动更新")
 }
 
 // IsPostUpdatePending 非 Linux 恒为 false

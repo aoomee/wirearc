@@ -919,16 +919,30 @@ func (rt *Runtime) executeCheckAgentUpdate(reply func(CommandResult)) {
 	reply(CommandResult{Type: "progress", Status: "ok", Stage: "正在检查 GitHub 最新版本..."})
 	go func() {
 		reexecNotified := false
-		err := rt.updater.TriggerCheckWithNotify(context.Background(), func(targetVersion string) {
+		outcome, targetVer, err := rt.updater.CheckAndUpdateWithNotify(context.Background(), func(targetVersion string) {
 			reexecNotified = true
 			reply(CommandResult{Type: "result", Status: "ok", Message: fmt.Sprintf("Agent 已升级至 %s，正在原地重启重连...", targetVersion)})
 		})
 		if err != nil {
-			reply(CommandResult{Type: "result", Status: "error", Message: fmt.Sprintf("检查更新失败: %v", err)})
+			if !reexecNotified {
+				reply(CommandResult{Type: "result", Status: "error", Message: fmt.Sprintf("检查更新失败: %v", err)})
+			}
 			return
 		}
-		if !reexecNotified {
+		if reexecNotified {
+			return
+		}
+		switch outcome {
+		case UpdateOutcomeInProgress:
+			reply(CommandResult{Type: "result", Status: "ok", Message: "更新任务正在进行中，请稍候"})
+		case UpdateOutcomeLocked:
+			reply(CommandResult{Type: "result", Status: "error", Message: fmt.Sprintf("版本 %s 曾连续崩溃已锁定，暂不自动升级", targetVer)})
+		case UpdateOutcomeUpToDate:
 			reply(CommandResult{Type: "result", Status: "ok", Message: fmt.Sprintf("当前已是最新版本 (%s)", AgentVersion)})
+		case UpdateOutcomeUpdating:
+			reply(CommandResult{Type: "result", Status: "ok", Message: fmt.Sprintf("Agent 已升级至 %s，正在原地重启重连...", targetVer)})
+		default:
+			reply(CommandResult{Type: "result", Status: "error", Message: "检查更新未完成"})
 		}
 	}()
 }
