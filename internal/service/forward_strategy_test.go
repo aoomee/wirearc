@@ -286,3 +286,28 @@ func TestForwardGroupDDNSFailoverAllDownAndRecovery(t *testing.T) {
 		t.Fatalf("rendered Clash YAML missing ForwardGroup name")
 	}
 }
+
+func TestQuotaRelayWhenAllRoutesAboveThreshold(t *testing.T) {
+	start := time.Unix(1_700_000_000, 0)
+	group := database.ForwardGroup{Strategy: ForwardStrategyQuotaRelay, ActiveRouteID: "A", QuotaRelayPercent: 80, CooldownSec: 120, LastSwitchAt: &start}
+	routes := []ForwardCandidate{
+		{RouteID: "A", Healthy: true, EntryIP: "192.0.2.1", HasTrafficLimit: true, UsedPercent: 81},
+		{RouteID: "B", Healthy: true, EntryIP: "192.0.2.2", HasTrafficLimit: true, UsedPercent: 80.5},
+	}
+	check := func(seconds int, want string, switched bool) {
+		t.Helper()
+		got, _ := ChooseForwardCandidate(group, routes, start.Add(time.Duration(seconds)*time.Second), 0)
+		if got.Selected == nil || got.Selected.RouteID != want || got.Switched != switched {
+			t.Fatalf("at %ds: got %+v, want route %s, switched=%t", seconds, got, want, switched)
+		}
+	}
+	for seconds := 0; seconds < 120; seconds += 10 {
+		check(seconds, "A", false)
+	}
+	check(120, "B", true)
+	routes[1].UsedPercent = 79
+	check(10, "B", true)
+	routes[1].UsedPercent = 80
+	routes[0].Healthy = false
+	check(10, "B", true)
+}
