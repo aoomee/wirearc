@@ -104,6 +104,8 @@ func parseInt(port interface{}) int {
 
 // safeBase64Decode 尝试多种 Base64 补齐和解码方式，增强容错率
 func safeBase64Decode(str string) string {
+	str = strings.ReplaceAll(str, "\r", "")
+	str = strings.ReplaceAll(str, "\n", "")
 	str = strings.ReplaceAll(str, "-", "+")
 	str = strings.ReplaceAll(str, "_", "/")
 	pads := len(str) % 4

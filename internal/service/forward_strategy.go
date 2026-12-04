@@ -370,8 +370,12 @@ func ChooseForwardCandidate(group database.ForwardGroup, candidates []ForwardCan
 			return ForwardDecision{Selected: current}, rrCursor
 		}
 		currentOverRelay := current.HasTrafficLimit && current.UsedPercent >= relayPct
-		// Quota relay triggers immediately when current reaches relayPct; switchback respects cooldown & Switchback.
+		// Relay immediately to a route with quota. If every route is above the
+		// threshold, small changes in usage must respect the switch cooldown.
 		if currentOverRelay {
+			if inCooldown && best.HasTrafficLimit && best.UsedPercent >= relayPct {
+				return ForwardDecision{Selected: current}, rrCursor
+			}
 			return ForwardDecision{
 				Selected: &best,
 				Switched: true,

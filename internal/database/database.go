@@ -528,8 +528,44 @@ func openPostgres(cfg DBConfig) (*gorm.DB, error) {
 	return db, nil
 }
 
+// Older databases allowed nodes to outlive their subscription. Keep those rows
+// recoverable without publishing them or inventing a replacement subscription.
+func migrateAirportNodeForeignKey(db *gorm.DB) error {
+	m := db.Migrator()
+	if !m.HasTable(&AirportNode{}) || !m.HasTable(&AirportSub{}) || m.HasConstraint(&AirportNode{}, "Sub") {
+		return nil
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if tx.Dialector.Name() == "postgres" {
+			if err := tx.Exec("LOCK TABLE airport_subs, airport_nodes IN SHARE ROW EXCLUSIVE MODE").Error; err != nil {
+				return err
+			}
+		}
+		if tx.Migrator().HasConstraint(&AirportNode{}, "Sub") {
+			return nil
+		}
+		const orphans = " FROM airport_nodes WHERE NOT EXISTS (SELECT 1 FROM airport_subs WHERE airport_subs.id = airport_nodes.sub_id)"
+		var found bool
+		if err := tx.Raw("SELECT EXISTS (SELECT 1" + orphans + ")").Scan(&found).Error; err != nil {
+			return err
+		}
+		if found {
+			if err := tx.Exec("CREATE TABLE airport_node_orphans AS SELECT *" + orphans).Error; err != nil {
+				return err
+			}
+			if err := tx.Exec("DELETE" + orphans).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Migrator().CreateConstraint(&AirportNode{}, "Sub")
+	})
+}
+
 // autoMigrateAll 自动迁移所有表结构
 func autoMigrateAll(db *gorm.DB) error {
+	if err := migrateAirportNodeForeignKey(db); err != nil {
+		return fmt.Errorf("迁移机场节点外键失败: %w", err)
+	}
 	return db.AutoMigrate(
 		&NodePool{},
 		&AgentIdentity{},

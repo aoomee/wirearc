@@ -602,3 +602,57 @@ func TestMigrateToRealPostgresIfConfigured(t *testing.T) {
 
 	verifyRollbackAndRetry(t, srcDB, dstDB)
 }
+
+func TestAirportNodeLegacyUpgrade(t *testing.T) {
+	db := openIsolatedSQLite(t, filepath.Join(t.TempDir(), "legacy.db"))
+	if err := db.AutoMigrate(&AirportSub{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE TABLE airport_nodes (id varchar(36) PRIMARY KEY, sub_id varchar(36), name text, protocol varchar(32), link text, routing_type integer DEFAULT 0, original_index integer DEFAULT 0)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&AirportSub{ID: "live"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	live := AirportNode{ID: "valid", SubID: "live", Name: "working"}
+	orphan := AirportNode{ID: "lost", SubID: "removed", Name: "renamed", Protocol: "vless", Link: "original link", RoutingType: 2, OriginalIndex: 9}
+	if err := db.Create(&[]AirportNode{live, orphan}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// A failure after creating the snapshot must leave both live rows in place.
+	if err := db.Exec("CREATE TRIGGER abort_archive BEFORE DELETE ON airport_nodes BEGIN SELECT RAISE(ABORT, 'stop'); END").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := autoMigrateAll(db); err == nil {
+		t.Fatal("expected interrupted migration to fail")
+	}
+	var count int64
+	if err := db.Model(&AirportNode{}).Count(&count).Error; err != nil || count != 2 || db.Migrator().HasTable("airport_node_orphans") {
+		t.Fatalf("partial migration: count=%d, err=%v", count, err)
+	}
+	if err := db.Exec("DROP TRIGGER abort_archive").Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := autoMigrateAll(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var archived, active []AirportNode
+	if err := db.Table("airport_node_orphans").Find(&archived).Error; err != nil || len(archived) != 1 || archived[0] != orphan {
+		t.Fatalf("archived rows: %+v, err=%v", archived, err)
+	}
+	if err := db.Find(&active).Error; err != nil || len(active) != 1 || active[0] != live {
+		t.Fatalf("live rows: %+v, err=%v", active, err)
+	}
+	if err := db.Create(&orphan).Error; err == nil {
+		t.Fatal("upgraded table accepted an orphan")
+	}
+	if err := db.Delete(&AirportSub{}, "id = ?", "live").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&AirportNode{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("cascade left %d nodes: %v", count, err)
+	}
+}
