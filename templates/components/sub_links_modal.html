@@ -119,15 +119,15 @@
 
     .sub-name-input {
         width: 100%;
-        padding: 12px;
+        padding: 10px 12px;
         border: 1px solid #d1d1d6;
-        border-radius: 8px;
-        font-size: 14px;
+        border-radius: 10px;
+        font-size: 13.5px;
         color: #1d1d1f;
         outline: none;
         transition: border 0.2s;
         background: #fafbfc;
-        margin-bottom: 30px;
+        margin-bottom: 18px;
         font-weight: 500;
         box-sizing: border-box;
     }
@@ -138,6 +138,18 @@
         box-shadow: 0 0 0 2px rgba(0, 122, 255, 0.1);
     }
 
+    /* 客户端列表容器（类似 Sub-Store / 多客户端下拉列表风格） */
+    .sub-client-list {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 6px;
+        border: 1px solid #e8e9ee;
+        border-radius: 14px;
+        background: #fafbfd;
+        margin-bottom: 14px;
+    }
+
     /* 格式选择卡片 */
     .format-wrapper {
         display: flex;
@@ -145,82 +157,181 @@
     }
 
     .sub-format-card {
-        border: 1px solid #e5e5ea;
+        border: 1px solid transparent;
         border-radius: 10px;
-        background: #fff;
-        margin-bottom: 12px;
-        padding: 12px 16px;
+        background: transparent;
+        margin-bottom: 0;
+        padding: 8px 11px;
         user-select: none;
         cursor: pointer;
-        transition: all 0.2s;
+        transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
         display: flex;
         align-items: center;
         justify-content: space-between;
+        gap: 10px;
+        min-width: 0;
+    }
+
+    #wrap_nodes .sub-format-card {
+        border: 1px solid #e5e5ea;
+        background: #fff;
+        padding: 11px 14px;
     }
 
     .sub-format-card:hover {
-        border-color: rgba(0, 122, 255, 0.36);
+        border-color: rgba(0, 122, 255, 0.22);
         background: #ffffff;
-        box-shadow:
-            0 0 0 3px rgba(0, 122, 255, 0.09),
-            0 4px 12px rgba(0, 122, 255, 0.05);
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
     }
 
     .sub-format-card:active {
-        transform: scale(0.985);
+        transform: scale(0.99);
     }
 
     .sub-format-card.active {
-        border-color: #007aff;
-        background: #f0f7ff;
-        box-shadow:
-            0 0 0 3px rgba(0, 122, 255, 0.12),
-            0 2px 10px rgba(0, 122, 255, 0.08);
+        border-color: rgba(0, 122, 255, 0.35);
+        background: #eef6ff;
+        box-shadow: 0 1px 6px rgba(0, 122, 255, 0.08);
+    }
+
+    .sub-format-lead {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+        flex: 1;
+    }
+
+    .sub-client-icon {
+        width: 26px;
+        height: 26px;
+        border-radius: 8px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        background: #ffffff;
+        border: 1px solid rgba(15, 23, 42, 0.06);
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+
+    .sub-format-card.active .sub-client-icon {
+        border-color: rgba(0, 122, 255, 0.2);
     }
 
     .sub-format-info {
         display: flex;
         flex-direction: column;
-        gap: 4px;
+        gap: 2px;
+        min-width: 0;
+        flex: 1;
     }
 
     .sub-format-name {
-        font-size: 14px;
+        font-size: 13.5px;
         font-weight: 600;
-        color: #333;
-        transition: color 0.2s;
+        color: #1d1d1f;
+        transition: color 0.16s;
         display: flex;
         align-items: center;
         gap: 6px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .sub-format-tag {
+        font-size: 10px;
+        font-weight: 700;
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: #e8f2ff;
+        color: #0066d6;
+        flex-shrink: 0;
     }
 
     .sub-format-card.active .sub-format-name {
-        color: #007aff;
+        color: #0066d6;
     }
 
     .sub-format-desc {
-        font-size: 12px;
-        color: #888;
-        transition: color 0.2s;
+        font-size: 11.5px;
+        color: #7c828d;
+        transition: color 0.16s;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 
     .sub-format-card.active .sub-format-desc {
-        color: #5a9df8;
+        color: #4b83d8;
     }
 
     .sub-expand-indicator {
-        color: #ccc;
-        transition: all 0.2s;
+        color: #c7cbd4;
+        transition: color 0.16s;
         display: flex;
         align-items: center;
+        flex-shrink: 0;
     }
 
-    .sub-format-card:hover .sub-expand-indicator {
-        color: #007aff;
-    }
-
+    .sub-format-card:hover .sub-expand-indicator,
     .sub-format-card.active .sub-expand-indicator {
         color: #007aff;
+    }
+
+    /* Surge 模式切换胶囊 */
+    .sub-mode-switch {
+        display: inline-flex;
+        gap: 4px;
+        padding: 4px;
+        border-radius: 10px;
+        background: #f2f4f8;
+        border: 1px solid rgba(15, 23, 42, 0.05);
+        margin-bottom: 14px;
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+
+    .sub-mode-btn {
+        border: none;
+        background: transparent;
+        color: #5b6270;
+        font-size: 12px;
+        font-weight: 600;
+        padding: 6px 12px;
+        border-radius: 7px;
+        cursor: pointer;
+        transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+        white-space: nowrap;
+    }
+
+    .sub-mode-btn.active {
+        background: #ffffff;
+        color: #0066d6;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+    }
+
+    .sub-compat-note {
+        font-size: 11.5px;
+        line-height: 1.45;
+        color: #6b5316;
+        background: #fffbeb;
+        border: 1px solid #fde68a;
+        border-radius: 9px;
+        padding: 8px 11px;
+        margin-bottom: 14px;
+    }
+
+    .sub-right-title-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 8px;
+    }
+
+    .sub-right-title-row .sub-right-title {
+        margin-bottom: 0;
     }
 
     /* ================= 右侧详情面板 ================= */
@@ -637,8 +748,9 @@
             width: 100%;
             height: auto;
             border-right: none;
-            padding: 20px;
+            padding: 16px;
             overflow: visible;
+            box-sizing: border-box;
         }
 
         .sub-format-card.active {
@@ -651,13 +763,33 @@
         .sub-right-col {
             width: 100%;
             height: auto;
-            padding: 15px;
+            padding: 14px;
             border: 1px solid #007aff;
             border-top: none;
             border-bottom-left-radius: 10px;
             border-bottom-right-radius: 10px;
             background: #f0f7ff;
-            margin-bottom: 12px;
+            margin-bottom: 8px;
+            box-sizing: border-box;
+        }
+
+        .sub-mode-switch {
+            display: flex;
+            flex-wrap: wrap;
+            width: 100%;
+        }
+
+        .sub-mode-btn {
+            flex: 1 1 110px;
+            text-align: center;
+            padding: 6px 8px;
+            font-size: 11.5px;
+            white-space: normal;
+            line-height: 1.3;
+        }
+
+        .sub-nodes-banner {
+            flex-wrap: wrap;
         }
 
         .sub-right-header {
@@ -668,6 +800,12 @@
 
         .sub-actions-grid.has-import {
             grid-template-columns: 1fr 1fr;
+        }
+    }
+
+    @media (max-width: 400px) {
+        .sub-actions-grid.has-import {
+            grid-template-columns: 1fr;
         }
     }
 </style>
@@ -692,42 +830,153 @@
                 <input type="text" id="inputSubName" class="sub-name-input" placeholder="例如：我的私人节点池"
                     oninput="saveCustomSubNameDebounced()">
 
-                <label class="sub-section-label">📌 选择订阅格式</label>
+                <label class="sub-section-label">📌 选择客户端与订阅格式</label>
 
-                <div class="format-wrapper" id="wrap_clash">
-                    <div class="sub-format-card" onclick="selectSubFormat('clash', this)">
-                        <div class="sub-format-info">
-                            <div class="sub-format-name">😼 Clash Meta</div>
-                            <div class="sub-format-desc">推荐！有强大的分流能力</div>
+                <div class="sub-client-list" id="subClientList">
+                    <div class="format-wrapper" id="wrap_clash">
+                        <div class="sub-format-card" data-format="clash" onclick="selectSubFormat('clash', this)">
+                            <div class="sub-format-lead">
+                                <span class="sub-client-icon" style="color:#1e293b;">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M5 4l3.5 3.5a7.5 7.5 0 0 1 7 0L19 4v6.5a7 7 0 0 1-14 0V4zm4.5 7.5a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2zm5 0a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"/></svg>
+                                </span>
+                                <div class="sub-format-info">
+                                    <div class="sub-format-name">Clash Meta <span class="sub-format-tag">推荐</span></div>
+                                    <div class="sub-format-desc">完整分流配置 · Verge / OpenClash</div>
+                                </div>
+                            </div>
+                            <div class="sub-expand-indicator"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"></polyline></svg></div>
                         </div>
-                        <div class="sub-expand-indicator"><svg viewBox="0 0 24 24" width="18" height="18" fill="none"
-                                stroke="currentColor" stroke-width="2">
-                                <polyline points="9 18 15 12 9 6"></polyline>
-                            </svg></div>
+                    </div>
+
+                    <div class="format-wrapper" id="wrap_stash">
+                        <div class="sub-format-card" data-format="stash" onclick="selectSubFormat('stash', this)">
+                            <div class="sub-format-lead">
+                                <span class="sub-client-icon" style="color:#0284c7;">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="12" cy="8.5" r="4"/><circle cx="8.5" cy="14.5" r="4"/><circle cx="15.5" cy="14.5" r="4"/></svg>
+                                </span>
+                                <div class="sub-format-info">
+                                    <div class="sub-format-name">Stash</div>
+                                    <div class="sub-format-desc">iOS / macOS · Clash 配置一键导入</div>
+                                </div>
+                            </div>
+                            <div class="sub-expand-indicator"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"></polyline></svg></div>
+                        </div>
+                    </div>
+
+                    <div class="format-wrapper" id="wrap_v2ray">
+                        <div class="sub-format-card" data-format="v2ray" onclick="selectSubFormat('v2ray', this)">
+                            <div class="sub-format-lead">
+                                <span class="sub-client-icon" style="color:#6366f1;">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/></svg>
+                                </span>
+                                <div class="sub-format-info">
+                                    <div class="sub-format-name">Shadowrocket / V2Ray</div>
+                                    <div class="sub-format-desc">小火箭 · v2rayN · Base64 通用</div>
+                                </div>
+                            </div>
+                            <div class="sub-expand-indicator"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"></polyline></svg></div>
+                        </div>
+                    </div>
+
+                    <div class="format-wrapper" id="wrap_surge">
+                        <div class="sub-format-card" data-format="surge" onclick="selectSubFormat('surge', this)">
+                            <div class="sub-format-lead">
+                                <span class="sub-client-icon" style="color:#4f46e5;">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="5" y1="14" x2="5" y2="10"/><line x1="9.5" y1="18" x2="9.5" y2="6"/><line x1="14.5" y1="16" x2="14.5" y2="8"/><line x1="19" y1="13" x2="19" y2="9"/></svg>
+                                </span>
+                                <div class="sub-format-info">
+                                    <div class="sub-format-name">Surge / Surge Mac</div>
+                                    <div class="sub-format-desc">托管 .conf 配置 &amp; policy-path 节点列表</div>
+                                </div>
+                            </div>
+                            <div class="sub-expand-indicator"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"></polyline></svg></div>
+                        </div>
+                    </div>
+
+                    <div class="format-wrapper" id="wrap_surfboard">
+                        <div class="sub-format-card" data-format="surfboard" onclick="selectSubFormat('surfboard', this)">
+                            <div class="sub-format-lead">
+                                <span class="sub-client-icon" style="color:#111827;">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 17 11 12 6 7"/><polyline points="13 17 18 12 13 7"/></svg>
+                                </span>
+                                <div class="sub-format-info">
+                                    <div class="sub-format-name">Surfboard</div>
+                                    <div class="sub-format-desc">Android · Surge 兼容托管配置</div>
+                                </div>
+                            </div>
+                            <div class="sub-expand-indicator"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"></polyline></svg></div>
+                        </div>
+                    </div>
+
+                    <div class="format-wrapper" id="wrap_loon">
+                        <div class="sub-format-card" data-format="loon" onclick="selectSubFormat('loon', this)">
+                            <div class="sub-format-lead">
+                                <span class="sub-client-icon" style="color:#7c3aed;">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a6.5 6.5 0 0 0-6.5 6.5c0 4.2 3.8 7.5 6.5 9.5 2.7-2 6.5-5.3 6.5-9.5A6.5 6.5 0 0 0 12 3zm0 16.8l-1.5 1.7h3L12 19.8z"/></svg>
+                                </span>
+                                <div class="sub-format-info">
+                                    <div class="sub-format-name">Loon</div>
+                                    <div class="sub-format-desc">iOS · 原生节点列表（支持 REALITY）</div>
+                                </div>
+                            </div>
+                            <div class="sub-expand-indicator"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"></polyline></svg></div>
+                        </div>
+                    </div>
+
+                    <div class="format-wrapper" id="wrap_qx">
+                        <div class="sub-format-card" data-format="qx" onclick="selectSubFormat('qx', this)">
+                            <div class="sub-format-lead">
+                                <span class="sub-client-icon" style="color:#2563eb;">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 3 21 19 12 15 3 19 12 3"/></svg>
+                                </span>
+                                <div class="sub-format-info">
+                                    <div class="sub-format-name">Quantumult X</div>
+                                    <div class="sub-format-desc">iOS · 远程服务器节点订阅</div>
+                                </div>
+                            </div>
+                            <div class="sub-expand-indicator"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"></polyline></svg></div>
+                        </div>
+                    </div>
+
+                    <div class="format-wrapper" id="wrap_egern">
+                        <div class="sub-format-card" data-format="egern" onclick="selectSubFormat('egern', this)">
+                            <div class="sub-format-lead">
+                                <span class="sub-client-icon" style="color:#0ea5e9;">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M2 15c4-6 10-8 20-8-3 4-5 8-12 9 2 1.5 3.5 3 3.5 5-3-1-6-2.5-8-4.5"/></svg>
+                                </span>
+                                <div class="sub-format-info">
+                                    <div class="sub-format-name">Egern</div>
+                                    <div class="sub-format-desc">iOS · Clash 兼容一键导入</div>
+                                </div>
+                            </div>
+                            <div class="sub-expand-indicator"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"></polyline></svg></div>
+                        </div>
+                    </div>
+
+                    <div class="format-wrapper" id="wrap_singbox">
+                        <div class="sub-format-card" data-format="singbox" onclick="selectSubFormat('singbox', this)">
+                            <div class="sub-format-lead">
+                                <span class="sub-client-icon" style="color:#475569;">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+                                </span>
+                                <div class="sub-format-info">
+                                    <div class="sub-format-name">sing-box</div>
+                                    <div class="sub-format-desc">全平台 JSON 配置（全协议支持）</div>
+                                </div>
+                            </div>
+                            <div class="sub-expand-indicator"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"></polyline></svg></div>
+                        </div>
                     </div>
                 </div>
 
-                <div class="format-wrapper" id="wrap_v2ray">
-                    <div class="sub-format-card" onclick="selectSubFormat('v2ray', this)">
-                        <div class="sub-format-info">
-                            <div class="sub-format-name">🌐 V2Ray / Base64</div>
-                            <div class="sub-format-desc">小火箭等通用订阅 · 默认隐藏落地</div>
-                        </div>
-                        <div class="sub-expand-indicator"><svg viewBox="0 0 24 24" width="18" height="18" fill="none"
-                                stroke="currentColor" stroke-width="2">
-                                <polyline points="9 18 15 12 9 6"></polyline>
-                            </svg></div>
-                    </div>
-                </div>
-
-                <label class="sub-section-label" style="margin-top: 18px;">🎛️ 导出节点控制</label>
+                <label class="sub-section-label" style="margin-top: 14px;">🎛️ 导出节点控制</label>
                 <div class="format-wrapper" id="wrap_nodes">
-                    <div class="sub-format-card" onclick="selectSubFormat('nodes', this)">
+                    <div class="sub-format-card" data-format="nodes" onclick="selectSubFormat('nodes', this)">
                         <div class="sub-format-info">
                             <div class="sub-format-name">📋 订阅节点与名称</div>
                             <div class="sub-format-desc" id="subNodesCardSummary">勾选导出节点、随时修改节点名</div>
                         </div>
-                        <div class="sub-expand-indicator"><svg viewBox="0 0 24 24" width="18" height="18" fill="none"
+                        <div class="sub-expand-indicator"><svg viewBox="0 0 24 24" width="16" height="16" fill="none"
                                 stroke="currentColor" stroke-width="2">
                                 <polyline points="9 18 15 12 9 6"></polyline>
                             </svg></div>
@@ -763,12 +1012,32 @@
     let currentBaseUrl = '';
     let currentToken = '';
     let currentFormatKey = null;
+    let currentSurgeMode = 'config'; // 'config' | 'list'
     let subNodesState = {
         loaded: false,
         v2rayIncludeLanding: false,
         nodeOverrides: {},
         nodes: []
     };
+
+    function encodeSubBase64UTF8(str) {
+        try {
+            const bytes = new TextEncoder().encode(str);
+            let binary = '';
+            bytes.forEach((b) => { binary += String.fromCharCode(b); });
+            return btoa(binary);
+        } catch (e) {
+            return btoa(unescape(encodeURIComponent(str)));
+        }
+    }
+
+    function setSurgeSubMode(mode) {
+        currentSurgeMode = mode === 'list' ? 'list' : 'config';
+        if (currentFormatKey === 'surge') {
+            renderRightPanel('surge');
+            setTimeout(resizeSubLinkTextarea, 10);
+        }
+    }
 
     function escapeSubHtml(str) {
         return String(str || '')
@@ -830,7 +1099,7 @@
                 subNodesState.nodeOverrides = json.data.node_overrides || {};
                 subNodesState.nodes = Array.isArray(json.data.nodes) ? json.data.nodes : [];
                 updateSubNodesSummary();
-                if (currentFormatKey === 'nodes' || currentFormatKey === 'v2ray') {
+                if (currentFormatKey && currentFormatKey !== 'clash' && currentFormatKey !== 'stash' && currentFormatKey !== 'egern') {
                     renderRightPanel(currentFormatKey);
                 }
             }
@@ -955,17 +1224,88 @@
         if (card) selectSubFormat('nodes', card);
     }
 
-    // 预定义的链接与展示文案数据
+    // 预定义的客户端订阅链接、展示文案与一键导入协议
     const subFormatData = {
         clash: {
-            title: "😼 Clash Meta 订阅",
-            desc: "推荐使用 <b>Clash Verge Rev</b> 或 <b>OpenClash</b>。<br>已激活 WG 的入口节点自动附加 <b>WG</b> 标识，WG 落地内部 SS 自动隐藏。",
-            getLink: () => `${currentBaseUrl}/sub/clash?token=${currentToken}`
+            title: "Clash Meta 订阅",
+            desc: "推荐使用 <b>Clash Verge Rev</b>、<b>Mihomo Party</b> 或 <b>OpenClash</b>。<br>已激活 WG 的入口节点自动附加 <b>WG</b> 标识，WG 落地内部 SS 自动隐藏。",
+            getLink: () => `${currentBaseUrl}/sub/clash?token=${currentToken}`,
+            importLabel: "导入 Clash",
+            getImportUrl: (link, subName) => `clash://install-config?url=${encodeURIComponent(link)}&name=${encodeURIComponent(subName)}`
+        },
+        stash: {
+            title: "Stash 订阅",
+            desc: "适用于 iOS / macOS <b>Stash</b>，原生兼容 Clash Meta 完整分流配置与策略组。",
+            getLink: () => `${currentBaseUrl}/sub/clash?token=${currentToken}`,
+            importLabel: "导入 Stash",
+            getImportUrl: (link, subName) => `stash://install-config?url=${encodeURIComponent(link)}&name=${encodeURIComponent(subName)}`
         },
         v2ray: {
-            title: "🌐 V2Ray / 通用 Base64",
+            title: "Shadowrocket / V2Ray 订阅",
             desc: "适用于 <b>Shadowrocket（小火箭）</b>、<b>v2rayN</b>、<b>v2rayNG</b>。<br>默认自动隐藏落地节点，可在左侧「订阅节点与名称」自由勾选。",
-            getLink: () => `${currentBaseUrl}/sub/v2ray?token=${currentToken}`
+            showNodesBanner: true,
+            getLink: () => `${currentBaseUrl}/sub/v2ray?token=${currentToken}`,
+            importLabel: "导入小火箭",
+            getImportUrl: (link, subName) => `shadowrocket://add/sub://${encodeSubBase64UTF8(link)}?remark=${encodeURIComponent(subName)}`
+        },
+        surge: {
+            title: "Surge / Surge Mac 订阅",
+            desc: "支持一键导入完整 <code>#!MANAGED-CONFIG</code> 托管配置，或切换为纯节点列表供已有配置的 <code>policy-path</code> 引用。",
+            showNodesBanner: true,
+            compatNote: "协议提示：Surge 原生支持 SS、Trojan、VMess、Hysteria2、TUIC，暂不支持 VLESS REALITY（导出时会自动跳过）。",
+            getLink: () => currentSurgeMode === 'list'
+                ? `${currentBaseUrl}/sub/surge/list?token=${currentToken}`
+                : `${currentBaseUrl}/sub/surge?token=${currentToken}`,
+            importLabel: () => currentSurgeMode === 'list' ? "" : "导入 Surge",
+            getImportUrl: (link) => currentSurgeMode === 'list'
+                ? ""
+                : `surge:///install-config?url=${encodeURIComponent(link)}`
+        },
+        surfboard: {
+            title: "Surfboard 订阅",
+            desc: "适用于 Android <b>Surfboard</b>，采用 Surge 兼容托管配置格式，自动同步分流规则与代理组。",
+            showNodesBanner: true,
+            compatNote: "协议提示：Surfboard 支持 SS、Trojan、VMess、Hysteria2，暂不支持 VLESS REALITY / TUIC（导出时会自动跳过）。",
+            getLink: () => `${currentBaseUrl}/sub/surge?token=${currentToken}&target=surfboard`,
+            importLabel: "导入 Surfboard",
+            getImportUrl: (link) => `surfboard:///install-config?url=${encodeURIComponent(link)}`
+        },
+        loon: {
+            title: "Loon 节点列表订阅",
+            desc: "适用于 iOS <b>Loon</b>，原生输出 Loon 远程节点列表格式，完整支持 <b>VLESS REALITY</b>、SS、Trojan、VMess、Hysteria2、TUIC。",
+            showNodesBanner: true,
+            getLink: () => `${currentBaseUrl}/sub/loon?token=${currentToken}`,
+            importLabel: "导入 Loon",
+            getImportUrl: (link) => `loon://import?nodelist=${encodeURIComponent(link)}`
+        },
+        qx: {
+            title: "Quantumult X 订阅",
+            desc: "适用于 iOS <b>Quantumult X</b>，原生输出 <code>[server_remote]</code> 节点列表格式，支持一键添加远程节点资源。",
+            showNodesBanner: true,
+            compatNote: "协议提示：Quantumult X 原生支持 SS、Trojan、VMess、VLESS(WS/TLS)，暂不支持 REALITY / Hysteria2 / TUIC（导出时会自动跳过）。",
+            getLink: () => `${currentBaseUrl}/sub/qx?token=${currentToken}`,
+            importLabel: "导入圈 X",
+            getImportUrl: (link, subName) => {
+                const payload = JSON.stringify({
+                    server_remote: [`${link}, tag=${subName}, update-interval=86400, opt-parser=false, enabled=true`]
+                });
+                return `quantumult-x:///update-configuration?remote-resource=${encodeURIComponent(payload)}`;
+            }
+        },
+        egern: {
+            title: "Egern 订阅",
+            desc: "适用于 iOS <b>Egern</b>，原生兼容 Clash Meta YAML 完整分流配置与代理组。",
+            getLink: () => `${currentBaseUrl}/sub/clash?token=${currentToken}`,
+            importLabel: "导入 Egern",
+            getImportUrl: (link, subName) => `egern:/subscriptions/new?name=${encodeURIComponent(subName)}&url=${encodeURIComponent(link)}`
+        },
+        singbox: {
+            title: "sing-box 订阅",
+            desc: "适用于全平台 <b>sing-box</b>（SFA / SFI / SFM），标准 JSON 配置，完整支持 <b>VLESS REALITY</b>、AnyTLS、Hysteria2、TUIC 等全协议。",
+            showNodesBanner: true,
+            getLink: () => `${currentBaseUrl}/sub/singbox?token=${currentToken}`,
+            importLabel: "导入 sing-box",
+            getImportUrl: (link, subName) => `sing-box://import-remote-profile?url=${encodeURIComponent(link)}#${encodeURIComponent(subName)}`
         }
     };
 
@@ -1049,27 +1389,37 @@
         }
 
         const data = subFormatData[formatKey];
+        if (!data) return;
         const link = data.getLink();
         const subName = document.getElementById('inputSubName').value.trim() || 'WireArc';
 
+        const importLabel = typeof data.importLabel === 'function' ? data.importLabel() : (data.importLabel || '');
+        const importUrl = typeof data.getImportUrl === 'function' ? data.getImportUrl(link, subName) : '';
         let importBtnHtml = '';
-        // 默认不加 has-import 类，这样只有复制按钮时会独占一行撑满
         let gridClass = 'sub-actions-grid';
 
-        if (formatKey === 'clash') {
-            // 只有 Clash 模式下，加上 has-import 变成左右两列，并生成导入按钮
+        if (importLabel && importUrl) {
             gridClass = 'sub-actions-grid has-import';
-            const clashUrl = `clash://install-config?url=${encodeURIComponent(link)}&name=${encodeURIComponent(subName)}`;
             importBtnHtml = `
-                <a href="${clashUrl}" class="btn-sub-action btn-import">
+                <a href="${escapeSubHtml(importUrl)}" class="btn-sub-action btn-import" id="btnImportSubClient">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-                    导入 Clash
+                    ${escapeSubHtml(importLabel)}
                 </a>
             `;
         }
 
+        let surgeSwitchHtml = '';
+        if (formatKey === 'surge') {
+            surgeSwitchHtml = `
+                <div class="sub-mode-switch" role="tablist" aria-label="Surge 导出模式">
+                    <button type="button" class="sub-mode-btn ${currentSurgeMode === 'config' ? 'active' : ''}" onclick="setSurgeSubMode('config')">完整配置（一键导入）</button>
+                    <button type="button" class="sub-mode-btn ${currentSurgeMode === 'list' ? 'active' : ''}" onclick="setSurgeSubMode('list')">节点列表（policy-path）</button>
+                </div>
+            `;
+        }
+
         let summaryBannerHtml = '';
-        if (formatKey === 'v2ray' && subNodesState.loaded) {
+        if (data.showNodesBanner && subNodesState.loaded) {
             const visibleCount = subNodesState.nodes.filter(n => computeSubNodeEffectiveVisible(n) && !n.landing_ss_protected).length;
             const landingHint = subNodesState.v2rayIncludeLanding ? '已开启导出落地' : '落地节点默认隐藏';
             summaryBannerHtml = `
@@ -1080,17 +1430,29 @@
             `;
         }
 
+        const compatNoteHtml = data.compatNote
+            ? `<div class="sub-compat-note">${escapeSubHtml(data.compatNote)}</div>`
+            : '';
+
+        const activeIcon = document.querySelector(`#wrap_${formatKey} .sub-client-icon`);
+        const titleIconHtml = activeIcon ? activeIcon.outerHTML : '';
+
         contentDiv.innerHTML = `
             <div class="sub-right-header">
-                <div class="sub-right-title">${data.title}</div>
+                <div class="sub-right-title-row">
+                    ${titleIconHtml}
+                    <div class="sub-right-title">${data.title}</div>
+                </div>
                 <div class="sub-right-desc">${data.desc}</div>
             </div>
+            ${surgeSwitchHtml}
             ${summaryBannerHtml}
+            ${compatNoteHtml}
             <div class="qr-wrapper">
                 <div class="qr-box" id="qrCodeContainer"></div>
             </div>
 
-            <textarea class="sub-link-textarea" id="currentSubLinkText" readonly onclick="this.select()">${link}</textarea>
+            <textarea class="sub-link-textarea" id="currentSubLinkText" readonly onclick="this.select()">${escapeSubHtml(link)}</textarea>
             
             <div class="${gridClass}">
                 <button class="btn-sub-action btn-copy" id="btnCopySubLink" onclick="copyCurrentSubLink()">

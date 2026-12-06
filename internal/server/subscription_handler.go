@@ -88,6 +88,47 @@ func apiSubClash(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(yamlContent))
 }
 
+func parseIncludeLandingOverride(r *http.Request) *bool {
+	rawInclude := strings.TrimSpace(strings.ToLower(r.URL.Query().Get("include_landing")))
+	switch rawInclude {
+	case "1", "true":
+		v := true
+		return &v
+	case "0", "false":
+		v := false
+		return &v
+	default:
+		return nil
+	}
+}
+
+func loadSubDisplayPrefs() (useFlag bool, subName string) {
+	var flagConfig database.SysConfig
+	database.DB.Where("key = ?", "pref_use_emoji_flag").First(&flagConfig)
+	useFlag = flagConfig.Value != "false"
+
+	var nameConfig database.SysConfig
+	database.DB.Where("key = ?", "sub_custom_name").First(&nameConfig)
+	subName = strings.TrimSpace(nameConfig.Value)
+	if subName == "" {
+		subName = "WireArc"
+	}
+	return useFlag, subName
+}
+
+func writeSubHeaders(w http.ResponseWriter, contentType, subName, filename string) {
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("profile-title", subName)
+	if userinfo := service.GetSubscriptionUserinfo(); userinfo != "" {
+		w.Header().Set("Subscription-Userinfo", userinfo)
+	}
+	if filename == "" {
+		filename = subName
+	}
+	encodedName := url.QueryEscape(filename)
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename*=utf-8''%s`, encodedName))
+}
+
 func apiSubV2ray(w http.ResponseWriter, r *http.Request) {
 	clientIP := getClientIP(r)
 	reqPath := r.URL.Path
@@ -98,20 +139,8 @@ func apiSubV2ray(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var flagConfig database.SysConfig
-	database.DB.Where("key = ?", "pref_use_emoji_flag").First(&flagConfig)
-	useFlag := flagConfig.Value != "false"
-
-	var includeLandingOverride *bool
-	if rawInclude := strings.TrimSpace(strings.ToLower(r.URL.Query().Get("include_landing"))); rawInclude != "" {
-		if rawInclude == "1" || rawInclude == "true" {
-			v := true
-			includeLandingOverride = &v
-		} else if rawInclude == "0" || rawInclude == "false" {
-			v := false
-			includeLandingOverride = &v
-		}
-	}
+	useFlag, subName := loadSubDisplayPrefs()
+	includeLandingOverride := parseIncludeLandingOverride(r)
 
 	b64Content, err := service.GenerateV2RaySubBase64WithOptions(useFlag, includeLandingOverride)
 	if err != nil {
@@ -124,25 +153,140 @@ func apiSubV2ray(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var nameConfig database.SysConfig
-	database.DB.Where("key = ?", "sub_custom_name").First(&nameConfig)
-	subName := nameConfig.Value
-	if subName == "" {
-		subName = "WireArc"
-	}
-
 	logger.Log.Info("成功下发 V2Ray Base64 订阅", "ip", clientIP, "path", reqPath)
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("profile-title", subName)
+	writeSubHeaders(w, "text/plain; charset=utf-8", subName, subName)
+	w.Write([]byte(b64Content))
+}
 
-	if userinfo := service.GetSubscriptionUserinfo(); userinfo != "" {
-		w.Header().Set("Subscription-Userinfo", userinfo)
+func apiSubSurge(w http.ResponseWriter, r *http.Request) {
+	serveSurgeSub(w, r, strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("mode")), "list"))
+}
+
+func apiSubSurgeList(w http.ResponseWriter, r *http.Request) {
+	serveSurgeSub(w, r, true)
+}
+
+func serveSurgeSub(w http.ResponseWriter, r *http.Request, listOnly bool) {
+	clientIP := getClientIP(r)
+	reqPath := r.URL.Path
+
+	if !verifySubToken(r) {
+		logger.Log.Warn("Surge 订阅请求: Token 验证失败", "ip", clientIP, "path", reqPath)
+		http.Error(w, "Invalid Token", http.StatusForbidden)
+		return
 	}
 
-	encodedName := url.QueryEscape(subName)
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename*=utf-8''%s`, encodedName))
+	useFlag, subName := loadSubDisplayPrefs()
+	includeLandingOverride := parseIncludeLandingOverride(r)
+	surfboard := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("target")), "surfboard")
+	baseURL := getBaseURL(r)
+	token := r.URL.Query().Get("token")
 
-	w.Write([]byte(b64Content))
+	content, err := service.GenerateSurgeSub(baseURL, token, useFlag, listOnly, surfboard, includeLandingOverride)
+	if err != nil {
+		logger.Log.Error("生成 Surge 订阅失败", "error", err, "ip", clientIP, "path", reqPath)
+		if errors.Is(err, service.ErrSubscriptionVisibilityConfig) {
+			http.Error(w, "订阅显隐配置不可用", http.StatusServiceUnavailable)
+			return
+		}
+		http.Error(w, "订阅生成失败", http.StatusInternalServerError)
+		return
+	}
+
+	filename := subName + ".conf"
+	if listOnly {
+		filename = subName + ".list"
+	}
+	logger.Log.Info("成功下发 Surge 订阅", "ip", clientIP, "path", reqPath, "list_only", listOnly, "surfboard", surfboard)
+	writeSubHeaders(w, "text/plain; charset=utf-8", subName, filename)
+	w.Write([]byte(content))
+}
+
+func apiSubSingbox(w http.ResponseWriter, r *http.Request) {
+	clientIP := getClientIP(r)
+	reqPath := r.URL.Path
+
+	if !verifySubToken(r) {
+		logger.Log.Warn("sing-box 订阅请求: Token 验证失败", "ip", clientIP, "path", reqPath)
+		http.Error(w, "Invalid Token", http.StatusForbidden)
+		return
+	}
+
+	useFlag, subName := loadSubDisplayPrefs()
+	includeLandingOverride := parseIncludeLandingOverride(r)
+
+	content, err := service.GenerateSingboxSub(useFlag, includeLandingOverride)
+	if err != nil {
+		logger.Log.Error("生成 sing-box 订阅失败", "error", err, "ip", clientIP, "path", reqPath)
+		if errors.Is(err, service.ErrSubscriptionVisibilityConfig) {
+			http.Error(w, "订阅显隐配置不可用", http.StatusServiceUnavailable)
+			return
+		}
+		http.Error(w, "订阅生成失败", http.StatusInternalServerError)
+		return
+	}
+
+	logger.Log.Info("成功下发 sing-box 订阅", "ip", clientIP, "path", reqPath)
+	writeSubHeaders(w, "application/json; charset=utf-8", subName, subName+".json")
+	w.Write([]byte(content))
+}
+
+func apiSubLoon(w http.ResponseWriter, r *http.Request) {
+	clientIP := getClientIP(r)
+	reqPath := r.URL.Path
+
+	if !verifySubToken(r) {
+		logger.Log.Warn("Loon 订阅请求: Token 验证失败", "ip", clientIP, "path", reqPath)
+		http.Error(w, "Invalid Token", http.StatusForbidden)
+		return
+	}
+
+	useFlag, subName := loadSubDisplayPrefs()
+	includeLandingOverride := parseIncludeLandingOverride(r)
+
+	content, err := service.GenerateLoonSub(useFlag, includeLandingOverride)
+	if err != nil {
+		logger.Log.Error("生成 Loon 订阅失败", "error", err, "ip", clientIP, "path", reqPath)
+		if errors.Is(err, service.ErrSubscriptionVisibilityConfig) {
+			http.Error(w, "订阅显隐配置不可用", http.StatusServiceUnavailable)
+			return
+		}
+		http.Error(w, "订阅生成失败", http.StatusInternalServerError)
+		return
+	}
+
+	logger.Log.Info("成功下发 Loon 订阅", "ip", clientIP, "path", reqPath)
+	writeSubHeaders(w, "text/plain; charset=utf-8", subName, subName+".list")
+	w.Write([]byte(content))
+}
+
+func apiSubQX(w http.ResponseWriter, r *http.Request) {
+	clientIP := getClientIP(r)
+	reqPath := r.URL.Path
+
+	if !verifySubToken(r) {
+		logger.Log.Warn("Quantumult X 订阅请求: Token 验证失败", "ip", clientIP, "path", reqPath)
+		http.Error(w, "Invalid Token", http.StatusForbidden)
+		return
+	}
+
+	useFlag, subName := loadSubDisplayPrefs()
+	includeLandingOverride := parseIncludeLandingOverride(r)
+
+	content, err := service.GenerateQXSub(useFlag, includeLandingOverride)
+	if err != nil {
+		logger.Log.Error("生成 Quantumult X 订阅失败", "error", err, "ip", clientIP, "path", reqPath)
+		if errors.Is(err, service.ErrSubscriptionVisibilityConfig) {
+			http.Error(w, "订阅显隐配置不可用", http.StatusServiceUnavailable)
+			return
+		}
+		http.Error(w, "订阅生成失败", http.StatusInternalServerError)
+		return
+	}
+
+	logger.Log.Info("成功下发 Quantumult X 订阅", "ip", clientIP, "path", reqPath)
+	writeSubHeaders(w, "text/plain; charset=utf-8", subName, subName+".txt")
+	w.Write([]byte(content))
 }
 
 func apiSubRaw(w http.ResponseWriter, r *http.Request) {

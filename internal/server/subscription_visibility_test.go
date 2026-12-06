@@ -276,6 +276,11 @@ func TestSubscriptionVisibilityCorruptJSONReturns503WithoutLeakingLinks(t *testi
 	assert503NoLinks("Clash raw direct", apiSubRaw, "/sub/raw/1?token=test-sub-token")
 	assert503NoLinks("Clash raw landing", apiSubRaw, "/sub/raw/2?token=test-sub-token")
 	assert503NoLinks("V2Ray sub", apiSubV2ray, "/sub/v2ray?token=test-sub-token")
+	assert503NoLinks("Surge sub", apiSubSurge, "/sub/surge?token=test-sub-token")
+	assert503NoLinks("Surge list", apiSubSurgeList, "/sub/surge/list?token=test-sub-token")
+	assert503NoLinks("sing-box sub", apiSubSingbox, "/sub/singbox?token=test-sub-token")
+	assert503NoLinks("Loon sub", apiSubLoon, "/sub/loon?token=test-sub-token")
+	assert503NoLinks("QX sub", apiSubQX, "/sub/qx?token=test-sub-token")
 	assert503NoLinks("Admin sub nodes", apiGetSubNodes, "/api/sub/nodes")
 }
 
@@ -315,6 +320,11 @@ func TestSubscriptionVisibilityDBReadErrorReturns503WithoutLeakingLinks(t *testi
 		{name: "Clash raw direct", handler: apiSubRaw, path: "/sub/raw/1?token=test-sub-token"},
 		{name: "Clash raw landing", handler: apiSubRaw, path: "/sub/raw/2?token=test-sub-token"},
 		{name: "V2Ray sub", handler: apiSubV2ray, path: "/sub/v2ray?token=test-sub-token"},
+		{name: "Surge sub", handler: apiSubSurge, path: "/sub/surge?token=test-sub-token"},
+		{name: "Surge list", handler: apiSubSurgeList, path: "/sub/surge/list?token=test-sub-token"},
+		{name: "sing-box sub", handler: apiSubSingbox, path: "/sub/singbox?token=test-sub-token"},
+		{name: "Loon sub", handler: apiSubLoon, path: "/sub/loon?token=test-sub-token"},
+		{name: "QX sub", handler: apiSubQX, path: "/sub/qx?token=test-sub-token"},
 		{name: "Admin sub nodes", handler: apiGetSubNodes, path: "/api/sub/nodes"},
 	} {
 		req := httptest.NewRequest(http.MethodGet, tc.path, nil)

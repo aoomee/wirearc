@@ -49,6 +49,7 @@ jobs:
           node tests/password-ui.cjs
           node tests/settings-ui.cjs
           node tests/port-forward-ui.cjs
+          node tests/sub-links-ui.cjs
       - run: bash -n scripts/smoke-docker.sh
 
   docker:
