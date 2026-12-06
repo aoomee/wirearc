@@ -140,21 +140,10 @@ func ResolveTrafficResetAtOnRuleChange(mode string, resetDay int, now time.Time)
 			return nil
 		}
 
-		targetDay := resetDay
-		if targetDay > lastDayOfMonth(now) {
-			targetDay = lastDayOfMonth(now)
+		boundary := latestFixedResetBoundary(now, resetDay)
+		if boundary.Month() != now.Month() {
+			return &boundary
 		}
-		if now.Day() < targetDay {
-			firstOfMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
-			prevMonth := firstOfMonth.AddDate(0, -1, 0)
-			prevTargetDay := resetDay
-			if prevTargetDay > lastDayOfMonth(prevMonth) {
-				prevTargetDay = lastDayOfMonth(prevMonth)
-			}
-			resetAt := time.Date(prevMonth.Year(), prevMonth.Month(), prevTargetDay, 0, 0, 0, 0, now.Location())
-			return &resetAt
-		}
-
 		resetAt := dayStartLocal(now)
 		return &resetAt
 	default:
@@ -241,16 +230,16 @@ func shouldResetNodeTrafficNow(mode string, resetDay int, intervalDays int, last
 		if resetDay <= 0 {
 			return false
 		}
-		targetDay := resetDay
-		lastDay := lastDayOfMonth(now)
-		if targetDay > lastDay {
-			targetDay = lastDay
+		boundary := latestFixedResetBoundary(now, resetDay)
+		if lastResetAt != nil && !lastResetAt.IsZero() {
+			return lastResetAt.Before(boundary)
 		}
-		// If scheduler was down on target day, allow catch-up later in the same month.
-		if now.Day() < targetDay {
-			return false
+		// A legacy node without a reset timestamp is eligible only for a
+		// boundary after its creation, when the creation time is known.
+		if !createdAt.IsZero() {
+			return createdAt.Before(boundary)
 		}
-		return !wasResetInCurrentFixedDayCycle(lastResetAt, now, targetDay)
+		return boundary.Month() == now.Month()
 	case TrafficResetModeIntervalDays:
 		intervalDays = NormalizeTrafficResetIntervalDays(intervalDays)
 
@@ -303,12 +292,12 @@ func wasResetInSameMonth(lastResetAt *time.Time, now time.Time) bool {
 	return last.Year() == now.Year() && last.Month() == now.Month()
 }
 
-func wasResetInCurrentFixedDayCycle(lastResetAt *time.Time, now time.Time, targetDay int) bool {
-	if !wasResetInSameMonth(lastResetAt, now) {
-		return false
+func latestFixedResetBoundary(now time.Time, resetDay int) time.Time {
+	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+	if now.Day() < min(resetDay, lastDayOfMonth(month)) {
+		month = month.AddDate(0, -1, 0)
 	}
-	last := lastResetAt.In(now.Location())
-	return last.Day() >= targetDay
+	return month.AddDate(0, 0, min(resetDay, lastDayOfMonth(month))-1)
 }
 
 func lastDayOfMonth(t time.Time) int {

@@ -144,23 +144,15 @@ func detectLinkNodeName(link string) string {
 
 // logLinkParseSkip 统一记录链接转换失败日志，便于定位订阅生成时被忽略的节点
 func logLinkParseSkip(reason string, link string) {
-	trimmed := strings.TrimSpace(link)
-	nodeName := detectLinkNodeName(trimmed)
-	if trimmed == "" {
-		logger.Log.Warn("链接转换失败，已跳过", "reason", reason, "protocol", "unknown", "node_name", nodeName, "link", "<empty>")
+	if logger.Log == nil {
 		return
 	}
-
-	if len(trimmed) > 256 {
-		trimmed = trimmed[:256] + "..."
-	}
-
+	trimmed := strings.TrimSpace(link)
 	proto := "unknown"
-	if idx := strings.Index(trimmed, "://"); idx > 0 {
-		proto = strings.ToLower(trimmed[:idx])
+	if u, err := url.Parse(trimmed); err == nil && u.Scheme != "" {
+		proto = u.Scheme
 	}
-
-	logger.Log.Warn("链接转换失败，已跳过", "reason", reason, "protocol", proto, "node_name", nodeName, "link", trimmed)
+	logger.Log.Warn("链接转换失败，已跳过", "reason", reason, "protocol", proto, "node_name", detectLinkNodeName(trimmed))
 }
 
 // 3. 核心分发调度中心
@@ -517,30 +509,25 @@ func ParseLinkToClashNode(link string, nameSuffix string) *ClashNode {
 
 	// [7] 处理 Shadowsocks (SS) 协议
 	if strings.HasPrefix(lowerLink, "ss://") {
-		body := link[5:]
+		body, name, _ := strings.Cut(link[5:], "#")
 		if !strings.Contains(body, "@") {
-			if decoded := safeBase64Decode(body); decoded != "" {
-				body = decoded
-			} else {
+			decoded := safeBase64Decode(body)
+			if decoded == "" {
 				logLinkParseSkip("ss-base64-decode-failed", link)
 				return nil
 			}
+			var embeddedName string
+			body, embeddedName, _ = strings.Cut(decoded, "#")
+			if name == "" {
+				name = embeddedName
+			}
 		}
+		body, _, _ = strings.Cut(body, "?")
+		body = strings.TrimSuffix(body, "/")
 		if lastColon := strings.LastIndex(body, ":"); lastColon != -1 {
 			if atIndex := strings.LastIndex(body[:lastColon], "@"); atIndex != -1 {
 				userInfo := body[:atIndex]
-				portInfo := body[lastColon+1:]
-
-				port := portInfo
-				name := ""
-				if queryIdx := strings.Index(portInfo, "/?"); queryIdx != -1 {
-					portInfo = portInfo[:queryIdx] + portInfo[strings.Index(portInfo, "#"):]
-				}
-				if hashIdx := strings.Index(portInfo, "#"); hashIdx != -1 {
-					port = portInfo[:hashIdx]
-					name = portInfo[hashIdx+1:]
-				}
-				port = strings.Trim(port, "/")
+				port := body[lastColon+1:]
 				if unescaped, err := url.QueryUnescape(name); err == nil && unescaped != "" {
 					name = unescaped
 				}
