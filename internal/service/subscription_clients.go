@@ -134,6 +134,75 @@ func formatSurgeProxyLine(name string, n *ClashNode, surfboard bool) (string, bo
 	sni := effectiveNodeSNI(n)
 
 	switch strings.ToLower(strings.TrimSpace(n.Type)) {
+	case "vless":
+		if surfboard || n.UUID == "" {
+			return "", false
+		}
+		parts := []string{
+			"vless",
+			host,
+			strconv.Itoa(port),
+			"username=" + n.UUID,
+		}
+		if n.Flow != "" {
+			parts = append(parts, "flow="+n.Flow)
+		}
+		pbk, sid, isReality := extractRealityOpts(n)
+		if strings.EqualFold(n.Network, "ws") {
+			wsPath, wsHost, isUpgrade := extractWSOpts(n)
+			parts = append(parts, "ws=true")
+			if isUpgrade {
+				parts = append(parts, "ws-http-upgrade=true")
+			}
+			if wsPath != "" {
+				parts = append(parts, "ws-path="+wsPath)
+			}
+			if wsHost != "" {
+				parts = append(parts, "ws-headers=Host:"+wsHost)
+			}
+		} else if strings.EqualFold(n.Network, "grpc") {
+			parts = append(parts, "grpc=true")
+			if svc := extractGRPCOpts(n); svc != "" {
+				parts = append(parts, "grpc-service-name="+svc)
+			}
+		}
+		if isReality {
+			if sni != "" {
+				parts = append(parts, "sni="+sni)
+			}
+			parts = append(parts, "reality-public-key="+pbk)
+			if sid != "" {
+				parts = append(parts, "reality-short-id="+sid)
+			}
+		} else if n.TLS {
+			parts = append(parts, "tls=true")
+			if sni != "" {
+				parts = append(parts, "sni="+sni)
+			}
+			if n.SkipCertVerify {
+				parts = append(parts, "skip-cert-verify=true")
+			}
+		}
+		return fmt.Sprintf("%s = %s", name, strings.Join(parts, ", ")), true
+
+	case "anytls":
+		if surfboard || n.Password == "" {
+			return "", false
+		}
+		parts := []string{
+			"anytls",
+			host,
+			strconv.Itoa(port),
+			"password=" + formatSurgeValue(n.Password),
+		}
+		if sni != "" {
+			parts = append(parts, "sni="+sni)
+		}
+		if n.SkipCertVerify {
+			parts = append(parts, "skip-cert-verify=true")
+		}
+		return fmt.Sprintf("%s = %s", name, strings.Join(parts, ", ")), true
+
 	case "ss":
 		cipher := strings.TrimSpace(n.Cipher)
 		if cipher == "" || n.Password == "" {
@@ -331,7 +400,7 @@ func GenerateSurgeSub(baseURL, token string, useFlag bool, listOnly bool, surfbo
 	var b strings.Builder
 	if listOnly {
 		if skipped > 0 {
-			fmt.Fprintf(&b, "# Skipped %d node(s) using protocols unsupported by Surge (e.g. VLESS/REALITY)\n", skipped)
+			fmt.Fprintf(&b, "# Skipped %d node(s) using protocols unsupported by this client\n", skipped)
 		}
 		for _, line := range proxyLines {
 			b.WriteString(line)
@@ -354,7 +423,7 @@ func GenerateSurgeSub(baseURL, token string, useFlag bool, listOnly bool, surfbo
 
 	b.WriteString("[Proxy]\n")
 	if skipped > 0 {
-		fmt.Fprintf(&b, "# Skipped %d node(s) using protocols unsupported by Surge (e.g. VLESS/REALITY)\n", skipped)
+		fmt.Fprintf(&b, "# Skipped %d node(s) using protocols unsupported by this client\n", skipped)
 	}
 	if len(proxyLines) == 0 {
 		b.WriteString("DirectFallback = direct\n")

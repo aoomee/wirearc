@@ -64,6 +64,9 @@ func TestGenerateSurgeAndSurfboardSub(t *testing.T) {
 		"[Proxy]",
 		"[Proxy Group]",
 		"[Rule]",
+		"vless, 198.51.100.10, 443, username=11111111-2222-4333-8444-555555555555, flow=xtls-rprx-vision, sni=www.microsoft.com, reality-public-key=TestPubKey123, reality-short-id=abcd",
+		"vless, 198.51.100.10, 12443, username=11111111-2222-4333-8444-555555555555, ws=true, ws-path=/vl, ws-headers=Host:vl.example.org, tls=true, sni=vl.example.org",
+		"anytls, 198.51.100.10, 11443, password=any-pass, sni=any.example.org",
 		"ss, 198.51.100.10, 8388, encrypt-method=aes-256-gcm, password=ss-pass",
 		"trojan, 198.51.100.10, 8443, password=tr-pass, sni=tr.example.org",
 		"vmess, 198.51.100.10, 443, username=11111111-2222-4333-8444-555555555555",
@@ -75,9 +78,6 @@ func TestGenerateSurgeAndSurfboardSub(t *testing.T) {
 			t.Errorf("Surge config missing %q:\n%s", want, conf)
 		}
 	}
-	if strings.Contains(conf, "TestPubKey123") {
-		t.Errorf("Surge config should skip unsupported VLESS REALITY node:\n%s", conf)
-	}
 
 	listOut, err := GenerateSurgeSub("https://panel.example.org", "tok123", false, true, false, nil)
 	if err != nil {
@@ -86,8 +86,8 @@ func TestGenerateSurgeAndSurfboardSub(t *testing.T) {
 	if strings.Contains(listOut, "[General]") || strings.Contains(listOut, "#!MANAGED-CONFIG") {
 		t.Fatalf("Surge list mode must omit profile sections:\n%s", listOut)
 	}
-	if !strings.Contains(listOut, "ss, 198.51.100.10, 8388") {
-		t.Fatalf("Surge list mode missing SS proxy:\n%s", listOut)
+	if !strings.Contains(listOut, "reality-public-key=TestPubKey123") || !strings.Contains(listOut, "ss, 198.51.100.10, 8388") {
+		t.Fatalf("Surge list mode missing VLESS REALITY or SS proxy:\n%s", listOut)
 	}
 
 	sbOut, err := GenerateSurgeSub("https://panel.example.org", "tok123", false, false, true, nil)
@@ -97,8 +97,8 @@ func TestGenerateSurgeAndSurfboardSub(t *testing.T) {
 	if !strings.Contains(sbOut, "target=surfboard") {
 		t.Errorf("Surfboard header missing target=surfboard:\n%s", sbOut)
 	}
-	if strings.Contains(sbOut, "tuic-v5") {
-		t.Errorf("Surfboard output should skip tuic-v5:\n%s", sbOut)
+	if strings.Contains(sbOut, "tuic-v5") || strings.Contains(sbOut, "reality-public-key") || strings.Contains(sbOut, "anytls,") {
+		t.Errorf("Surfboard output should skip tuic-v5, vless, and anytls:\n%s", sbOut)
 	}
 }
 

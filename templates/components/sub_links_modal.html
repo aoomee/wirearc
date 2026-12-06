@@ -1250,9 +1250,9 @@
         },
         surge: {
             title: "Surge / Surge Mac 订阅",
-            desc: "支持一键导入完整 <code>#!MANAGED-CONFIG</code> 托管配置，或切换为纯节点列表供已有配置的 <code>policy-path</code> 引用。",
+            desc: "支持一键导入完整 <code>#!MANAGED-CONFIG</code> 托管配置，或切换为纯节点列表供已有配置的 <code>policy-path</code> 引用。原生支持 <b>VLESS REALITY</b>、AnyTLS、SS、Trojan、VMess、Hysteria2、TUIC。",
             showNodesBanner: true,
-            compatNote: "协议提示：Surge 原生支持 SS、Trojan、VMess、Hysteria2、TUIC，暂不支持 VLESS REALITY（导出时会自动跳过）。",
+            compatNote: "版本提示：VLESS REALITY 需 Surge iOS 6.0+ / Mac 6.12+；AnyTLS 需 Surge iOS 5.17+ / Mac 6.4.3+。",
             getLink: () => currentSurgeMode === 'list'
                 ? `${currentBaseUrl}/sub/surge/list?token=${currentToken}`
                 : `${currentBaseUrl}/sub/surge?token=${currentToken}`,
