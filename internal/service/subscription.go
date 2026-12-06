@@ -468,13 +468,13 @@ func GenerateV2RaySubBase64WithOptions(useFlag bool, includeLandingOverride *boo
 				targetLink := ReplaceLinkIP(cleanLink, targetHost)
 				if shouldUseTunnelForSubscription(*node, proto) {
 					targetLink = ReplaceLinkPort(targetLink, resolveTunnelEdgePortForProto(proto, 0))
-					targetLink = ReplaceLinkSNIAndHost(targetLink, targetHost)
 					// 全局优选 IP：开启后按节点/协议地址族约束选用匹配的优选 IP，SNI 保持 Tunnel 域名
 					if IsApplyToTunnelNodesEnabled() {
 						if optIP, err := resolveTunnelIPOptForOption(*node, ipStrategy, protoIPMode, ipOpt); err == nil && optIP != "" {
 							targetLink = ReplaceLinkIP(targetLink, optIP)
 						}
 					}
+					targetLink = ReplaceLinkSNIAndHost(targetLink, targetHost)
 				}
 
 				// VMess 命名必须写回 JSON 的 ps 字段，避免部分 V2Ray 客户端对 #fragment 兼容性差
@@ -925,7 +925,7 @@ func ReplaceLinkSNIAndHost(link string, host string) string {
 	}
 	q := u.Query()
 	q.Set("host", host)
-	if q.Has("sni") {
+	if q.Has("sni") || q.Get("security") == "tls" || u.Scheme == "trojan" {
 		q.Set("sni", host)
 	}
 	if q.Has("peer") {

@@ -96,6 +96,9 @@ func DaysUntilTrafficReset(node database.NodePool, now time.Time) int {
 		if day <= 0 {
 			return -1
 		}
+		if shouldResetNodeTrafficNow(mode, day, 0, node.TrafficResetAt, nil, node.CreatedAt, now) {
+			return 0
+		}
 		targetThisMonth := day
 		if last := lastDayOfMonth(today); targetThisMonth > last {
 			targetThisMonth = last

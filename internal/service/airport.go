@@ -44,49 +44,16 @@ func SyncAirportSubscription(subID string) error {
 		return err
 	}
 
-	// 定义一个闭包函数，用于复用流量解析逻辑
-	parseTraffic := func(userInfo string) bool {
-		if strings.TrimSpace(userInfo) == "" {
-			return false
-		}
-		parsed := false
-		parts := strings.Split(userInfo, ";")
-		for _, part := range parts {
-			kv := strings.SplitN(strings.TrimSpace(part), "=", 2)
-			if len(kv) == 2 {
-				val, err := strconv.ParseInt(strings.TrimSpace(kv[1]), 10, 64)
-				if err != nil {
-					continue
-				}
-				switch strings.ToLower(strings.TrimSpace(kv[0])) {
-				case "upload":
-					sub.Upload = val
-					parsed = true
-				case "download":
-					sub.Download = val
-					parsed = true
-				case "total":
-					sub.Total = val
-					parsed = true
-				case "expire":
-					sub.Expire = val
-					parsed = true
-				}
-			}
-		}
-		return parsed
-	}
-
 	client := &http.Client{Timeout: 15 * time.Second}
 
 	// 1. 第一次请求：伪装成 Clash，专门骗取流量信息 Header
-	gotClashTraffic := false
+	var clashUsage string
 	reqClash, err := http.NewRequest("GET", sub.URL, nil)
 	if err == nil {
 		reqClash.Header.Set("User-Agent", "Clash/1.18.0")
 		if respClash, err := client.Do(reqClash); err == nil {
 			if respClash.StatusCode >= 200 && respClash.StatusCode < 300 {
-				gotClashTraffic = parseTraffic(respClash.Header.Get("Subscription-Userinfo"))
+				clashUsage = respClash.Header.Get("Subscription-Userinfo")
 			}
 			_, _ = io.Copy(io.Discard, io.LimitReader(respClash.Body, 4096))
 			respClash.Body.Close() // 只要 Header，直接丢弃容易解析失败的 YAML Body
@@ -110,10 +77,9 @@ func SyncAirportSubscription(subID string) error {
 		return fmt.Errorf("订阅响应异常: HTTP %d", respV2ray.StatusCode)
 	}
 
-	// 兜底机制：若本次同步中 Clash 请求未返回流量 Header，使用本次 v2rayN 响应头更新流量
-	if !gotClashTraffic {
-		parseTraffic(respV2ray.Header.Get("Subscription-Userinfo"))
-	}
+	// Apply the fallback first so each valid Clash field takes precedence.
+	applyAirportUsage(&sub, respV2ray.Header.Get("Subscription-Userinfo"))
+	applyAirportUsage(&sub, clashUsage)
 
 	bodyBytes, err := io.ReadAll(respV2ray.Body)
 	if err != nil {
@@ -208,6 +174,29 @@ func SyncAirportSubscription(subID string) error {
 	})
 }
 
+func applyAirportUsage(sub *database.AirportSub, header string) {
+	for _, field := range strings.Split(header, ";") {
+		key, value, ok := strings.Cut(field, "=")
+		if !ok {
+			continue
+		}
+		n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+		if err != nil {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "upload":
+			sub.Upload = n
+		case "download":
+			sub.Download = n
+		case "total":
+			sub.Total = n
+		case "expire":
+			sub.Expire = n
+		}
+	}
+}
+
 // preserveAirportNodeRouting 按一对一匹配保留旧节点的路由状态，避免同名节点之间串台或误启用。
 func preserveAirportNodeRouting(oldNodes, newNodes []database.AirportNode) {
 	if len(oldNodes) == 0 || len(newNodes) == 0 {
@@ -223,6 +212,16 @@ func preserveAirportNodeRouting(oldNodes, newNodes []database.AirportNode) {
 			byLink[n.Link] = append(byLink[n.Link], i)
 		}
 	}
+	newLinkCounts := make(map[string]int, len(newNodes))
+	for _, node := range newNodes {
+		newLinkCounts[node.Link]++
+	}
+	for link, queue := range byLink {
+		if len(queue) != newLinkCounts[link] {
+			delete(byLink, link)
+		}
+	}
+	matches := 0
 	for i := range newNodes {
 		if newNodes[i].Link == "" {
 			continue
@@ -236,59 +235,52 @@ func preserveAirportNodeRouting(oldNodes, newNodes []database.AirportNode) {
 		usedOld[oldIdx] = true
 		matchedNew[i] = true
 		newNodes[i].RoutingType = oldNodes[oldIdx].RoutingType
+		matches++
+	}
+	if matches == len(newNodes) || matches == len(oldNodes) {
+		return
 	}
 
-	// 第二轮：未命中精确 Link 时按 (Name, Protocol) 顺序一对一匹配（兼容服务器/密钥轮换）。
-	type nameProtoKey struct {
-		name     string
-		protocol string
+	// Count identities across both complete snapshots. An exact match elsewhere
+	// must not make two originally ambiguous names appear unique.
+	type identity struct{ name, protocol, endpoint string }
+	uniqueIndex := func(nodes []database.AirportNode, key func(database.AirportNode) identity) map[identity]int {
+		index := make(map[identity]int, len(nodes))
+		for i, node := range nodes {
+			k := key(node)
+			if _, exists := index[k]; exists {
+				index[k] = -1
+			} else {
+				index[k] = i
+			}
+		}
+		return index
 	}
-	byNameProto := make(map[nameProtoKey][]int, len(oldNodes))
-	for i, n := range oldNodes {
-		if usedOld[i] {
-			continue
+	matchUnique := func(key func(database.AirportNode) identity) {
+		oldIndex := uniqueIndex(oldNodes, key)
+		newIndex := uniqueIndex(newNodes, key)
+		for k, i := range newIndex {
+			j, found := oldIndex[k]
+			if k == (identity{}) || !found || i < 0 || j < 0 || matchedNew[i] || usedOld[j] {
+				continue
+			}
+			newNodes[i].RoutingType = oldNodes[j].RoutingType
+			matchedNew[i], usedOld[j] = true, true
 		}
-		k := nameProtoKey{name: n.Name, protocol: n.Protocol}
-		byNameProto[k] = append(byNameProto[k], i)
 	}
-	for i := range newNodes {
-		if matchedNew[i] {
-			continue
+	matchUnique(func(n database.AirportNode) identity {
+		proxy := ParseLinkToClashNode(n.Link, "")
+		if proxy == nil || proxy.Server == "" || proxy.Port <= 0 || proxy.Port > 65535 {
+			return identity{}
 		}
-		k := nameProtoKey{name: newNodes[i].Name, protocol: newNodes[i].Protocol}
-		queue := byNameProto[k]
-		if len(queue) == 0 {
-			continue
+		host := strings.TrimSuffix(strings.ToLower(strings.Trim(proxy.Server, "[]")), ".")
+		if ip := net.ParseIP(host); ip != nil {
+			host = ip.String()
 		}
-		oldIdx := queue[0]
-		byNameProto[k] = queue[1:]
-		usedOld[oldIdx] = true
-		matchedNew[i] = true
-		newNodes[i].RoutingType = oldNodes[oldIdx].RoutingType
-	}
-
-	// 第三轮：兜底按 Name 顺序一对一匹配（兼容同名节点协议变更）。
-	byName := make(map[string][]int, len(oldNodes))
-	for i, n := range oldNodes {
-		if usedOld[i] {
-			continue
-		}
-		byName[n.Name] = append(byName[n.Name], i)
-	}
-	for i := range newNodes {
-		if matchedNew[i] {
-			continue
-		}
-		queue := byName[newNodes[i].Name]
-		if len(queue) == 0 {
-			continue
-		}
-		oldIdx := queue[0]
-		byName[newNodes[i].Name] = queue[1:]
-		usedOld[oldIdx] = true
-		matchedNew[i] = true
-		newNodes[i].RoutingType = oldNodes[oldIdx].RoutingType
-	}
+		return identity{n.Name, n.Protocol, net.JoinHostPort(host, strconv.Itoa(proxy.Port))}
+	})
+	matchUnique(func(n database.AirportNode) identity { return identity{name: n.Name, protocol: n.Protocol} })
+	matchUnique(func(n database.AirportNode) identity { return identity{name: n.Name} })
 }
 
 // NodeItem 临时解析结构
@@ -542,11 +534,14 @@ func convertClashProxyToLink(p map[string]interface{}, cleanName string) string 
 		if getBool(p["skip-cert-verify"]) {
 			q.Set("allowInsecure", "1")
 		}
-		host := strings.Trim(server, "[]")
-		if encoded := q.Encode(); encoded != "" {
-			return fmt.Sprintf("trojan://%s@%s?%s#%s", url.PathEscape(password), net.JoinHostPort(host, strconv.Itoa(port)), encoded, url.PathEscape(cleanName))
+		u := url.URL{
+			Scheme:   "trojan",
+			User:     url.User(password),
+			Host:     net.JoinHostPort(strings.Trim(server, "[]"), strconv.Itoa(port)),
+			RawQuery: q.Encode(),
+			Fragment: cleanName,
 		}
-		return fmt.Sprintf("trojan://%s@%s#%s", url.PathEscape(password), net.JoinHostPort(host, strconv.Itoa(port)), url.PathEscape(cleanName))
+		return u.String()
 
 	case "vmess":
 		uuid := getString(p["uuid"])
