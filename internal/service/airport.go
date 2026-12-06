@@ -45,38 +45,48 @@ func SyncAirportSubscription(subID string) error {
 	}
 
 	// 定义一个闭包函数，用于复用流量解析逻辑
-	parseTraffic := func(userInfo string) {
-		if userInfo == "" {
-			return
+	parseTraffic := func(userInfo string) bool {
+		if strings.TrimSpace(userInfo) == "" {
+			return false
 		}
+		parsed := false
 		parts := strings.Split(userInfo, ";")
 		for _, part := range parts {
 			kv := strings.SplitN(strings.TrimSpace(part), "=", 2)
 			if len(kv) == 2 {
-				val, _ := strconv.ParseInt(kv[1], 10, 64)
-				switch strings.ToLower(kv[0]) {
+				val, err := strconv.ParseInt(strings.TrimSpace(kv[1]), 10, 64)
+				if err != nil {
+					continue
+				}
+				switch strings.ToLower(strings.TrimSpace(kv[0])) {
 				case "upload":
 					sub.Upload = val
+					parsed = true
 				case "download":
 					sub.Download = val
+					parsed = true
 				case "total":
 					sub.Total = val
+					parsed = true
 				case "expire":
 					sub.Expire = val
+					parsed = true
 				}
 			}
 		}
+		return parsed
 	}
 
 	client := &http.Client{Timeout: 15 * time.Second}
 
 	// 1. 第一次请求：伪装成 Clash，专门骗取流量信息 Header
+	gotClashTraffic := false
 	reqClash, err := http.NewRequest("GET", sub.URL, nil)
 	if err == nil {
 		reqClash.Header.Set("User-Agent", "Clash/1.18.0")
 		if respClash, err := client.Do(reqClash); err == nil {
 			if respClash.StatusCode >= 200 && respClash.StatusCode < 300 {
-				parseTraffic(respClash.Header.Get("Subscription-Userinfo"))
+				gotClashTraffic = parseTraffic(respClash.Header.Get("Subscription-Userinfo"))
 			}
 			_, _ = io.Copy(io.Discard, io.LimitReader(respClash.Body, 4096))
 			respClash.Body.Close() // 只要 Header，直接丢弃容易解析失败的 YAML Body
@@ -100,8 +110,8 @@ func SyncAirportSubscription(subID string) error {
 		return fmt.Errorf("订阅响应异常: HTTP %d", respV2ray.StatusCode)
 	}
 
-	// 兜底机制：如果第一步 Clash 意外没拿到流量，尝试用本次 v2rayN 请求的 Header 补救
-	if sub.Total == 0 {
+	// 兜底机制：若本次同步中 Clash 请求未返回流量 Header，使用本次 v2rayN 响应头更新流量
+	if !gotClashTraffic {
 		parseTraffic(respV2ray.Header.Get("Subscription-Userinfo"))
 	}
 
@@ -156,14 +166,8 @@ func SyncAirportSubscription(subID string) error {
 		}
 
 		var oldNodes []database.AirportNode
-		if err := tx.Where("sub_id = ?", subID).Find(&oldNodes).Error; err != nil {
+		if err := tx.Where("sub_id = ?", subID).Order("original_index ASC, id ASC").Find(&oldNodes).Error; err != nil {
 			return err
-		}
-		statusMap := make(map[string]int, len(oldNodes))
-		for _, node := range oldNodes {
-			if node.RoutingType != 0 {
-				statusMap[node.Name] = node.RoutingType
-			}
 		}
 
 		if err := tx.Where("sub_id = ?", subID).Delete(&database.AirportNode{}).Error; err != nil {
@@ -182,20 +186,17 @@ func SyncAirportSubscription(subID string) error {
 				continue
 			}
 
-			routingType := 0
-			if oldStatus, ok := statusMap[item.Name]; ok {
-				routingType = oldStatus
-			}
-
 			nodesToInsert = append(nodesToInsert, database.AirportNode{
 				SubID:         subID,
 				Name:          item.Name,
 				Protocol:      item.Protocol,
 				Link:          item.Link,
 				OriginalIndex: i,
-				RoutingType:   routingType,
+				RoutingType:   0,
 			})
 		}
+
+		preserveAirportNodeRouting(oldNodes, nodesToInsert)
 
 		if len(nodesToInsert) > 0 {
 			if err := tx.Omit(clause.Associations).Create(&nodesToInsert).Error; err != nil {
@@ -205,6 +206,89 @@ func SyncAirportSubscription(subID string) error {
 
 		return nil
 	})
+}
+
+// preserveAirportNodeRouting 按一对一匹配保留旧节点的路由状态，避免同名节点之间串台或误启用。
+func preserveAirportNodeRouting(oldNodes, newNodes []database.AirportNode) {
+	if len(oldNodes) == 0 || len(newNodes) == 0 {
+		return
+	}
+	matchedNew := make([]bool, len(newNodes))
+	usedOld := make([]bool, len(oldNodes))
+
+	// 第一轮：按完整 Link 精确一对一匹配，区分同名但不同服务器的节点。
+	byLink := make(map[string][]int, len(oldNodes))
+	for i, n := range oldNodes {
+		if n.Link != "" {
+			byLink[n.Link] = append(byLink[n.Link], i)
+		}
+	}
+	for i := range newNodes {
+		if newNodes[i].Link == "" {
+			continue
+		}
+		queue := byLink[newNodes[i].Link]
+		if len(queue) == 0 {
+			continue
+		}
+		oldIdx := queue[0]
+		byLink[newNodes[i].Link] = queue[1:]
+		usedOld[oldIdx] = true
+		matchedNew[i] = true
+		newNodes[i].RoutingType = oldNodes[oldIdx].RoutingType
+	}
+
+	// 第二轮：未命中精确 Link 时按 (Name, Protocol) 顺序一对一匹配（兼容服务器/密钥轮换）。
+	type nameProtoKey struct {
+		name     string
+		protocol string
+	}
+	byNameProto := make(map[nameProtoKey][]int, len(oldNodes))
+	for i, n := range oldNodes {
+		if usedOld[i] {
+			continue
+		}
+		k := nameProtoKey{name: n.Name, protocol: n.Protocol}
+		byNameProto[k] = append(byNameProto[k], i)
+	}
+	for i := range newNodes {
+		if matchedNew[i] {
+			continue
+		}
+		k := nameProtoKey{name: newNodes[i].Name, protocol: newNodes[i].Protocol}
+		queue := byNameProto[k]
+		if len(queue) == 0 {
+			continue
+		}
+		oldIdx := queue[0]
+		byNameProto[k] = queue[1:]
+		usedOld[oldIdx] = true
+		matchedNew[i] = true
+		newNodes[i].RoutingType = oldNodes[oldIdx].RoutingType
+	}
+
+	// 第三轮：兜底按 Name 顺序一对一匹配（兼容同名节点协议变更）。
+	byName := make(map[string][]int, len(oldNodes))
+	for i, n := range oldNodes {
+		if usedOld[i] {
+			continue
+		}
+		byName[n.Name] = append(byName[n.Name], i)
+	}
+	for i := range newNodes {
+		if matchedNew[i] {
+			continue
+		}
+		queue := byName[newNodes[i].Name]
+		if len(queue) == 0 {
+			continue
+		}
+		oldIdx := queue[0]
+		byName[newNodes[i].Name] = queue[1:]
+		usedOld[oldIdx] = true
+		matchedNew[i] = true
+		newNodes[i].RoutingType = oldNodes[oldIdx].RoutingType
+	}
 }
 
 // NodeItem 临时解析结构
@@ -413,23 +497,56 @@ func convertClashProxyToLink(p map[string]interface{}, cleanName string) string 
 	case "trojan":
 		password := getString(p["password"])
 		sni := getString(p["sni"])
+		if sni == "" {
+			sni = getString(p["servername"])
+		}
 		network := getString(p["network"])
-
-		link := fmt.Sprintf("trojan://%s@%s:%d?sni=%s", password, server, port, sni)
-		if network != "" {
-			link += "&type=" + network
+		q := url.Values{}
+		if sni != "" {
+			q.Set("sni", sni)
+		}
+		if network == "ws" {
 			if wsOpts, ok := p["ws-opts"].(map[string]interface{}); ok {
+				if getBool(wsOpts["v2ray-http-upgrade"]) {
+					q.Set("type", "httpupgrade")
+				} else {
+					q.Set("type", "ws")
+				}
 				if path := getString(wsOpts["path"]); path != "" {
-					link += "&path=" + url.QueryEscape(path)
+					q.Set("path", path)
 				}
 				if headers, ok := wsOpts["headers"].(map[string]interface{}); ok {
 					if host := getString(headers["Host"]); host != "" {
-						link += "&host=" + url.QueryEscape(host)
+						q.Set("host", host)
 					}
 				}
+			} else {
+				q.Set("type", "ws")
 			}
+		} else if network == "grpc" {
+			q.Set("type", "grpc")
+			if grpcOpts, ok := p["grpc-opts"].(map[string]interface{}); ok {
+				if svc := getString(grpcOpts["grpc-service-name"]); svc != "" {
+					q.Set("serviceName", svc)
+				}
+			}
+		} else if network != "" {
+			q.Set("type", network)
 		}
-		return link + "#" + url.PathEscape(cleanName)
+		if alpn := getStringSlice(p["alpn"]); len(alpn) > 0 {
+			q.Set("alpn", strings.Join(alpn, ","))
+		}
+		if fp := getString(p["client-fingerprint"]); fp != "" {
+			q.Set("fp", fp)
+		}
+		if getBool(p["skip-cert-verify"]) {
+			q.Set("allowInsecure", "1")
+		}
+		host := strings.Trim(server, "[]")
+		if encoded := q.Encode(); encoded != "" {
+			return fmt.Sprintf("trojan://%s@%s?%s#%s", url.PathEscape(password), net.JoinHostPort(host, strconv.Itoa(port)), encoded, url.PathEscape(cleanName))
+		}
+		return fmt.Sprintf("trojan://%s@%s#%s", url.PathEscape(password), net.JoinHostPort(host, strconv.Itoa(port)), url.PathEscape(cleanName))
 
 	case "vmess":
 		uuid := getString(p["uuid"])

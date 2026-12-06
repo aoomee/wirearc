@@ -114,7 +114,7 @@ func DaysUntilTrafficReset(node database.NodePool, now time.Time) int {
 		interval := NormalizeTrafficResetIntervalDays(node.TrafficResetIntervalDays)
 		anchor := ResolveTrafficResetAnchor(node.TrafficResetAnchorAt, node.CreatedAt, now)
 		if today.Before(anchor) {
-			return localDateDiffDays(today, anchor)
+			return localDateDiffDays(today, anchor) + interval
 		}
 		elapsed := localDateDiffDays(anchor, today)
 		rem := interval - (elapsed % interval)
