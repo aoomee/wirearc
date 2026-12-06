@@ -237,10 +237,10 @@ func GenerateRawNodesYAML(routingType int, useFlag bool) (string, error) {
 						if shouldUseTunnelForSubscription(*node, proto) {
 							proxyNode.Port = resolveTunnelEdgePortForProto(proto, proxyNode.Port)
 							applyTunnelHostToClashNode(proxyNode, targetHost)
-							// 全局优选 IP：开启后用 Top1 IP 替换 Server，SNI 保持 Tunnel 域名
+							// 全局优选 IP：开启后按节点/协议地址族约束选用匹配的优选 IP，SNI 保持 Tunnel 域名
 							if IsApplyToTunnelNodesEnabled() {
-								if top1IP, err := GetTop1IPOptIP(); err == nil && top1IP != "" {
-									proxyNode.Server = top1IP
+								if optIP, err := resolveTunnelIPOptForOption(*node, ipStrategy, protoIPMode, ipOpt); err == nil && optIP != "" {
+									proxyNode.Server = optIP
 									// SNI 已在 applyTunnelHostToClashNode 中设置为 tunnel 域名，保持不变
 								}
 							}
@@ -469,10 +469,10 @@ func GenerateV2RaySubBase64WithOptions(useFlag bool, includeLandingOverride *boo
 				if shouldUseTunnelForSubscription(*node, proto) {
 					targetLink = ReplaceLinkPort(targetLink, resolveTunnelEdgePortForProto(proto, 0))
 					targetLink = ReplaceLinkSNIAndHost(targetLink, targetHost)
-					// 全局优选 IP：开启后用 Top1 IP 替换 Server，SNI 保持 Tunnel 域名
+					// 全局优选 IP：开启后按节点/协议地址族约束选用匹配的优选 IP，SNI 保持 Tunnel 域名
 					if IsApplyToTunnelNodesEnabled() {
-						if top1IP, err := GetTop1IPOptIP(); err == nil && top1IP != "" {
-							targetLink = ReplaceLinkIP(targetLink, top1IP)
+						if optIP, err := resolveTunnelIPOptForOption(*node, ipStrategy, protoIPMode, ipOpt); err == nil && optIP != "" {
+							targetLink = ReplaceLinkIP(targetLink, optIP)
 						}
 					}
 				}
@@ -653,6 +653,50 @@ func DetermineIPsForTest(node database.NodePool, strategy string, protoIPMode in
 	return determineIPs(node, strategy, protoIPMode, "")
 }
 
+func allowedIPFamilies(node database.NodePool, strategy string, protoIPMode int) (allowV4, allowV6 bool) {
+	switch node.IPMode {
+	case 1:
+		strategy = "ipv4_only"
+	case 2:
+		strategy = "ipv6_only"
+	case 3:
+		strategy = "dual_stack"
+	}
+	allowV4 = strategy != "ipv6_only" && (protoIPMode == 1 || protoIPMode == 3)
+	allowV6 = strategy != "ipv4_only" && (protoIPMode == 2 || protoIPMode == 3)
+	return allowV4, allowV6
+}
+
+func resolveTunnelIPOptForOption(node database.NodePool, strategy string, protoIPMode int, ipOpt IPOption) (string, error) {
+	allowV4, allowV6 := allowedIPFamilies(node, strategy, protoIPMode)
+	wantV4, wantV6 := allowV4, allowV6
+	if ip := net.ParseIP(strings.Trim(strings.TrimSpace(ipOpt.IP), "[]")); ip != nil {
+		if ip.To4() != nil {
+			wantV4, wantV6 = allowV4, false
+		} else {
+			wantV4, wantV6 = false, allowV6
+		}
+	} else if ipOpt.Suffix == "-V6" {
+		wantV4, wantV6 = false, allowV6
+	}
+	if !wantV4 && !wantV6 {
+		return "", nil
+	}
+	if wantV4 && wantV6 {
+		switch strategy {
+		case "ipv6_prefer":
+			if ip, err := GetTopIPOptIPForFamily(false, true); err == nil && ip != "" {
+				return ip, nil
+			}
+		case "ipv4_prefer":
+			if ip, err := GetTopIPOptIPForFamily(true, false); err == nil && ip != "" {
+				return ip, nil
+			}
+		}
+	}
+	return GetTopIPOptIPForFamily(wantV4, wantV6)
+}
+
 // determineIPs 根据策略计算应该生成哪些 IP
 func determineIPs(node database.NodePool, strategy string, protoIPMode int, link string) []IPOption {
 	switch node.IPMode {
@@ -663,8 +707,7 @@ func determineIPs(node database.NodePool, strategy string, protoIPMode int, link
 	case 3:
 		strategy = "dual_stack"
 	}
-	allowV4 := strategy != "ipv6_only" && (protoIPMode == 1 || protoIPMode == 3)
-	allowV6 := strategy != "ipv4_only" && (protoIPMode == 2 || protoIPMode == 3)
+	allowV4, allowV6 := allowedIPFamilies(node, strategy, protoIPMode)
 	if !allowV4 && !allowV6 {
 		return nil
 	}

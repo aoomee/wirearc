@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -1186,6 +1187,35 @@ func GetTop1IPOptIP() (string, error) {
 		return "", fmt.Errorf("无可用的优选结果")
 	}
 	return result.Top10[0].IP, nil
+}
+
+// GetTopIPOptIPForFamily 返回首个匹配允许地址族的优选 IP
+func GetTopIPOptIPForFamily(allowV4, allowV6 bool) (string, error) {
+	if !allowV4 && !allowV6 {
+		return "", fmt.Errorf("未允许任何优选 IP 地址族")
+	}
+	result, err := GetCFIPOptResult()
+	if err != nil {
+		return "", err
+	}
+	if result == nil || len(result.Top10) == 0 {
+		return "", fmt.Errorf("无可用的优选结果")
+	}
+	for _, entry := range result.Top10 {
+		raw := strings.Trim(strings.TrimSpace(entry.IP), "[]")
+		ip := net.ParseIP(raw)
+		if ip == nil {
+			continue
+		}
+		if ip.To4() != nil {
+			if allowV4 {
+				return raw, nil
+			}
+		} else if allowV6 {
+			return raw, nil
+		}
+	}
+	return "", fmt.Errorf("无匹配地址族的优选结果")
 }
 
 // ===================== 设置管理 =====================
