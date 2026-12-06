@@ -366,18 +366,31 @@ func GenerateV2RaySubBase64(useFlag bool) (string, error) {
 
 // GenerateV2RaySubBase64WithOptions 生成通用 Base64 订阅，可选按请求覆盖是否包含落地节点。
 func GenerateV2RaySubBase64WithOptions(useFlag bool, includeLandingOverride *bool) (string, error) {
+	lines, err := collectSubscriptionLinks(useFlag, includeLandingOverride)
+	if err != nil {
+		return "", err
+	}
+	// 用换行符拼接并进行 Base64 编码
+	rawStr := strings.Join(lines, "\n")
+	b64Str := base64.StdEncoding.EncodeToString([]byte(rawStr))
+
+	return b64Str, nil
+}
+
+// collectSubscriptionLinks 统一收集当前订阅可见的分享链接（供 V2Ray、Surge、sing-box、Loon、Quantumult X 复用）。
+func collectSubscriptionLinks(useFlag bool, includeLandingOverride *bool) ([]string, error) {
 	var nodes []database.NodePool
 	// 取出直连(1)和落地(2)的节点，排除被屏蔽的
 	if err := database.DB.Where("routing_type IN ? AND is_blocked = ?", []int{1, 2}, false).
 		Order("sort_index ASC").Find(&nodes).Error; err != nil {
 		logger.Log.Error("从数据库获取全量聚合节点失败", "error", err)
-		return "", err
+		return nil, err
 	}
 
 	visCfg, err := LoadSubscriptionVisibilityConfig()
 	if err != nil {
 		logger.Log.Error("读取订阅显隐配置失败，拒绝生成 V2Ray 订阅", "error", err)
-		return "", err
+		return nil, err
 	}
 	includeLandingEffective := visCfg.V2RayIncludeLanding
 	if includeLandingOverride != nil {
@@ -532,11 +545,7 @@ func GenerateV2RaySubBase64WithOptions(useFlag bool, includeLandingOverride *boo
 		lines = append(lines, fmt.Sprintf("%s#%s", cleanLink, safeName))
 	}
 
-	// 用换行符拼接并进行 Base64 编码
-	rawStr := strings.Join(lines, "\n")
-	b64Str := base64.StdEncoding.EncodeToString([]byte(rawStr))
-
-	return b64Str, nil
+	return lines, nil
 }
 
 // resolveNodeAccelerateHost 返回 Tunnel 加速时使用的域名。

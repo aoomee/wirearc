@@ -358,6 +358,11 @@ func Start(tmplFS embed.FS) {
 	// 订阅接口
 	mux.HandleFunc("/sub/clash", withSecure(apiSubClash))
 	mux.HandleFunc("/sub/v2ray", withSecure(apiSubV2ray))
+	mux.HandleFunc("/sub/surge", withSecure(apiSubSurge))
+	mux.HandleFunc("/sub/surge/list", withSecure(apiSubSurgeList))
+	mux.HandleFunc("/sub/singbox", withSecure(apiSubSingbox))
+	mux.HandleFunc("/sub/loon", withSecure(apiSubLoon))
+	mux.HandleFunc("/sub/qx", withSecure(apiSubQX))
 	mux.HandleFunc("/sub/raw/1", withSecure(apiSubRaw))
 	mux.HandleFunc("/sub/raw/2", withSecure(apiSubRaw))
 	mux.HandleFunc("/sub/rules/direct", withSecure(apiSubRuleList))
