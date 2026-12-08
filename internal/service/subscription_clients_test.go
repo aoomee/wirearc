@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -174,5 +176,28 @@ func TestGenerateLoonAndQXSub(t *testing.T) {
 	}
 	if strings.Contains(qx, "TestPubKey123") || strings.Contains(qx, "hy2-pass") {
 		t.Errorf("Quantumult X should skip REALITY and Hysteria2:\n%s", qx)
+	}
+}
+
+func TestSurgeManagedRefreshLandingSelection(t *testing.T) {
+	setupMultiClientSubDB(t)
+	for _, landing := range []bool{false, true} {
+		conf, err := GenerateSurgeSub("https://panel.example.org", "token+test", false, false, true, &landing)
+		if err != nil {
+			t.Fatal(err)
+		}
+		header, _, _ := strings.Cut(conf, "\n")
+		fields := strings.Fields(header)
+		if len(fields) < 2 {
+			t.Fatal(header)
+		}
+		u, err := url.Parse(fields[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		query := u.Query()
+		if query.Get("target") != "surfboard" || query.Get("token") != "token+test" || query.Get("include_landing") != strconv.FormatBool(landing) {
+			t.Errorf("invalid refresh query for landing=%t: %s", landing, u.RawQuery)
+		}
 	}
 }

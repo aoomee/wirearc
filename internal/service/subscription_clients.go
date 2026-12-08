@@ -2,11 +2,15 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 )
+
+var ErrNoClientProxies = errors.New("当前没有此客户端可用的代理节点")
 
 func collectClientNodes(useFlag bool, includeLandingOverride *bool) ([]*ClashNode, error) {
 	links, err := collectSubscriptionLinks(useFlag, includeLandingOverride)
@@ -409,10 +413,18 @@ func GenerateSurgeSub(baseURL, token string, useFlag bool, listOnly bool, surfbo
 		return b.String(), nil
 	}
 
-	selfURL := fmt.Sprintf("%s/sub/surge?token=%s", strings.TrimRight(baseURL, "/"), token)
-	if surfboard {
-		selfURL += "&target=surfboard"
+	if len(proxyLines) == 0 {
+		return "", ErrNoClientProxies
 	}
+
+	refreshQuery := url.Values{"token": {token}}
+	if surfboard {
+		refreshQuery.Set("target", "surfboard")
+	}
+	if includeLandingOverride != nil {
+		refreshQuery.Set("include_landing", strconv.FormatBool(*includeLandingOverride))
+	}
+	selfURL := strings.TrimRight(baseURL, "/") + "/sub/surge?" + refreshQuery.Encode()
 	fmt.Fprintf(&b, "#!MANAGED-CONFIG %s interval=3600 strict=false\n\n", selfURL)
 
 	b.WriteString("[General]\n")
@@ -425,14 +437,9 @@ func GenerateSurgeSub(baseURL, token string, useFlag bool, listOnly bool, surfbo
 	if skipped > 0 {
 		fmt.Fprintf(&b, "# Skipped %d node(s) using protocols unsupported by this client\n", skipped)
 	}
-	if len(proxyLines) == 0 {
-		b.WriteString("DirectFallback = direct\n")
-		proxyNames = append(proxyNames, "DirectFallback")
-	} else {
-		for _, line := range proxyLines {
-			b.WriteString(line)
-			b.WriteByte('\n')
-		}
+	for _, line := range proxyLines {
+		b.WriteString(line)
+		b.WriteByte('\n')
 	}
 
 	b.WriteString("\n[Proxy Group]\n")
@@ -445,11 +452,11 @@ func GenerateSurgeSub(baseURL, token string, useFlag bool, listOnly bool, surfbo
 	if baseURL != "" && token != "" {
 		cleanBase := strings.TrimRight(baseURL, "/")
 		if strings.TrimSpace(ParseCustomRules(GetCustomDirectRules())) != "" {
-			fmt.Fprintf(&b, "RULE-SET,%s/sub/rules/direct?token=%s,DIRECT\n", cleanBase, token)
+			fmt.Fprintf(&b, "RULE-SET,%s/sub/rules/direct?token=%s,DIRECT\n", cleanBase, url.QueryEscape(token))
 		}
 		for _, rule := range GetCustomProxyRules() {
 			if strings.TrimSpace(ParseCustomRules(rule.Content)) != "" {
-				fmt.Fprintf(&b, "RULE-SET,%s/sub/rules/proxy/%s?token=%s,🚀 节点选择\n", cleanBase, rule.ID, token)
+				fmt.Fprintf(&b, "RULE-SET,%s/sub/rules/proxy/%s?token=%s,🚀 节点选择\n", cleanBase, rule.ID, url.QueryEscape(token))
 			}
 		}
 	}
@@ -744,21 +751,13 @@ func GenerateSingboxSub(useFlag bool, includeLandingOverride *bool) (string, err
 		}
 	}
 
+	if len(nodeTags) == 0 {
+		return "", ErrNoClientProxies
+	}
 	selectorOutbounds := make([]string, 0, len(nodeTags)+2)
-	urltestOutbounds := make([]string, 0, len(nodeTags)+1)
-	if len(nodeTags) > 0 {
-		selectorOutbounds = append(selectorOutbounds, "♻️ 自动选择")
-		selectorOutbounds = append(selectorOutbounds, nodeTags...)
-		urltestOutbounds = append(urltestOutbounds, nodeTags...)
-	} else {
-		urltestOutbounds = append(urltestOutbounds, "direct")
-	}
+	selectorOutbounds = append(selectorOutbounds, "♻️ 自动选择")
+	selectorOutbounds = append(selectorOutbounds, nodeTags...)
 	selectorOutbounds = append(selectorOutbounds, "direct")
-
-	defaultOutbound := "direct"
-	if len(nodeTags) > 0 {
-		defaultOutbound = "♻️ 自动选择"
-	}
 
 	outbounds := make([]map[string]interface{}, 0, len(proxyOutbounds)+3)
 	outbounds = append(outbounds,
@@ -766,12 +765,12 @@ func GenerateSingboxSub(useFlag bool, includeLandingOverride *bool) (string, err
 			"type":      "selector",
 			"tag":       "🚀 节点选择",
 			"outbounds": selectorOutbounds,
-			"default":   defaultOutbound,
+			"default":   "♻️ 自动选择",
 		},
 		map[string]interface{}{
 			"type":      "urltest",
 			"tag":       "♻️ 自动选择",
-			"outbounds": urltestOutbounds,
+			"outbounds": nodeTags,
 			"url":       "https://www.gstatic.com/generate_204",
 			"interval":  "5m",
 			"tolerance": 50,

@@ -144,7 +144,7 @@ func buildForwardCandidate(r database.PortForward, entry database.NodePool, obs 
 		Mode:           r.Mode,
 		Priority:       r.Priority,
 		Weight:         weight,
-		Healthy:        obs.link != "" && !obs.confirmedAt.IsZero() && now.Sub(obs.confirmedAt) <= forwardFreshnessTTL,
+		Healthy:        obs.fresh(now),
 		LatencyMs:      obs.latencyMs,
 		ActiveConns:    obs.activeConns,
 		DaysUntilReset: DaysUntilTrafficReset(entry, now),

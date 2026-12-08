@@ -391,3 +391,28 @@ func TestSubscriptionVisibilitySecondWriteFailureRollsBackTransaction(t *testing
 		t.Fatalf("2nd setting was altered: NodeOverrides=%+v, want {%s:false}", after.NodeOverrides, directNode.UUID)
 	}
 }
+
+func TestEmptyClientProfilesDoNotSelectDirect(t *testing.T) {
+	direct, _ := setupSubVisibilityTest(t)
+	// The only visible node uses VLESS, which this Surfboard profile cannot export.
+	request := func(handler http.HandlerFunc, path string, want int) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		handler(rec, httptest.NewRequest(http.MethodGet, path+"&token=test-sub-token", nil))
+		if rec.Code != want {
+			t.Errorf("%s: got HTTP %d, want %d", path, rec.Code, want)
+		}
+		if want == http.StatusServiceUnavailable && rec.Header().Get("Content-Disposition") != "" {
+			t.Error("empty profile served as an attachment")
+		}
+	}
+	request(apiSubSurge, "/sub/surge?target=surfboard", http.StatusServiceUnavailable)
+	request(apiSubSurgeList, "/sub/surge/list?target=surfboard", http.StatusOK)
+	request(apiSubSurge, "/sub/surge?include_landing=false", http.StatusOK)
+	if err := database.DB.Model(&direct).Update("is_blocked", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	request(apiSubSingbox, "/sub/singbox?include_landing=false", http.StatusServiceUnavailable)
+	request(apiSubSurge, "/sub/surge?include_landing=false", http.StatusServiceUnavailable)
+	request(apiSubSingbox, "/sub/singbox?include_landing=true", http.StatusOK)
+}

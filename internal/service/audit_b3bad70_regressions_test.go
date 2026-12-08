@@ -569,6 +569,9 @@ func TestForwardListInvalidatesStaleHealthOnLandingPortChange(t *testing.T) {
 	db.Create(&entry)
 	db.Create(&landing)
 	entryIdent := seedBoundAgent(t, db, entry)
+	prevReady := forwardReadyCheckFn
+	forwardReadyCheckFn = func(id, identity string) bool { return id == entry.InstallID && identity == entryIdent }
+	t.Cleanup(func() { forwardReadyCheckFn = prevReady })
 
 	grp, err := CreateForwardGroup(ForwardGroupRequest{
 		Name: "列表一致性组", PeerUUID: landing.UUID, Protocol: "reality", EntryPort: 18970, Strategy: "failover",

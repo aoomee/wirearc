@@ -330,6 +330,15 @@ func (obs forwardObservation) matchesTarget(r database.PortForward, t forwardTar
 	return obs.activeRev == forwardRevision(r) && obs.specHash == forwardSpecHash(r, t) && obs.link == wgHash(forwardedLink(t, r))
 }
 
+func forwardRouteAgentsReady(r database.PortForward) bool {
+	return forwardReadyCheckFn(r.EntryInstallID, r.EntryIdentity) &&
+		(r.Mode != "wireguard" || forwardReadyCheckFn(r.PeerInstallID, r.PeerIdentity))
+}
+
+func (obs forwardObservation) fresh(now time.Time) bool {
+	return obs.link != "" && !obs.confirmedAt.IsZero() && now.Sub(obs.confirmedAt) <= forwardFreshnessTTL
+}
+
 func forwardDisabledConfirmed(r database.PortForward) bool {
 	entryDone := r.EntryRemoved || r.EntryInstallID == ""
 	peerDone := r.Mode == "public" || r.PeerRemoved || r.PeerInstallID == ""
@@ -814,11 +823,15 @@ func ForwardList() ([]ForwardView, error) {
 			if err == nil && obs.matchesTarget(r, t) {
 				v.LatencyMs = obs.latencyMs
 				v.ActiveConns = obs.activeConns
-				if obs.message != "" {
+				ready := forwardRouteAgentsReady(r)
+				v.Healthy = ready && obs.fresh(time.Now())
+				switch {
+				case !ready:
+					v.Status = "等待 Agent 重新连接"
+				case obs.message != "":
 					v.Status = obs.message
-				} else if !obs.confirmedAt.IsZero() && time.Since(obs.confirmedAt) < forwardFreshnessTTL {
+				case v.Healthy:
 					v.Status = "TCP 可达"
-					v.Healthy = true
 				}
 			} else if obs.message != "" && obs.activeRev == forwardRevision(r) {
 				v.Status = obs.message
@@ -854,11 +867,11 @@ func forwardSubscriptions(vis SubscriptionVisibilityConfig) []forwardSubEntry {
 			continue
 		}
 		obs := v.(forwardObservation)
-		if obs.link == "" || obs.confirmedAt.IsZero() || time.Since(obs.confirmedAt) > forwardFreshnessTTL || !vis.ShouldIncludeNodeInClashSub(r.EntryUUID) || !vis.ShouldIncludeNodeInClashSub(r.PeerUUID) {
+		if !obs.fresh(time.Now()) || !vis.ShouldIncludeNodeInClashSub(r.EntryUUID) || !vis.ShouldIncludeNodeInClashSub(r.PeerUUID) {
 			continue
 		}
 		t, err := forwardNodes(db, r)
-		if err != nil || !forwardAgentReady(r.EntryInstallID, r.EntryIdentity) || (r.Mode == "wireguard" && !forwardAgentReady(r.PeerInstallID, r.PeerIdentity)) {
+		if err != nil || !forwardRouteAgentsReady(r) {
 			continue
 		}
 		link := forwardedLink(t, r)

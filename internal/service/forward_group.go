@@ -15,6 +15,7 @@ import (
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"wirearc/internal/database"
 	"wirearc/internal/ddns"
 	"wirearc/internal/logger"
@@ -505,7 +506,7 @@ func ForceSwitchForwardGroup(ctx context.Context, groupID, routeID string) error
 		return errors.New("目标前置尚未通过探活确认，暂不可切换")
 	}
 	obs := v.(forwardObservation)
-	if !obs.matchesTarget(r, target) || obs.confirmedAt.IsZero() || time.Since(obs.confirmedAt) > forwardFreshnessTTL {
+	if !obs.matchesTarget(r, target) || !obs.fresh(time.Now()) || !forwardRouteAgentsReady(r) {
 		return errors.New("目标前置当前不健康，拒绝切换")
 	}
 	ip := strings.TrimSpace(entry.IPV4)
@@ -550,17 +551,21 @@ func TestForwardGroupDDNS(ctx context.Context, groupID string) (string, error) {
 	if !g.DDNSEnabled || strings.TrimSpace(g.DDNSDomain) == "" {
 		return "", errors.New("该中转组未启用 DDNS 或未填写域名")
 	}
-	targetIP := strings.TrimSpace(g.ActiveIP)
-	if targetIP == "" {
-		// Fallback to first enabled member's IPv4 for initial connectivity test.
-		var member database.PortForward
-		if err := database.DB.Where("group_id = ? AND removing = ? AND enabled = ?", g.ID, false, true).Order("priority ASC").First(&member).Error; err == nil {
-			var entry database.NodePool
-			if err := database.DB.First(&entry, "uuid = ?", member.EntryUUID).Error; err == nil {
-				targetIP = strings.TrimSpace(entry.IPV4)
-			}
-		}
+	// Prefer the current route when still enabled, then try other enabled entries by priority.
+	var targetIP string
+	err = database.DB.WithContext(ctx).Model(&database.PortForward{}).
+		Joins("JOIN node_pool ON node_pool.uuid = port_forwards.entry_uuid").
+		Where("port_forwards.group_id = ? AND port_forwards.enabled = ? AND port_forwards.removing = ?", g.ID, true, false).
+		Where("TRIM(node_pool.ipv4) <> ''").
+		Clauses(clause.OrderBy{Expression: clause.Expr{
+			SQL:  "CASE WHEN port_forwards.id = ? THEN 0 ELSE 1 END, port_forwards.priority, port_forwards.id",
+			Vars: []interface{}{g.ActiveRouteID},
+		}}).
+		Limit(1).Pluck("node_pool.ipv4", &targetIP).Error
+	if err != nil {
+		return "", err
 	}
+	targetIP = strings.TrimSpace(targetIP)
 	if targetIP == "" {
 		return "", errors.New("组内暂无可用前置 IPv4，请先添加前置成员")
 	}
@@ -574,7 +579,9 @@ func TestForwardGroupDDNS(ctx context.Context, groupID string) (string, error) {
 	if desiredSpec != "" && groupDDNSSpecStillCurrent(g.ID, targetIP, desiredSpec) {
 		updates["ddns_synced_spec"] = desiredSpec
 	}
-	_ = database.DB.Model(&database.ForwardGroup{}).Where("id = ?", g.ID).Updates(updates).Error
+	if err := database.DB.Model(&database.ForwardGroup{}).Where("id = ?", g.ID).Updates(updates).Error; err != nil {
+		return "", err
+	}
 	return fmt.Sprintf("已将 %s 解析同步至 %s", g.DDNSDomain, targetIP), nil
 }
 
@@ -633,6 +640,21 @@ func reconcileOneForwardGroup(ctx context.Context, snapshot database.ForwardGrou
 		return
 	}
 	if len(members) == 0 {
+		if g.ActiveRouteID != "" || g.ActiveIP != "" || g.ActiveEntryName != "" || g.DDNSSyncedSpec != "" || g.LastDDNSError != "" || g.AllDown {
+			enabled := database.DB.Model(&database.PortForward{}).Select("1").Where("group_id = ? AND enabled = ? AND removing = ?", g.ID, true, false)
+			result := database.DB.WithContext(ctx).Model(&database.ForwardGroup{}).Where("id = ? AND NOT EXISTS (?)", g.ID, enabled).Updates(map[string]interface{}{
+				"active_route_id":    "",
+				"active_ip":          "",
+				"active_entry_name":  "",
+				"ddns_synced_spec":   "",
+				"last_ddns_error":    "",
+				"all_down":           false,
+				"last_switch_reason": "暂无已启用的前置线路",
+			})
+			if result.Error != nil && logger.Log != nil {
+				logger.Log.Warn("清理空中转组状态失败", "group", g.ID, "error", result.Error)
+			}
+		}
 		return
 	}
 
@@ -646,7 +668,7 @@ func reconcileOneForwardGroup(ctx context.Context, snapshot database.ForwardGrou
 		if v, ok := forwardHealth.Load(m.ID); ok {
 			obs = v.(forwardObservation)
 		}
-		if !obs.matchesTarget(m, target) {
+		if !obs.matchesTarget(m, target) || !forwardRouteAgentsReady(m) {
 			obs = forwardObservation{}
 		}
 		candidates = append(candidates, buildForwardCandidate(m, target.entry, obs, now))

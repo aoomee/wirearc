@@ -107,11 +107,11 @@ func managedGroupSubscriptionLinks(vis SubscriptionVisibilityConfig, g database.
 			continue
 		}
 		obs := v.(forwardObservation)
-		if obs.link == "" || obs.confirmedAt.IsZero() || now.Sub(obs.confirmedAt) > forwardFreshnessTTL {
+		if !obs.fresh(now) {
 			continue
 		}
 		t, err := forwardNodes(db, r)
-		if err != nil || !forwardReadyCheckFn(r.EntryInstallID, r.EntryIdentity) || (r.Mode == "wireguard" && !forwardReadyCheckFn(r.PeerInstallID, r.PeerIdentity)) {
+		if err != nil || !forwardRouteAgentsReady(r) {
 			continue
 		}
 		link := forwardedLink(t, r)
