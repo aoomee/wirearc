@@ -510,7 +510,8 @@ func ParseLinkToClashNode(link string, nameSuffix string) *ClashNode {
 	// [7] 处理 Shadowsocks (SS) 协议
 	if strings.HasPrefix(lowerLink, "ss://") {
 		body, name, _ := strings.Cut(link[5:], "#")
-		if !strings.Contains(body, "@") {
+		legacy := !strings.Contains(body, "@")
+		if legacy {
 			decoded := safeBase64Decode(body)
 			if decoded == "" {
 				logLinkParseSkip("ss-base64-decode-failed", link)
@@ -528,29 +529,24 @@ func ParseLinkToClashNode(link string, nameSuffix string) *ClashNode {
 			if atIndex := strings.LastIndex(body[:lastColon], "@"); atIndex != -1 {
 				userInfo := body[:atIndex]
 				port := body[lastColon+1:]
-				if unescaped, err := url.QueryUnescape(name); err == nil && unescaped != "" {
+				if unescaped, err := url.PathUnescape(name); err == nil {
 					name = unescaped
 				}
-				if unescaped, err := url.QueryUnescape(userInfo); err == nil && strings.Contains(unescaped, ":") {
-					userInfo = unescaped
-				}
-				if !strings.Contains(userInfo, ":") {
-					if decoded := safeBase64Decode(userInfo); decoded != "" {
-						userInfo = decoded
+				if !legacy || !strings.Contains(userInfo, ":") {
+					if unescaped, err := url.PathUnescape(userInfo); err == nil {
+						userInfo = unescaped
 					}
 				}
-				b64UserInfo := userInfo
-				if decoded := safeBase64Decode(userInfo); decoded != "" {
-					b64UserInfo = decoded
+				if !strings.Contains(userInfo, ":") {
+					userInfo = safeBase64Decode(userInfo)
 				}
-
-				methodPass := strings.SplitN(b64UserInfo, ":", 2)
+				methodPass := strings.SplitN(userInfo, ":", 2)
 				if len(methodPass) == 2 {
 					p, _ := strconv.Atoi(port)
 					return &ClashNode{
 						Name:     name + nameSuffix,
 						Type:     "ss",
-						Server:   body[atIndex+1 : lastColon],
+						Server:   bareHost(body[atIndex+1 : lastColon]),
 						Port:     p,
 						Cipher:   methodPass[0],
 						Password: methodPass[1],
