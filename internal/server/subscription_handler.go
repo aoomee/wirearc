@@ -185,6 +185,10 @@ func serveSurgeSub(w http.ResponseWriter, r *http.Request, listOnly bool) {
 	content, err := service.GenerateSurgeSub(baseURL, token, useFlag, listOnly, surfboard, includeLandingOverride)
 	if err != nil {
 		logger.Log.Error("生成 Surge 订阅失败", "error", err, "ip", clientIP, "path", reqPath)
+		if errors.Is(err, service.ErrNoClientProxies) {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
 		if errors.Is(err, service.ErrSubscriptionVisibilityConfig) {
 			http.Error(w, "订阅显隐配置不可用", http.StatusServiceUnavailable)
 			return
@@ -218,6 +222,10 @@ func apiSubSingbox(w http.ResponseWriter, r *http.Request) {
 	content, err := service.GenerateSingboxSub(useFlag, includeLandingOverride)
 	if err != nil {
 		logger.Log.Error("生成 sing-box 订阅失败", "error", err, "ip", clientIP, "path", reqPath)
+		if errors.Is(err, service.ErrNoClientProxies) {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
 		if errors.Is(err, service.ErrSubscriptionVisibilityConfig) {
 			http.Error(w, "订阅显隐配置不可用", http.StatusServiceUnavailable)
 			return

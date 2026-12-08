@@ -16,6 +16,7 @@ import (
 	"wirearc/internal/logger"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 //go:embed clash_meta.tpl
@@ -98,21 +99,21 @@ var defaultRecommendedModules = []string{
 
 func GetActiveClashModules() []string {
 	var conf database.SysConfig
-	database.DB.Where("key = ?", "clash_active_modules").Limit(1).Find(&conf)
+	result := database.DB.Where("key = ?", "clash_active_modules").Limit(1).Find(&conf)
+	if result.Error != nil || result.RowsAffected == 0 {
+		return append([]string(nil), defaultRecommendedModules...)
+	}
 	if conf.Value == "" {
-		// 兜底：当数据库中值为空时（旧用户从未设置过），自动填充为"常用推荐"预设并持久化
-		logger.Log.Info("Clash 分流规则为空，自动应用常用推荐预设")
-		_ = SaveActiveClashModules(defaultRecommendedModules)
-		return defaultRecommendedModules
+		return []string{}
 	}
 	return strings.Split(conf.Value, ",")
 }
 
 func SaveActiveClashModules(modules []string) error {
-	val := strings.Join(modules, ",")
-	return database.DB.Where(database.SysConfig{Key: "clash_active_modules"}).
-		Assign(database.SysConfig{Value: val}).
-		FirstOrCreate(&database.SysConfig{}).Error
+	return database.DB.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "key"}},
+		DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at"}),
+	}).Create(&database.SysConfig{Key: "clash_active_modules", Value: strings.Join(modules, ",")}).Error
 }
 
 // Clash 模板渲染逻辑
