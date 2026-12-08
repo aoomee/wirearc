@@ -385,7 +385,12 @@ func GenerateSurgeSub(baseURL, token string, useFlag bool, listOnly bool, surfbo
 		return "", err
 	}
 
-	seen := make(map[string]int, len(nodes))
+	seen := map[string]int{"DIRECT": 1, "REJECT": 1}
+	if !listOnly {
+		seen["🚀 节点选择"] = 1
+		seen["♻️ 自动选择"] = 1
+		seen["🐟 漏网之鱼"] = 1
+	}
 	proxyLines := make([]string, 0, len(nodes))
 	proxyNames := make([]string, 0, len(nodes))
 	skipped := 0
@@ -739,7 +744,7 @@ func GenerateSingboxSub(useFlag bool, includeLandingOverride *bool) (string, err
 		return "", err
 	}
 
-	seen := make(map[string]int, len(nodes))
+	seen := map[string]int{"direct": 1, "🚀 节点选择": 1, "♻️ 自动选择": 1}
 	proxyOutbounds := make([]map[string]interface{}, 0, len(nodes))
 	nodeTags := make([]string, 0, len(nodes))
 

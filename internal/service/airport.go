@@ -16,6 +16,7 @@ import (
 
 	"wirearc/internal/database"
 	"wirearc/internal/logger"
+	"wirearc/internal/sharelink"
 
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
@@ -483,8 +484,7 @@ func convertClashProxyToLink(p map[string]interface{}, cleanName string) string 
 	case "ss":
 		cipher := getString(p["cipher"])
 		password := getString(p["password"])
-		auth := base64.StdEncoding.EncodeToString([]byte(cipher + ":" + password))
-		return fmt.Sprintf("ss://%s@%s:%d#%s", auth, server, port, url.PathEscape(cleanName))
+		return sharelink.Shadowsocks(cipher, password, server, port, cleanName)
 
 	case "trojan":
 		password := getString(p["password"])
@@ -579,6 +579,9 @@ func convertClashProxyToLink(p map[string]interface{}, cleanName string) string 
 
 		if network == "ws" {
 			if wsOpts, ok := p["ws-opts"].(map[string]interface{}); ok {
+				if getBool(wsOpts["v2ray-http-upgrade"]) {
+					vj["net"] = "httpupgrade"
+				}
 				if path := getString(wsOpts["path"]); path != "" {
 					vj["path"] = path
 				}
