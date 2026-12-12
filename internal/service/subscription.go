@@ -604,7 +604,18 @@ func shouldExcludeNodeByTrafficThreshold(node *database.NodePool) bool {
 	if node == nil {
 		return false
 	}
+	// Totals are flushed periodically, but threshold flags are committed immediately.
+	// A subscription read cannot undo a stop or republish a stale cache entry.
+	if node.TrafficThresholdReached || node.TrafficThresholdActionPending {
+		return true
+	}
+	if !node.TrafficThresholdEnabled || node.TrafficThresholdPercent <= 0 || node.TrafficLimit <= 0 {
+		return false
+	}
 	used := ComputeTrafficUsedByLimitType(node.TrafficUp, node.TrafficDown, node.TrafficLimitType)
+	if used < quotaThresholdBytes(node.TrafficLimit, node.TrafficThresholdPercent) {
+		return false
+	}
 	return CheckAndHandleNodeTrafficThreshold(node, used, "subscription")
 }
 

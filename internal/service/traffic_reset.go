@@ -19,6 +19,10 @@ const (
 
 var trafficResetLoopOnce sync.Once
 
+// Keep sampling, loading the initial counters and flushing totals on one side
+// of a cycle change. Never hold the hub map lock during database I/O.
+var trafficCycleMu sync.RWMutex
+
 // NormalizeNodeTrafficResetDay normalizes monthly reset day into [0, 31].
 func NormalizeNodeTrafficResetDay(v int) int {
 	if v < 0 {
@@ -315,8 +319,16 @@ func resetNodeTrafficCycle(node *database.NodePool, mode string, resetDay int, i
 	}
 	now = now.In(time.Local)
 
-	if err := database.DB.Model(&database.NodePool{}).
-		Where("uuid = ?", node.UUID).
+	trafficCycleMu.Lock()
+	defer trafficCycleMu.Unlock()
+	// A scan can race with the user changing the rule or another completed reset.
+	result := database.DB.Model(&database.NodePool{}).
+		Where(map[string]interface{}{
+			"uuid": node.UUID, "install_id": node.InstallID,
+			"traffic_reset_mode": node.TrafficResetMode, "reset_day": node.ResetDay,
+			"traffic_reset_interval_days": node.TrafficResetIntervalDays,
+			"traffic_reset_anchor_at":     node.TrafficResetAnchorAt, "traffic_reset_at": node.TrafficResetAt,
+		}).
 		Updates(map[string]interface{}{
 			"traffic_up":                       int64(0),
 			"traffic_down":                     int64(0),
@@ -324,8 +336,12 @@ func resetNodeTrafficCycle(node *database.NodePool, mode string, resetDay int, i
 			"traffic_threshold_reached":        false,
 			"traffic_threshold_action_pending": false,
 			"traffic_reset_at":                 now,
-		}).Error; err != nil {
-		return err
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return nil
 	}
 
 	ResetNodeTrafficLiveState(node.InstallID, node.UUID, now)

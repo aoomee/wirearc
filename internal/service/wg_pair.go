@@ -1183,7 +1183,7 @@ func (c *wgPairCoordinator) step(parent context.Context, id string) error {
 			// Quota-triggered cleanup has completed remote blocking on Entry A; clear
 			// the pending enforcement marker on any quota-exceeded endpoints while
 			// preserving TrafficThresholdReached = true.
-			_ = tx.Model(&database.NodePool{}).
+			return tx.Model(&database.NodePool{}).
 				Where("uuid IN ? AND traffic_threshold_reached = ? AND traffic_threshold_action_pending = ?", []string{next.EntryUUID, next.PeerUUID}, true, true).
 				Update("traffic_threshold_action_pending", false).Error
 		}
@@ -1192,6 +1192,16 @@ func (c *wgPairCoordinator) step(parent context.Context, id string) error {
 	if err != nil {
 		delete(c.confirmed, id)
 		return err
+	}
+	if next.Status == "disabled" && !next.AutoRecover {
+		// Only publish the acknowledgement after the pair transaction commits.
+		trafficThresholdMu.Lock()
+		for _, cfg := range trafficThresholdCache {
+			if cfg != nil && cfg.Reached && (cfg.UUID == next.EntryUUID || cfg.UUID == next.PeerUUID) {
+				cfg.ActionPending = false
+			}
+		}
+		trafficThresholdMu.Unlock()
 	}
 	if next.Status == "active" && next.RetryCount == 0 {
 		if c.confirmed == nil {

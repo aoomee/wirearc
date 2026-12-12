@@ -1,9 +1,10 @@
 package service
 
 import (
+	"errors"
 	"math"
+	"math/big"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -63,53 +64,64 @@ func ComputeTrafficUsedByLimitType(up, down int64, limitType string) int64 {
 	case "down":
 		return down
 	default:
+		if down > 0 && up > math.MaxInt64-down {
+			return math.MaxInt64
+		}
 		return up + down
 	}
 }
 
-// ParseTrafficLimitInputToBytes 解析“数字 + 单位”文本为字节数。
-// 支持单位: B/K/KB/M/MB/G/GB/T/TB（大小写均可）。
-// 识别失败时返回 0。
-func ParseTrafficLimitInputToBytes(raw string) int64 {
+// ResolveTrafficLimit accepts an explicit byte count or a decimal with a unit.
+// Invalid user input must never silently remove an existing quota.
+func ResolveTrafficLimit(raw string, fallback int64) (int64, error) {
+	invalid := errors.New("流量限额无效，请填写带单位的非负数（如 500 GB），0 B 表示不限量")
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return 0
+		if fallback < 0 {
+			return 0, invalid
+		}
+		return fallback, nil
+	}
+	if len(raw) > 96 {
+		return 0, invalid
 	}
 	m := trafficLimitInputRegexp.FindStringSubmatch(raw)
 	if len(m) != 3 {
-		return 0
+		return 0, invalid
 	}
-
-	n, err := strconv.ParseFloat(m[1], 64)
-	if err != nil || n <= 0 {
-		return 0
+	n, ok := new(big.Rat).SetString(m[1])
+	if !ok {
+		return 0, invalid
 	}
-
-	unit := strings.ToUpper(strings.TrimSpace(m[2]))
-	multiplier := float64(1)
-	switch unit {
+	if n.Sign() == 0 {
+		return 0, nil
+	}
+	var scale int64
+	switch strings.ToUpper(m[2]) {
 	case "B":
-		multiplier = 1
+		scale = 1
 	case "K", "KB":
-		multiplier = 1024
+		scale = 1 << 10
 	case "M", "MB":
-		multiplier = 1024 * 1024
+		scale = 1 << 20
 	case "G", "GB":
-		multiplier = 1024 * 1024 * 1024
+		scale = 1 << 30
 	case "T", "TB":
-		multiplier = 1024 * 1024 * 1024 * 1024
+		scale = 1 << 40
 	default:
-		return 0
+		return 0, invalid
 	}
+	n.Mul(n, big.NewRat(scale, 1))
+	bytes := new(big.Int).Quo(n.Num(), n.Denom())
+	if !bytes.IsInt64() || bytes.Sign() <= 0 {
+		return 0, invalid
+	}
+	return bytes.Int64(), nil
+}
 
-	v := n * multiplier
-	if v <= 0 {
-		return 0
-	}
-	if v >= float64(math.MaxInt64) {
-		return math.MaxInt64
-	}
-	return int64(v)
+func ParseTrafficLimitInputToBytes(raw string) int64 {
+	n, _ := ResolveTrafficLimit(raw, 0)
+	return n
 }
 
 // NormalizeTrafficThresholdPercent 归一化阈值百分比到 0-100。

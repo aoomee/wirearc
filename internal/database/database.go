@@ -1262,18 +1262,27 @@ func DeleteNodeTrafficStatsBatched(nodeUUID string, batchSize int) (int64, error
 
 	var totalDeleted int64
 	for {
-		// 使用 id IN (SELECT id ... LIMIT ?) 兼容 SQLite 和 PostgreSQL，避免 GORM 忽略 DELETE LIMIT 导致全表锁。
-		subQuery := DB.Model(&NodeTrafficStat{}).
-			Select("id").
-			Where("node_uuid = ?", nodeUUID).
-			Limit(batchSize)
-		result := DB.Where("id IN (?)", subQuery).Delete(&NodeTrafficStat{})
-		if result.Error != nil {
-			return totalDeleted, result.Error
+		// Commit the count with each bounded batch. A later failure leaves
+		// the count consistent with the rows that were actually removed.
+		var deleted int64
+		err := DB.Transaction(func(tx *gorm.DB) error {
+			subQuery := tx.Model(&NodeTrafficStat{}).Select("id").Where("node_uuid = ?", nodeUUID).Order("id").Limit(batchSize)
+			result := tx.Where("id IN (?)", subQuery).Delete(&NodeTrafficStat{})
+			if result.Error != nil {
+				return result.Error
+			}
+			deleted = result.RowsAffected
+			var count any = int64(0)
+			if deleted == int64(batchSize) {
+				count = gorm.Expr("CASE WHEN traffic_history_count IS NULL THEN NULL WHEN traffic_history_count > ? THEN traffic_history_count - ? ELSE 0 END", deleted, deleted)
+			}
+			return tx.Model(&NodePool{}).Where("uuid = ?", nodeUUID).UpdateColumn("traffic_history_count", count).Error
+		})
+		if err != nil {
+			return totalDeleted, err
 		}
-		totalDeleted += result.RowsAffected
-		if result.RowsAffected < int64(batchSize) {
-			// 本批删除的行数少于 batchSize，说明已全部删完
+		totalDeleted += deleted
+		if deleted < int64(batchSize) {
 			break
 		}
 	}

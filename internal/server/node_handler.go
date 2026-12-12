@@ -151,7 +151,7 @@ func apiRenameNode(w http.ResponseWriter, r *http.Request) {
 
 	oldName := targetNode.Name
 	targetNode.Name = req.Name
-	service.UpdateNodeTrafficThresholdConfigFromNode(targetNode)
+	service.DeleteNodeTrafficThresholdConfig(targetNode.InstallID)
 
 	logger.Log.Info("更新节点名称成功",
 		"uuid", targetNode.UUID,
@@ -174,6 +174,7 @@ func apiUpdateNode(w http.ResponseWriter, r *http.Request) {
 
 	var req struct {
 		database.NodePool
+		TrafficLimit           *int64  `json:"traffic_limit"`
 		TrafficLimitRaw        string  `json:"traffic_limit_raw"`
 		TrafficResetAnchorDate string  `json:"traffic_reset_anchor_date"`
 		RegionOverride         *string `json:"region_override"`
@@ -297,10 +298,16 @@ func apiUpdateNode(w http.ResponseWriter, r *http.Request) {
 		targetNode.TrafficResetAnchorAt = &a
 	}
 	targetNode.TrafficLimitType = service.NormalizeTrafficLimitType(req.TrafficLimitType)
-	targetNode.TrafficLimit = req.TrafficLimit
-	if raw := strings.TrimSpace(req.TrafficLimitRaw); raw != "" {
-		targetNode.TrafficLimit = service.ParseTrafficLimitInputToBytes(raw)
+	requestedLimit := targetNode.TrafficLimit
+	if req.TrafficLimit != nil {
+		requestedLimit = *req.TrafficLimit
 	}
+	limit, err := service.ResolveTrafficLimit(req.TrafficLimitRaw, requestedLimit)
+	if err != nil {
+		sendJSON(w, "error", err.Error())
+		return
+	}
+	targetNode.TrafficLimit = limit
 	oldResetMode := service.NormalizeTrafficResetMode(oldNode.TrafficResetMode, oldNode.ResetDay)
 	oldEffectiveResetDay := 0
 	if oldResetMode == service.TrafficResetModeFixedDay {
@@ -451,12 +458,28 @@ func apiUpdateNode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 6. 保存更新
-	if err := database.DB.Save(&targetNode).Error; err != nil {
-		logger.Log.Error("更新节点数据库失败", "error", err, "ip", clientIP, "path", reqPath)
-		sendJSON(w, "error", "数据库更新失败")
+	// Never save a full snapshot over newer agent, accounting or tunnel state.
+	fields := []string{"Name", "RoutingType", "IsBlocked", "DisabledLinks", "IPV4", "IPV6", "IPMode",
+		"Links", "LinkIPModes", "LinkPorts", "TrafficLimitType", "TrafficLimit", "UpdatedAt"}
+	if req.RegionOverride != nil {
+		fields = append(fields, "Region", "RegionManual")
+	}
+	if resetRuleChanged {
+		fields = append(fields, "TrafficResetMode", "ResetDay", "TrafficResetIntervalDays", "TrafficResetAnchorAt", "TrafficResetAt")
+	}
+	if targetNode.TrafficLimit == 0 && (req.TrafficLimit != nil || strings.TrimSpace(req.TrafficLimitRaw) != "") {
+		targetNode.TrafficThresholdReached = false
+		targetNode.TrafficThresholdActionPending = false
+		fields = append(fields, "TrafficThresholdReached", "TrafficThresholdActionPending")
+	}
+	result := database.DB.Model(&database.NodePool{}).Where("uuid = ?", targetNode.UUID).Select(fields).Updates(&targetNode)
+	if result.Error != nil || result.RowsAffected != 1 {
+		logger.Log.Error("更新节点数据库失败", "error", result.Error, "ip", clientIP, "path", reqPath)
+		sendJSON(w, "error", "数据库更新失败，请刷新后重试")
 		return
 	}
-	service.UpdateNodeTrafficThresholdConfigFromNode(targetNode)
+	// Let the next report reload the committed threshold state, including pending work.
+	service.DeleteNodeTrafficThresholdConfig(targetNode.InstallID)
 
 	changedDetails := make([]string, 0)
 	if oldNode.Name != targetNode.Name {
@@ -646,6 +669,10 @@ func apiAddNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if _, err := service.ResolveTrafficLimit(req.TrafficLimitRaw, req.TrafficLimit); err != nil {
+		sendJSON(w, "error", err.Error())
+		return
+	}
 	parsedAnchor, err := service.ParseTrafficResetAnchorDate(req.TrafficResetAnchorDate)
 	if err != nil {
 		sendJSON(w, "error", err.Error())
@@ -728,6 +755,7 @@ type nodeResponseItem struct {
 	TrafficUp                int64             `json:"traffic_up"`
 	TrafficDown              int64             `json:"traffic_down"`
 	TrafficLimit             int64             `json:"traffic_limit"`
+	TrafficLimitBytes        string            `json:"traffic_limit_bytes"`
 	TrafficLimitType         string            `json:"traffic_limit_type"`
 	TrafficThresholdEnabled  bool              `json:"traffic_threshold_enabled"`
 	TrafficThresholdPercent  int               `json:"traffic_threshold_percent"`
@@ -783,6 +811,7 @@ func toNodeResponseItem(node database.NodePool, isSecure bool) nodeResponseItem 
 		TrafficUp:                node.TrafficUp,
 		TrafficDown:              node.TrafficDown,
 		TrafficLimit:             node.TrafficLimit,
+		TrafficLimitBytes:        strconv.FormatInt(node.TrafficLimit, 10),
 		TrafficLimitType:         node.TrafficLimitType,
 		TrafficThresholdEnabled:  node.TrafficThresholdEnabled,
 		TrafficThresholdPercent:  node.TrafficThresholdPercent,
@@ -950,6 +979,7 @@ func apiUpdateOfflineNotifySetting(w http.ResponseWriter, r *http.Request) {
 		updates["traffic_threshold_enabled"] = v > 0
 		if v <= 0 {
 			updates["traffic_threshold_reached"] = false
+			updates["traffic_threshold_action_pending"] = false
 		}
 	}
 
@@ -972,7 +1002,7 @@ func apiUpdateOfflineNotifySetting(w http.ResponseWriter, r *http.Request) {
 	// 内存立刻拉平最新的状态，保证推送不再查表
 	// ----------------------------------------------------
 	var node database.NodePool
-	queryErr := database.DB.Select("uuid", "install_id", "name", "traffic_limit", "traffic_limit_type", "traffic_threshold_enabled", "traffic_threshold_percent", "traffic_threshold_reached", "offline_notify_enabled", "offline_notify_grace_sec").Where("uuid = ?", req.UUID).First(&node).Error
+	queryErr := database.DB.Select("uuid", "install_id", "name", "traffic_limit", "traffic_limit_type", "traffic_threshold_enabled", "traffic_threshold_percent", "traffic_threshold_reached", "traffic_threshold_action_pending", "offline_notify_enabled", "offline_notify_grace_sec").Where("uuid = ?", req.UUID).First(&node).Error
 	if queryErr == nil {
 		service.UpdateNodeNotifyConfigFromDB(node.InstallID, node.OfflineNotifyEnabled, node.OfflineNotifyGraceSec, node.Name)
 		service.UpdateNodeTrafficThresholdConfigFromNode(node)
