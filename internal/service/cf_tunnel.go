@@ -66,7 +66,7 @@ func cfTunnelCredentialsPath(tunnelID string) string {
 var (
 	cfProcessMu   sync.Mutex
 	cfProcess     *os.Process
-	cfProcessCmd  *exec.Cmd
+	cfProcessDone chan struct{}
 	cfStartedAt   time.Time
 	cfProcessPID  int
 	cfRunning     bool
@@ -1332,7 +1332,8 @@ func StartCFTunnel() error {
 	}
 
 	cfProcess = cmd.Process
-	cfProcessCmd = cmd
+	done := make(chan struct{})
+	cfProcessDone = done
 	cfProcessPID = cmd.Process.Pid
 	cfStartedAt = time.Now()
 	cfRunning = true
@@ -1352,12 +1353,17 @@ func StartCFTunnel() error {
 
 		for {
 			err := cmd.Wait()
+			close(done)
 			lf.Close()
 
 			cfProcessMu.Lock()
+			if cfProcessDone != done {
+				cfProcessMu.Unlock()
+				return
+			}
 			cfRunning = false
 			cfProcess = nil
-			cfProcessCmd = nil
+			// Keep this generation until a new start replaces it.
 			cfProcessPID = 0
 			os.Remove(cfTunnelPIDFile)
 
@@ -1373,60 +1379,63 @@ func StartCFTunnel() error {
 				logger.Log.Warn("cloudflared 异常退出", "error", err, "retry", retryCount+1)
 			}
 
-			retryCount++
-			if retryCount > maxRetries {
-				logger.Log.Error("cloudflared 连续崩溃超过限制，停止重试", "max_retries", maxRetries)
-				return
-			}
+			for {
+				retryCount++
+				if retryCount > maxRetries {
+					logger.Log.Error("cloudflared 连续崩溃超过限制，停止重试", "max_retries", maxRetries)
+					return
+				}
 
-			// 指数退避
-			backoff := baseBackoff * time.Duration(1<<uint(retryCount-1))
-			if backoff > maxBackoff {
-				backoff = maxBackoff
-			}
-			logger.Log.Info("等待后重新启动 cloudflared...", "backoff", backoff.String())
-			time.Sleep(backoff)
+				// 指数退避
+				backoff := baseBackoff * time.Duration(1<<uint(retryCount-1))
+				if backoff > maxBackoff {
+					backoff = maxBackoff
+				}
+				logger.Log.Info("等待后重新启动 cloudflared...", "backoff", backoff.String())
+				time.Sleep(backoff)
 
-			// 重新启动
-			cfProcessMu.Lock()
-			if cfStopRequest {
+				// 重新启动
+				cfProcessMu.Lock()
+				if cfStopRequest || cfRunning || cfProcessDone != done {
+					cfProcessMu.Unlock()
+					return
+				}
+
+				newLf, err := os.OpenFile(logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+				if err != nil {
+					cfProcessMu.Unlock()
+					logger.Log.Error("重试打开日志文件失败", "error", err)
+					return
+				}
+
+				if tunnelToken != "" {
+					cmd = exec.Command(binPath, "tunnel", "--no-autoupdate", "--loglevel", "info",
+						"run", "--token", tunnelToken)
+				} else {
+					cmd = exec.Command(binPath, "tunnel", "--config", cfTunnelConfigYml, "--loglevel", "info", "run")
+				}
+				cmd.Stdout = newLf
+				cmd.Stderr = newLf
+				lf = newLf
+
+				if err := cmd.Start(); err != nil {
+					cfProcessMu.Unlock()
+					newLf.Close()
+					logger.Log.Error("重试启动 cloudflared 失败", "error", err)
+					continue
+				}
+
+				cfProcess = cmd.Process
+				done = make(chan struct{})
+				cfProcessDone = done
+				cfProcessPID = cmd.Process.Pid
+				cfStartedAt = time.Now()
+				cfRunning = true
+				os.WriteFile(cfTunnelPIDFile, []byte(strconv.Itoa(cmd.Process.Pid)), 0644)
+				logger.Log.Info("cloudflared 已重新启动", "pid", cmd.Process.Pid, "retry", retryCount)
 				cfProcessMu.Unlock()
-				return
+				break
 			}
-
-			newLf, err := os.OpenFile(logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
-			if err != nil {
-				cfProcessMu.Unlock()
-				logger.Log.Error("重试打开日志文件失败", "error", err)
-				return
-			}
-
-			if tunnelToken != "" {
-				cmd = exec.Command(binPath, "tunnel", "--no-autoupdate", "--loglevel", "info",
-					"run", "--token", tunnelToken)
-			} else {
-				cmd = exec.Command(binPath, "tunnel", "--config", cfTunnelConfigYml, "--loglevel", "info", "run")
-			}
-			cmd.Stdout = newLf
-			cmd.Stderr = newLf
-			lf = newLf
-
-			if err := cmd.Start(); err != nil {
-				cfProcessMu.Unlock()
-				newLf.Close()
-				logger.Log.Error("重试启动 cloudflared 失败", "error", err)
-				continue
-			}
-
-			cfProcess = cmd.Process
-			cfProcessCmd = cmd
-			cfProcessPID = cmd.Process.Pid
-			cfStartedAt = time.Now()
-			cfRunning = true
-			os.WriteFile(cfTunnelPIDFile, []byte(strconv.Itoa(cmd.Process.Pid)), 0644)
-			cfProcessMu.Unlock()
-
-			logger.Log.Info("cloudflared 已重新启动", "pid", cmd.Process.Pid, "retry", retryCount)
 		}
 	}()
 
@@ -1440,7 +1449,10 @@ func StartCFTunnel() error {
 func StopCFTunnel() {
 	cfProcessMu.Lock()
 	defer cfProcessMu.Unlock()
+	stopCFTunnelLocked()
+}
 
+func stopCFTunnelLocked() {
 	cfStopRequest = true
 
 	if cfProcess == nil {
@@ -1455,14 +1467,8 @@ func StopCFTunnel() {
 	} else {
 		cfProcess.Signal(os.Interrupt)
 		// 等待 5 秒，超时则强杀
-		done := make(chan struct{})
-		go func() {
-			if cfProcessCmd != nil {
-				cfProcessCmd.Wait()
-			}
-			close(done)
-		}()
-
+		// The monitor owns cmd.Wait. A second Wait races with it.
+		done := cfProcessDone
 		select {
 		case <-done:
 			// 正常退出
@@ -1474,7 +1480,7 @@ func StopCFTunnel() {
 
 	cfRunning = false
 	cfProcess = nil
-	cfProcessCmd = nil
+	cfProcessDone = nil
 	cfProcessPID = 0
 	os.Remove(cfTunnelPIDFile)
 

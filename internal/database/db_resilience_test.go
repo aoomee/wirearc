@@ -446,17 +446,19 @@ func TestSwitchDatabaseConfigWriteFailureKeepsOldDBAlive(t *testing.T) {
 
 	// Point dbConfigPath to an existing directory so atomic rename fails deterministically.
 	blockingDir := filepath.Join(dir, "dbconfig.json")
-	if err := os.Mkdir(blockingDir, 0700); err != nil {
-		t.Fatal(err)
-	}
 	dbConfigPath = blockingDir
+	t.Setenv(InitialAdminPasswordEnv, "TestFixtureOnly9147!")
 
 	openCalls := 0
 	openSQLiteFn = func() (*gorm.DB, error) {
 		openCalls++
+		// Inject the write failure only after the strict source config check.
+		if err := os.Mkdir(blockingDir, 0700); err != nil {
+			t.Fatal(err)
+		}
 		return openIsolatedSQLite(t, filepath.Join(dir, "new.db")), nil
 	}
-	err := SwitchDatabase(DBConfig{Type: "sqlite"})
+	err := SwitchDatabase(DBConfig{Type: "sqlite"}, false, func() error { t.Fatal("restart on failed save"); return nil })
 	if err == nil {
 		t.Fatal("expected SwitchDatabase to fail when dbconfig.json cannot be saved")
 	}

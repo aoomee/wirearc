@@ -271,7 +271,9 @@ func (h *TrafficHub) runTotalPersistLoop() {
 			sleepDur = intervalDur
 		}
 		time.Sleep(sleepDur)
+		trafficTransitionMu.RLock()
 		h.flushDirtyNodeTrafficTotal()
+		trafficTransitionMu.RUnlock()
 	}
 }
 
@@ -309,7 +311,7 @@ func (h *TrafficHub) runPointPersistLoop() {
 					}
 				}
 				if loadTrafficPointPersistIntervalSec() > 0 {
-					h.flushNodeTrafficPoint()
+					h.persistTrafficPointUnlessSwitching()
 				}
 			}
 			continue
@@ -324,7 +326,7 @@ func (h *TrafficHub) runPointPersistLoop() {
 		timer := time.NewTimer(sleepDur)
 		select {
 		case <-timer.C:
-			h.flushNodeTrafficPoint()
+			h.persistTrafficPointUnlessSwitching()
 		case <-h.pointPersistWakeCh:
 			if !timer.Stop() {
 				select {
@@ -333,10 +335,16 @@ func (h *TrafficHub) runPointPersistLoop() {
 				}
 			}
 			if loadTrafficPointPersistIntervalSec() > 0 {
-				h.flushNodeTrafficPoint()
+				h.persistTrafficPointUnlessSwitching()
 			}
 		}
 	}
+}
+
+func (h *TrafficHub) persistTrafficPointUnlessSwitching() {
+	trafficTransitionMu.RLock()
+	defer trafficTransitionMu.RUnlock()
+	h.flushNodeTrafficPoint()
 }
 
 type dirtyTrafficItem struct {
@@ -771,7 +779,8 @@ func HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 		// 确保内存态已初始化（在无锁状态下查库，避免持锁 DB I/O）
 		hub.ensureNodeLiveState(installID)
 
-		// 更新内存态
+		// Pause live counters while the panel takes the final database snapshot.
+		trafficTransitionMu.RLock()
 		hub.mu.Lock()
 		state, exists := hub.nodes[installID]
 		if !exists || state == nil {
@@ -865,6 +874,7 @@ func HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 		} else {
 			logger.Log.Warn("Agent WS 消息缺少 boot_id，忽略累计", "install_id", installID)
 		}
+		trafficTransitionMu.RUnlock()
 		totalRX := state.TotalRXBytes
 		totalTX := state.TotalTXBytes
 		reportedAt := state.LastLiveAt

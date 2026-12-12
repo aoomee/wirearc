@@ -3,12 +3,21 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"runtime"
+	"strconv"
+	"syscall"
+
+	"github.com/google/uuid"
 
 	"wirearc/internal/database"
 	"wirearc/internal/logger"
+	"wirearc/internal/service"
 )
 
 // ------------------- [数据库管理 API] -------------------
+
+var panelBootID = uuid.NewString()
 
 // apiGetDBStatus 获取当前数据库的状态信息
 func apiGetDBStatus(w http.ResponseWriter, r *http.Request) {
@@ -16,12 +25,17 @@ func apiGetDBStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	status := database.GetDBStatus()
-	cfg := database.GetCurrentDBConfig()
+	w.Header().Set("Cache-Control", "no-store")
+	status, cfg, err := database.GetDBStatus()
+	if err != nil {
+		sendJSON(w, "error", err.Error())
+		return
+	}
 
 	sendJSON(w, "success", map[string]interface{}{
-		"data":   status,
-		"config": cfg,
+		"boot_id": panelBootID,
+		"data":    status,
+		"config":  cfg,
 	})
 }
 
@@ -82,16 +96,22 @@ func apiSwitchDatabase(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Type     string `json:"type"`
-		Host     string `json:"host"`
-		Port     int    `json:"port"`
-		User     string `json:"user"`
-		Password string `json:"password"`
-		DBName   string `json:"dbname"`
-		SSLMode  string `json:"sslmode"`
+		RestartPanel bool   `json:"restart_panel"`
+		Type         string `json:"type"`
+		Host         string `json:"host"`
+		Port         int    `json:"port"`
+		User         string `json:"user"`
+		Password     string `json:"password"`
+		DBName       string `json:"dbname"`
+		SSLMode      string `json:"sslmode"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		sendJSON(w, "error", "请求数据格式错误")
+		return
+	}
+
+	if !req.RestartPanel {
+		sendJSON(w, "error", "切换数据库需要重启面板，请刷新页面后确认")
 		return
 	}
 
@@ -122,14 +142,57 @@ func apiSwitchDatabase(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := database.SwitchDatabase(cfg); err != nil {
-		logger.Log.Error("切换数据库失败", "type", req.Type, "error", err)
-		sendJSON(w, "error", "切换失败: "+err.Error())
+	handleDBSwitch(w, cfg, false)
+}
+
+// Activation is a panel-only restart. All workers, sessions and caches must
+// initialize against the new database; never swap the global handle in place.
+func handleDBSwitch(w http.ResponseWriter, cfg database.DBConfig, migrate bool) {
+	exe, err := os.Executable()
+	if err != nil || runtime.GOOS == "windows" {
+		sendJSON(w, "error", "当前环境不支持自动重启面板，未切换数据库")
 		return
 	}
+	if runtime.GOOS == "linux" {
+		exe = "/proc/self/exe"
+	}
+	if info, err := os.Stat(exe); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		sendJSON(w, "error", "无法确认面板可执行文件，未切换数据库")
+		return
+	}
+	if !airportSpeedJobsMu.TryLock() {
+		sendJSON(w, "error", "测速任务操作进行中，请稍后重试")
+		return
+	}
+	defer airportSpeedJobsMu.Unlock()
+	if len(airportSpeedJobsByID) != 0 {
+		sendJSON(w, "error", "请等待测速任务完成后再切换数据库")
+		return
+	}
+	notified := false
+	err = service.SwitchPanelDatabase(cfg, migrate, func() {
+		notified = true
+		sendPanelRestartNotice(w)
+	}, func() error { return syscall.Exec(exe, os.Args, os.Environ()) })
+	if err != nil {
+		logger.Log.Error("切换数据库失败", "type", cfg.Type, "error", err)
+		if !notified {
+			sendJSON(w, "error", "切换失败: "+err.Error())
+		}
+	}
+}
 
-	logger.Log.Info("数据库已成功切换", "type", req.Type)
-	sendJSON(w, "success", "数据库已成功切换为 "+req.Type)
+func sendPanelRestartNotice(w http.ResponseWriter) {
+	// Finish the body before exec closes the listener, including on HTTP/1.1.
+	body, _ := json.Marshal(map[string]any{"status": "success", "restarting": true, "boot_id": panelBootID})
+	w.Header().Set("Content-Type", "application/json")
+	// Do not leave a gzip stream unfinished when exec closes open sockets.
+	w.Header().Set("Content-Encoding", "identity")
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.Header().Set("Connection", "close")
+	w.WriteHeader(http.StatusAccepted)
+	_, _ = w.Write(body)
+	_ = http.NewResponseController(w).Flush()
 }
 
 // apiVacuumDatabase 对 PostgreSQL 执行 VACUUM 回收死元组占用的磁盘空间
@@ -174,12 +237,13 @@ func apiMigrateDatabase(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Host     string `json:"host"`
-		Port     int    `json:"port"`
-		User     string `json:"user"`
-		Password string `json:"password"`
-		DBName   string `json:"dbname"`
-		SSLMode  string `json:"sslmode"`
+		SwitchAfterMigration bool   `json:"switch_after_migration"`
+		Host                 string `json:"host"`
+		Port                 int    `json:"port"`
+		User                 string `json:"user"`
+		Password             string `json:"password"`
+		DBName               string `json:"dbname"`
+		SSLMode              string `json:"sslmode"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		sendJSON(w, "error", "请求数据格式错误")
@@ -207,7 +271,11 @@ func apiMigrateDatabase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 执行迁移
+	if req.SwitchAfterMigration {
+		handleDBSwitch(w, pgCfg, true)
+		return
+	}
+	// 保留旧版仅复制接口
 	if err := database.MigrateToPostgres(pgCfg); err != nil {
 		logger.Log.Error("数据迁移失败", "error", err)
 		sendJSON(w, "error", "迁移失败: "+err.Error())

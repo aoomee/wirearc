@@ -89,6 +89,10 @@ func loadDBConfigStrictFrom(path string) (DBConfig, error) {
 		}
 		return DBConfig{}, fmt.Errorf("读取数据库配置文件 %s 失败: %w", path, err)
 	}
+	return parseDBConfig(path, data)
+}
+
+func parseDBConfig(path string, data []byte) (DBConfig, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil || raw == nil {
 		return DBConfig{}, fmt.Errorf("数据库配置文件 %s 已损坏或不是有效的 JSON 对象", path)
@@ -121,16 +125,20 @@ func LoadDBConfig() DBConfig {
 
 // SaveDBConfig 原子保存数据库配置到文件（写临时文件 + fsync + rename）
 func SaveDBConfig(cfg DBConfig) error {
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return fmt.Errorf("序列化配置失败: %w", err)
+	}
+	return saveDBConfigBytes(data)
+}
+
+func saveDBConfigBytes(data []byte) error {
 	dir := filepath.Dir(dbConfigPath)
 	if dir == "" || dir == "." {
 		dir = "data"
 	}
 	if err := os.MkdirAll(dir, os.ModePerm); err != nil {
 		return fmt.Errorf("创建配置目录失败: %w", err)
-	}
-	data, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		return fmt.Errorf("序列化配置失败: %w", err)
 	}
 	tmp, err := os.CreateTemp(dir, ".dbconfig-*.tmp")
 	if err != nil {
@@ -162,13 +170,6 @@ func SaveDBConfig(cfg DBConfig) error {
 		return fmt.Errorf("原子替换配置文件失败: %w", err)
 	}
 	return nil
-}
-
-// GetCurrentDBConfig 获取当前数据库配置 (密码脱敏)
-func GetCurrentDBConfig() DBConfig {
-	cfg := LoadDBConfig()
-	cfg.Password = "" // 脱敏
-	return cfg
 }
 
 // ------------------- [模型定义区] -------------------
@@ -503,8 +504,12 @@ func buildPostgresDSN(cfg DBConfig) string {
 	if cfg.SSLMode == "" {
 		cfg.SSLMode = "disable"
 	}
-	return fmt.Sprintf("host=%s port=%d user=%s password=%s dbname=%s sslmode=%s TimeZone=Asia/Shanghai",
-		cfg.Host, cfg.Port, cfg.User, cfg.Password, cfg.DBName, cfg.SSLMode)
+	// Quote each pgx keyword value independently, including empty passwords.
+	quote := func(value string) string {
+		return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(value) + "'"
+	}
+	return fmt.Sprintf("host=%s port=%d user=%s password=%s dbname=%s sslmode=%s TimeZone=Asia/Shanghai connect_timeout=10",
+		quote(cfg.Host), cfg.Port, quote(cfg.User), quote(cfg.Password), quote(cfg.DBName), quote(cfg.SSLMode))
 }
 
 // openPostgres 打开 PostgreSQL 数据库连接
@@ -677,20 +682,12 @@ func InitDBWithError() error {
 		return fmt.Errorf("自动同步表结构失败: %w", err)
 	}
 
-	// 赋值给全局变量
+	// No partially initialized handle may escape to the background workers.
+	if err := prepareDefaults(db); err != nil {
+		closeHandle(db)
+		return err
+	}
 	DB = db
-
-	// 调用外部模块初始化默认系统设置
-	if err := initDefaultConfigs(); err != nil {
-		return fmt.Errorf("初始化安全配置失败: %w", err)
-	}
-
-	// PostgreSQL: 保障序列值与历史数据对齐（避免 duplicate key on node_traffic_stats_pkey）
-	if strings.EqualFold(cfg.Type, "postgres") {
-		if err := SyncNodeTrafficStatSequence(); err != nil && logger.Log != nil {
-			logger.Log.Warn("同步 node_traffic_stats 序列失败", "err", err.Error())
-		}
-	}
 	return nil
 }
 
@@ -708,9 +705,38 @@ func InitDB() {
 
 // ------------------- 数据库管理功能 -------------------
 
+// Managed tables in child-before-parent deletion order.
+var managedTables = []string{
+	"airport_speed_test_results",
+	"airport_speed_test_histories",
+	"airport_nodes",
+	"airport_subs",
+	"node_traffic_stats",
+	"wg_pair_nodes",
+	"port_forwards",
+	"forward_groups",
+	"dns_providers",
+	"wg_pairs",
+	"agent_identities",
+	"node_pool",
+	"custom_nodes",
+	"sys_config",
+}
+
 // GetDBStatus 获取当前数据库的状态信息
-func GetDBStatus() DBStatus {
-	cfg := LoadDBConfig()
+func GetDBStatus() (DBStatus, DBConfig, error) {
+	if !dbMu.TryRLock() {
+		return DBStatus{}, DBConfig{}, fmt.Errorf("数据库切换中")
+	}
+	defer dbMu.RUnlock()
+	cfg, err := LoadDBConfigStrict()
+	if err != nil {
+		return DBStatus{}, DBConfig{}, err
+	}
+	if DB == nil || DB.Dialector.Name() != cfg.Type {
+		return DBStatus{}, DBConfig{}, fmt.Errorf("运行中的数据库与配置不一致")
+	}
+	cfg.Password = ""
 	status := DBStatus{
 		Type:       cfg.Type,
 		Host:       cfg.Host,
@@ -722,16 +748,19 @@ func GetDBStatus() DBStatus {
 	}
 
 	// 健康检查
-	sqlDB, err := DB.DB()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	db := DB.WithContext(ctx)
+	sqlDB, err := db.DB()
 	if err != nil {
 		status.Healthy = false
 		status.HealthMsg = "无法获取数据库连接: " + err.Error()
-		return status
+		return status, cfg, nil
 	}
-	if err := sqlDB.Ping(); err != nil {
+	if err := sqlDB.PingContext(ctx); err != nil {
 		status.Healthy = false
 		status.HealthMsg = "数据库连接异常: " + err.Error()
-		return status
+		return status, cfg, nil
 	}
 	status.Healthy = true
 	status.HealthMsg = "运行正常"
@@ -739,7 +768,7 @@ func GetDBStatus() DBStatus {
 	// 获取数据库大小
 	if cfg.Type == "postgres" {
 		var size int64
-		row := sqlDB.QueryRow("SELECT pg_database_size(current_database())")
+		row := sqlDB.QueryRowContext(ctx, "SELECT pg_database_size(current_database())")
 		if err := row.Scan(&size); err == nil {
 			status.SizeBytes = size
 			status.SizeHuman = formatBytesHuman(size)
@@ -752,27 +781,25 @@ func GetDBStatus() DBStatus {
 		}
 	}
 
-	// 获取各表记录数
-	var count int64
-	DB.Model(&NodePool{}).Count(&count)
-	status.RecordInfo["node_pool"] = count
-	DB.Model(&NodeTrafficStat{}).Count(&count)
-	status.RecordInfo["node_traffic_stats"] = count
-	DB.Model(&SysConfig{}).Count(&count)
-	status.RecordInfo["sys_config"] = count
-	DB.Model(&AirportSub{}).Count(&count)
-	status.RecordInfo["airport_subs"] = count
-	DB.Model(&AirportNode{}).Count(&count)
-	status.RecordInfo["airport_nodes"] = count
-	DB.Model(&CustomNode{}).Count(&count)
-	status.RecordInfo["custom_nodes"] = count
-
-	status.TableCount = 6
-	return status
+	// 不将统计失败或缺表误报为健康的空表。
+	for _, name := range managedTables {
+		var count int64
+		if err := db.Table(name).Count(&count).Error; err != nil {
+			status.Healthy = false
+			status.HealthMsg = "无法读取数据表 " + name
+			return status, cfg, nil
+		}
+		status.RecordInfo[name] = count
+	}
+	status.TableCount = len(status.RecordInfo)
+	return status, cfg, nil
 }
 
 // TestPostgresConnection 测试 PostgreSQL 连接是否可用
 func TestPostgresConnection(cfg DBConfig) (string, error) {
+	if err := validatePostgresConfig(cfg); err != nil {
+		return "", err
+	}
 	dsn := buildPostgresDSN(cfg)
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
 		Logger: gormlogger.Default.LogMode(gormlogger.Silent),
@@ -786,118 +813,19 @@ func TestPostgresConnection(cfg DBConfig) (string, error) {
 	}
 	defer sqlDB.Close()
 
-	if err := sqlDB.Ping(); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := sqlDB.PingContext(ctx); err != nil {
 		return "", fmt.Errorf("Ping 失败: %w", err)
 	}
 
 	// 获取版本信息
 	var version string
-	row := sqlDB.QueryRow("SELECT version()")
+	row := sqlDB.QueryRowContext(ctx, "SELECT version()")
 	if err := row.Scan(&version); err != nil {
-		return "连接成功 (无法获取版本)", nil
+		return "", fmt.Errorf("读取 PostgreSQL 版本失败: %w", err)
 	}
 	return version, nil
-}
-
-// SwitchDatabase 切换数据库引擎
-func SwitchDatabase(cfg DBConfig) error {
-	dbMu.Lock()
-	defer dbMu.Unlock()
-
-	var newDB *gorm.DB
-	var err error
-
-	switch cfg.Type {
-	case "postgres":
-		newDB, err = openPostgresFn(cfg)
-	default:
-		cfg.Type = "sqlite"
-		newDB, err = openSQLiteFn()
-	}
-
-	if err != nil {
-		return fmt.Errorf("打开新数据库失败: %w", err)
-	}
-
-	closeNewDB := func() {
-		if sqlDB, closeErr := newDB.DB(); closeErr == nil {
-			_ = sqlDB.Close()
-		}
-	}
-
-	// 自动迁移表结构（全部初始化完成后再原子落盘配置并切换全局连接）
-	if err := autoMigrateAll(newDB); err != nil {
-		closeNewDB()
-		return fmt.Errorf("新数据库表结构迁移失败: %w", err)
-	}
-
-	// 初始化默认系统设置到新数据库（不提前污染全局 DB）
-	if err := initDefaultConfigsWithDB(newDB); err != nil {
-		closeNewDB()
-		return fmt.Errorf("初始化新数据库安全配置失败: %w", err)
-	}
-
-	// PostgreSQL: 切换前在新连接上主动对齐序列
-	if strings.EqualFold(cfg.Type, "postgres") {
-		if err := syncNodeTrafficStatSequenceForDB(newDB); err != nil && logger.Log != nil {
-			logger.Log.Warn("切换后同步 node_traffic_stats 序列失败", "err", err.Error())
-		}
-	}
-
-	// 先原子保存配置，失败时保留旧库持续可用
-	if err := SaveDBConfig(cfg); err != nil {
-		closeNewDB()
-		return fmt.Errorf("保存配置文件失败: %w", err)
-	}
-
-	// 发布新连接并关闭旧连接
-	oldDB := DB
-	DB = newDB
-	if oldDB != nil {
-		if sqlDB, err := oldDB.DB(); err == nil {
-			_ = sqlDB.Close()
-		}
-	}
-
-	if logger.Log != nil {
-		logger.Log.Info("数据库引擎已切换", "type", cfg.Type)
-	}
-	return nil
-}
-
-// MigrateToPostgres 从 SQLite 原子迁移所有数据到 PostgreSQL（任一阶段失败完整回滚目标库）
-func MigrateToPostgres(pgCfg DBConfig) error {
-	// 1. 打开 SQLite 源数据库
-	srcDB, err := openSQLiteFn()
-	if err != nil {
-		return fmt.Errorf("打开 SQLite 源数据库失败: %w", err)
-	}
-	if srcSqlDB, err := srcDB.DB(); err == nil {
-		defer srcSqlDB.Close()
-	}
-
-	// 2. 打开 PostgreSQL 目标数据库
-	dstDB, err := openPostgresFn(pgCfg)
-	if err != nil {
-		return fmt.Errorf("连接 PostgreSQL 目标数据库失败: %w", err)
-	}
-	if dstSqlDB, err := dstDB.DB(); err == nil {
-		defer dstSqlDB.Close()
-	}
-
-	// 3. 在目标数据库上创建表结构
-	if err := autoMigrateAll(dstDB); err != nil {
-		return fmt.Errorf("目标数据库表结构迁移失败: %w", err)
-	}
-
-	if err := migrateSQLiteToTarget(srcDB, dstDB, 500); err != nil {
-		return err
-	}
-
-	if logger.Log != nil {
-		logger.Log.Info("数据迁移完成: SQLite → PostgreSQL")
-	}
-	return nil
 }
 
 // migrateSQLiteToTarget 从一致的 SQLite 只读快照读取全部表，并在目标数据库的单个事务内
@@ -914,32 +842,20 @@ func migrateSQLiteToTarget(srcDB, dstDB *gorm.DB, batchSize int) error {
 	}
 	defer func() { _ = srcTx.Rollback() }()
 
+	return copySnapshot(srcTx, dstDB, batchSize, false)
+}
+
+func copySnapshot(srcTx, dstDB *gorm.DB, batchSize int, initialize bool) error {
 	// 目标库所有清理、写入、校验与序列同步在单一事务中原子完成。
 	return dstDB.Transaction(func(dstTx *gorm.DB) error {
 		// 1. 按子表 → 父表外键依赖顺序清空全部目标表（即使源表为空也必须清空目标表）。
-		clearOrder := []string{
-			"airport_speed_test_results",
-			"airport_speed_test_histories",
-			"airport_nodes",
-			"airport_subs",
-			"node_traffic_stats",
-			"wg_pair_nodes",
-			"port_forwards",
-			"forward_groups",
-			"dns_providers",
-			"wg_pairs",
-			"agent_identities",
-			"node_pool",
-			"custom_nodes",
-			"sys_config",
-		}
-		for _, table := range clearOrder {
+		for _, table := range managedTables {
 			if err := dstTx.Exec("DELETE FROM " + table).Error; err != nil {
 				return fmt.Errorf("清空目标表 %s 失败: %w", table, err)
 			}
 		}
 
-		expectedCounts := make(map[string]int64, len(clearOrder))
+		expectedCounts := make(map[string]int64, len(managedTables))
 
 		// 2. 按父表 → 子表外键依赖顺序写入全部表。
 		var n int64
@@ -1015,6 +931,10 @@ func migrateSQLiteToTarget(srcDB, dstDB *gorm.DB, batchSize int) error {
 		// 3. 提交前核对各表行数与关键外键关联完整性。
 		if err := verifyMigratedDataTx(dstTx, expectedCounts); err != nil {
 			return err
+		}
+
+		if initialize {
+			return prepareDefaults(dstTx)
 		}
 
 		// 4. 在同一事务内修正 PostgreSQL 自增序列，确保迁移后第一条新增记录正常写入。
