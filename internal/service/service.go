@@ -25,25 +25,26 @@ func GenerateRandomNodeName() string {
 
 // AddNode 核心写入节点逻辑
 func AddNode(name string, routingType int) (*database.NodePool, error) {
-	// 如果用户未输入名称，则自动生成
-	if name == "" {
-		name = GenerateRandomNodeName()
-	}
+	return CreateConfiguredNode(&database.NodePool{Name: name, RoutingType: routingType})
+}
 
-	node := &database.NodePool{
-		Name:        name,
-		RoutingType: routingType,             // 1:直连, 2:落地
-		Links:       make(map[string]string), // 初始化空的连接 map
+// CreateConfiguredNode publishes the node to the caches only after all settings are persisted.
+func CreateConfiguredNode(node *database.NodePool) (*database.NodePool, error) {
+	if node.Name == "" {
+		node.Name = GenerateRandomNodeName()
 	}
-
+	if node.Links == nil {
+		node.Links = make(map[string]string)
+	}
 	// 写入数据库
 	if err := database.DB.Create(node).Error; err != nil {
-		logger.Log.Error("服务层异常: 创建节点入库失败", "error", err, "node_name", name)
+		logger.Log.Error("服务层异常: 创建节点入库失败", "error", err, "node_name", node.Name)
 		return nil, err
 	}
 
 	// 立即将新节点添加到通知缓存，确保 Agent WS 连接时可被识别
 	AddNodeToNotifyCache(node)
+	UpdateNodeTrafficThresholdConfigFromNode(*node)
 
 	return node, nil
 }

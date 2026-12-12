@@ -50,6 +50,7 @@ jobs:
           node tests/settings-ui.cjs
           node tests/port-forward-ui.cjs
           node tests/sub-links-ui.cjs
+          node tests/airport-ui.cjs
       - run: bash -n scripts/smoke-docker.sh
 
   docker:

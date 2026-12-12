@@ -106,11 +106,26 @@ func SyncAirportSubscription(subID string) error {
 		return errors.New("订阅未解析到任何有效节点")
 	}
 
-	// 4. 事务更新：校验父订阅仍存在且版本/URL一致 -> 替换节点（保留状态）-> 提交
+	// Validate the complete replacement before changing node or usage data.
 	var filterConf database.SysConfig
-	filterInvalid := false
-	if err := database.DB.Where("key = ?", "airport_filter_invalid").First(&filterConf).Error; err == nil {
-		filterInvalid = (filterConf.Value == "true")
+	if err := database.DB.Where("key = ?", "airport_filter_invalid").Limit(1).Find(&filterConf).Error; err != nil {
+		return fmt.Errorf("读取机场过滤设置失败: %w", err)
+	}
+	nodesToInsert := make([]database.AirportNode, 0, len(newLinks))
+	for i, item := range newLinks {
+		if filterConf.Value == "true" && isInvalidNode(item.Name, item.Server, item.Port) {
+			continue
+		}
+		nodesToInsert = append(nodesToInsert, database.AirportNode{
+			SubID:         subID,
+			Name:          item.Name,
+			Protocol:      item.Protocol,
+			Link:          item.Link,
+			OriginalIndex: i,
+		})
+	}
+	if len(nodesToInsert) == 0 {
+		return errors.New("过滤后没有可用节点，已取消更新")
 	}
 
 	return database.DB.Transaction(func(tx *gorm.DB) error {
@@ -133,7 +148,8 @@ func SyncAirportSubscription(subID string) error {
 		}
 
 		var oldNodes []database.AirportNode
-		if err := tx.Where("sub_id = ?", subID).Order("original_index ASC, id ASC").Find(&oldNodes).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("sub_id = ?", subID).
+			Order("original_index ASC, id ASC").Find(&oldNodes).Error; err != nil {
 			return err
 		}
 
@@ -141,37 +157,8 @@ func SyncAirportSubscription(subID string) error {
 			return err
 		}
 
-		var nodesToInsert []database.AirportNode
-		for i, item := range newLinks {
-			// 【核心修复】：严格遵循用户偏好！
-			// 只要用户开启了过滤开关，且节点被鉴定为无效（包含结构错误或广告），
-			// 直接 continue 丢弃，绝对不加入 nodesToInsert，从而彻底不写入数据库！
-			if filterInvalid && isInvalidNode(item.Name, item.Server, item.Port) {
-				if logger.Log != nil {
-					logger.Log.Debug("根据用户偏好拦截无效节点，不写入数据库", "name", item.Name)
-				}
-				continue
-			}
-
-			nodesToInsert = append(nodesToInsert, database.AirportNode{
-				SubID:         subID,
-				Name:          item.Name,
-				Protocol:      item.Protocol,
-				Link:          item.Link,
-				OriginalIndex: i,
-				RoutingType:   0,
-			})
-		}
-
 		preserveAirportNodeRouting(oldNodes, nodesToInsert)
-
-		if len(nodesToInsert) > 0 {
-			if err := tx.Omit(clause.Associations).Create(&nodesToInsert).Error; err != nil {
-				return err
-			}
-		}
-
-		return nil
+		return tx.Omit(clause.Associations).CreateInBatches(&nodesToInsert, 100).Error
 	})
 }
 
@@ -235,6 +222,7 @@ func preserveAirportNodeRouting(oldNodes, newNodes []database.AirportNode) {
 		byLink[newNodes[i].Link] = queue[1:]
 		usedOld[oldIdx] = true
 		matchedNew[i] = true
+		newNodes[i].ID = oldNodes[oldIdx].ID
 		newNodes[i].RoutingType = oldNodes[oldIdx].RoutingType
 		matches++
 	}
@@ -476,7 +464,7 @@ func convertClashProxyToLink(p map[string]interface{}, cleanName string) string 
 	protoType := getString(p["type"])
 	server := getString(p["server"])
 	port := getInt(p["port"])
-	if port == 0 {
+	if port < 1 || port > 65535 {
 		return ""
 	}
 
@@ -684,7 +672,16 @@ func getInt(v interface{}) int {
 	case int:
 		return val
 	case float64:
+		if float64(int(val)) != val {
+			return 0
+		}
 		return int(val)
+	case string:
+		n, err := strconv.Atoi(strings.TrimSpace(val))
+		if err != nil {
+			return 0
+		}
+		return n
 	case int64:
 		return int(val)
 	default:
