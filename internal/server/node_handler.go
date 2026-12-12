@@ -652,77 +652,51 @@ func apiAddNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	node, err := service.AddNode(req.Name, req.RoutingType)
-	if err != nil {
-		logger.Log.Error("添加节点入库失败", "error", err, "ip", clientIP, "path", reqPath)
-		sendJSON(w, "error", "数据库写入失败")
+	now := time.Now()
+	node := &database.NodePool{
+		Name:                     req.Name,
+		RoutingType:              req.RoutingType,
+		CreatedAt:                now,
+		ResetDay:                 service.NormalizeNodeTrafficResetDay(req.ResetDay),
+		TrafficResetIntervalDays: service.NormalizeTrafficResetIntervalDays(req.TrafficResetIntervalDays),
+		TrafficLimitType:         service.NormalizeTrafficLimitType(req.TrafficLimitType),
+		TrafficLimit:             max(0, req.TrafficLimit),
+		Links:                    make(map[string]string),
+	}
+	node.TrafficResetMode = service.NormalizeTrafficResetMode(req.TrafficResetMode, node.ResetDay)
+	if node.TrafficResetMode != service.TrafficResetModeFixedDay {
+		node.ResetDay = 0
+	}
+	if node.TrafficResetMode == service.TrafficResetModeIntervalDays {
+		anchor := service.ResolveTrafficResetAnchor(parsedAnchor, now, now)
+		node.TrafficResetAnchorAt = &anchor
+	}
+	node.TrafficResetAt = service.ResolveTrafficResetAtOnRuleChange(node.TrafficResetMode, node.ResetDay, now)
+	if raw := strings.TrimSpace(req.TrafficLimitRaw); raw != "" {
+		node.TrafficLimit = service.ParseTrafficLimitInputToBytes(raw)
+	}
+
+	var defaults database.SysConfig
+	if err := database.DB.Where("key = ?", "pref_default_install_protocols").Limit(1).Find(&defaults).Error; err != nil {
+		sendJSON(w, "error", "读取默认安装协议失败")
 		return
 	}
-
-	// 补充更新 reset_day 和 traffic_limit
-	updates := map[string]interface{}{}
-	rawResetDay := service.NormalizeNodeTrafficResetDay(req.ResetDay)
-	resetMode := service.NormalizeTrafficResetMode(req.TrafficResetMode, rawResetDay)
-	resetDay := rawResetDay
-	if resetMode != service.TrafficResetModeFixedDay {
-		resetDay = 0
-	}
-	resetIntervalDays := service.NormalizeTrafficResetIntervalDays(req.TrafficResetIntervalDays)
-	updates["reset_day"] = resetDay
-	updates["traffic_reset_mode"] = resetMode
-	updates["traffic_reset_interval_days"] = resetIntervalDays
-	if resetMode == service.TrafficResetModeIntervalDays {
-		if parsedAnchor != nil {
-			updates["traffic_reset_anchor_at"] = *parsedAnchor
-		} else {
-			a := service.ResolveTrafficResetAnchor(nil, node.CreatedAt, time.Now())
-			updates["traffic_reset_anchor_at"] = a
+	if raw := strings.TrimSpace(defaults.Value); raw != "" && raw != "<empty>" {
+		var protocols []string
+		if err := json.Unmarshal([]byte(raw), &protocols); err != nil {
+			sendJSON(w, "error", "默认安装协议配置格式错误")
+			return
 		}
-	} else {
-		updates["traffic_reset_anchor_at"] = nil
-	}
-	updates["traffic_reset_at"] = service.ResolveTrafficResetAtOnRuleChange(resetMode, resetDay, time.Now())
-	trafficLimit := req.TrafficLimit
-	if raw := strings.TrimSpace(req.TrafficLimitRaw); raw != "" {
-		trafficLimit = service.ParseTrafficLimitInputToBytes(raw)
-	}
-	if trafficLimit > 0 {
-		updates["traffic_limit"] = trafficLimit
-	}
-	updates["traffic_limit_type"] = service.NormalizeTrafficLimitType(req.TrafficLimitType)
-
-	// 读取系统默认安装协议，自动为新节点添加空白协议（与编辑弹窗中手动添加空白协议效果一致）
-	var defaultProtoConfig database.SysConfig
-	if err := database.DB.Where("key = ?", "pref_default_install_protocols").First(&defaultProtoConfig).Error; err == nil {
-		rawVal := strings.TrimSpace(defaultProtoConfig.Value)
-		if rawVal != "" {
-			var defaultProtos []string
-			if jsonErr := json.Unmarshal([]byte(rawVal), &defaultProtos); jsonErr == nil && len(defaultProtos) > 0 {
-				if node.Links == nil {
-					node.Links = make(map[string]string)
-				}
-				for _, proto := range defaultProtos {
-					proto = strings.TrimSpace(proto)
-					if proto != "" {
-						node.Links[proto] = "" // 空内容，等待 Agent 部署后自动上报填充
-					}
-				}
-				if err := database.DB.Save(node).Error; err != nil {
-					logger.Log.Error("写入默认协议失败", "uuid", node.UUID, "error", err)
-				} else {
-					logger.Log.Info("已为新节点添加默认协议", "uuid", node.UUID, "protocols", defaultProtos)
-				}
+		for _, proto := range protocols {
+			if proto = strings.TrimSpace(proto); proto != "" {
+				node.Links[proto] = ""
 			}
 		}
 	}
-
-	if len(updates) > 0 {
-		if err := database.DB.Model(&database.NodePool{}).Where("uuid = ?", node.UUID).Updates(updates).Error; err != nil {
-			logger.Log.Error("补充更新节点属性失败", "uuid", node.UUID, "error", err)
-		}
-	}
-	if err := database.DB.Where("uuid = ?", node.UUID).First(&node).Error; err == nil {
-		service.UpdateNodeTrafficThresholdConfigFromNode(*node)
+	if _, err := service.CreateConfiguredNode(node); err != nil {
+		logger.Log.Error("添加节点入库失败", "error", err, "name", req.Name, "ip", clientIP, "path", reqPath)
+		sendJSON(w, "error", "数据库写入失败")
+		return
 	}
 
 	logger.Log.Info("节点添加成功", "uuid", node.UUID, "name", node.Name, "routing_type", node.RoutingType, "ip", clientIP, "path", reqPath)

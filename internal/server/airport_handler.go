@@ -119,6 +119,7 @@ func apiAirportAdd(w http.ResponseWriter, r *http.Request) {
 
 	sendJSON(w, "success", map[string]interface{}{
 		"message": "添加成功",
+		"synced":  syncStatus == "成功",
 		"id":      sub.ID,
 	})
 }
@@ -255,7 +256,7 @@ func apiAirportNodeRouting(w http.ResponseWriter, r *http.Request) {
 
 	var req struct {
 		ID          string `json:"id"`
-		RoutingType int    `json:"routing_type"`
+		RoutingType *int   `json:"routing_type"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		logger.Log.Warn("修改机场节点状态失败: JSON 解析异常", "error", err, "ip", clientIP, "path", reqPath)
@@ -263,6 +264,11 @@ func apiAirportNodeRouting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.RoutingType == nil || *req.RoutingType < 0 || *req.RoutingType > 2 {
+		sendJSON(w, "error", "请选择禁用、直连或落地")
+		return
+	}
+	routing := *req.RoutingType
 	var oldNode database.AirportNode
 	if err := database.DB.Where("id = ?", req.ID).First(&oldNode).Error; err != nil {
 		logger.Log.Warn("修改机场节点状态失败: 节点不存在", "id", req.ID, "ip", clientIP, "path", reqPath)
@@ -270,22 +276,25 @@ func apiAirportNodeRouting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 0=禁用, 1=直连, 2=落地
-	if err := database.DB.Model(&database.AirportNode{}).
-		Where("id = ?", req.ID).
-		Update("routing_type", req.RoutingType).Error; err != nil {
-
-		logger.Log.Error("修改机场节点状态失败", "id", req.ID, "error", err, "ip", clientIP, "path", reqPath)
+	result := database.DB.Model(&database.AirportNode{}).
+		Where("id = ? AND routing_type = ?", req.ID, oldNode.RoutingType).
+		Update("routing_type", routing)
+	if result.Error != nil {
+		logger.Log.Error("修改机场节点状态失败", "id", req.ID, "error", result.Error, "ip", clientIP, "path", reqPath)
 		sendJSON(w, "error", "数据库更新失败")
 		return
 	}
+	if result.RowsAffected == 0 {
+		sendJSON(w, "error", "节点已变更，请刷新后重试")
+		return
+	}
 
-	if oldNode.RoutingType != req.RoutingType {
+	if oldNode.RoutingType != routing {
 		logger.Log.Info("机场订阅节点状态已更新",
 			"id", oldNode.ID,
 			"sub_id", oldNode.SubID,
 			"name", oldNode.Name,
-			"changes", fmt.Sprintf("节点 %s 状态 %s -> %s", oldNode.Name, airportRoutingTypeLabel(oldNode.RoutingType), airportRoutingTypeLabel(req.RoutingType)),
+			"changes", fmt.Sprintf("节点 %s 状态 %s -> %s", oldNode.Name, airportRoutingTypeLabel(oldNode.RoutingType), airportRoutingTypeLabel(routing)),
 			"ip", clientIP,
 			"path", reqPath,
 		)
@@ -346,9 +355,15 @@ func apiAirportEdit(w http.ResponseWriter, r *http.Request) {
 	updates["updated_at"] = time.Now()
 
 	// 执行数据库更新
-	if err := database.DB.Model(&database.AirportSub{}).Where("id = ?", req.ID).Updates(updates).Error; err != nil {
-		logger.Log.Error("编辑机场订阅失败", "id", req.ID, "name", oldSub.Name, "error", err, "ip", clientIP, "path", reqPath)
+	result := database.DB.Model(&database.AirportSub{}).Where("id = ? AND version = ?", req.ID, oldSub.Version).Updates(updates)
+	if result.Error != nil {
+		logger.Log.Error("编辑机场订阅失败", "id", req.ID, "name", oldSub.Name, "error", result.Error, "ip", clientIP, "path", reqPath)
 		sendJSON(w, "error", "数据库更新失败")
+		return
+	}
+
+	if result.RowsAffected == 0 {
+		sendJSON(w, "error", "订阅已变更，请刷新后重试")
 		return
 	}
 

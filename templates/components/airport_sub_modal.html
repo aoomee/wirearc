@@ -1365,6 +1365,9 @@
         subs: [],
         nodes: [],
         currentSubId: null,
+        nodeRequest: 0,
+        historyRequest: 0,
+        savingRoutes: new Set(),
         editingSubId: null,
         deleteTimers: {},
         isMobile: window.innerWidth <= 768,
@@ -1378,8 +1381,13 @@
         const newIsMobile = window.innerWidth <= 768;
         if (newIsMobile !== airState.isMobile) {
             airState.isMobile = newIsMobile;
+            if (newIsMobile) {
+                document.getElementById('airDesktopNodesList').replaceChildren();
+                airState.isHistoryMode = false;
+                document.getElementById('btn-test-history')?.classList.remove('active');
+            }
             renderAirSubs();
-            if (airState.currentSubId) selectAirSub(airState.currentSubId);
+            if (airState.currentSubId) selectAirSub(airState.currentSubId, false);
         }
     });
 
@@ -1692,6 +1700,9 @@
     }
 
     async function loadAirSpeedHistory() {
+        if (!airState.isHistoryMode || airState.isMobile) return;
+        const request = ++airState.historyRequest;
+        const isCurrent = () => request === airState.historyRequest && airState.isHistoryMode && airState.currentSubId;
         const container = document.getElementById('airDesktopNodesList');
         if (!container) return;
         if (!airState.currentSubId) {
@@ -1703,7 +1714,8 @@
         try {
             const res = await fetch(`/api/airport/test/history?sub_id=${encodeURIComponent(airState.currentSubId)}`);
             const data = await res.json();
-            if (data.status !== 'success') {
+            if (!isCurrent()) return;
+            if (!res.ok || data.status !== 'success') {
                 container.innerHTML = '<div class="air-empty-state" style="padding:20px; color:#d74242;">加载历史失败</div>';
                 return;
             }
@@ -1759,12 +1771,15 @@
                 `;
             }).join('')}</div>`;
         } catch (_) {
+            if (!isCurrent()) return;
             container.innerHTML = '<div class="air-empty-state" style="padding:20px; color:#d74242;">加载历史失败</div>';
         }
     }
 
     async function viewAirSpeedHistoryResult(id) {
         if (!airState.currentSubId || !id) return;
+        const request = ++airState.historyRequest;
+        const isCurrent = () => request === airState.historyRequest && !airState.isHistoryMode && airState.currentSubId;
         airState.isHistoryMode = false;
         const btn = document.getElementById('btn-test-history');
         if (btn) btn.classList.remove('active');
@@ -1773,26 +1788,40 @@
         try {
             const res = await fetch(`/api/airport/test/history/results?id=${encodeURIComponent(id)}`);
             const data = await res.json();
-            if (data.status !== 'success') {
+            if (!isCurrent()) return;
+            if (!res.ok || data.status !== 'success') {
                 showAirSaveStatus(data.message || '加载历史测速结果失败', true);
                 return;
             }
 
             const details = Array.isArray(data.results) ? data.results : [];
-            const mapByNodeName = {};
-            details.forEach(item => {
-                if (!item) return;
-                const nameKey = String(item.node_name || '').trim();
-                if (!nameKey) return;
+            // Older refreshes regenerated IDs. Match names only when unique on both sides.
+            const byId = new Map();
+            const historyIds = new Map();
+            const nameCounts = new Map();
+            for (const node of airState.nodes) {
+                const name = String(node.name || '').trim();
+                nameCounts.set(name, (nameCounts.get(name) || 0) + 1);
+            }
+            for (const item of details) {
+                if (!item || !item.node_id) continue;
+                const name = String(item.node_name || '').trim();
+                if (!historyIds.has(name)) historyIds.set(name, new Set());
+                historyIds.get(name).add(item.node_id);
+                if (!byId.has(item.node_id)) byId.set(item.node_id, Object.create(null));
                 const type = String(item.result_type || '').trim().toLowerCase() || 'unknown';
-                if (!mapByNodeName[nameKey]) mapByNodeName[nameKey] = {};
-                if (!mapByNodeName[nameKey][type]) mapByNodeName[nameKey][type] = item;
-            });
+                byId.get(item.node_id)[type] = item;
+            }
 
             airState.nodes.forEach(node => {
                 const el = document.getElementById(`speed-tags-${node.id}`);
                 if (!el) return;
-                const rowTypeMap = mapByNodeName[String(node.name || '').trim()];
+                const name = String(node.name || '').trim();
+                const ids = historyIds.get(name);
+                let rowTypeMap = byId.get(node.id);
+                if (!rowTypeMap && name && nameCounts.get(name) === 1 && ids?.size === 1) {
+                    rowTypeMap = byId.get(ids.values().next().value);
+                }
                 if (!rowTypeMap) {
                     el.dataset.rtKey = '__history_empty__';
                     el.innerHTML = '<span class="air-tag" style="background:#f5f5f7; color:#999;">未测试</span>';
@@ -1806,6 +1835,7 @@
             const taskKey = (data.history && data.history.task_key) ? data.history.task_key : '-';
             showAirSaveStatus(`已载入历史任务 ${taskKey} 的测速结果`);
         } catch (_) {
+            if (!isCurrent()) return;
             showAirSaveStatus('加载历史测速结果失败', true);
         }
     }
@@ -1848,6 +1878,8 @@
 
     function renderAirSubs() {
         const listEl = document.getElementById('airSubList');
+        const expanded = airState.isMobile && airState.currentSubId
+            ? document.getElementById(`mobile-nodes-${airState.currentSubId}`) : null;
         listEl.innerHTML = '';
 
         airState.subs.forEach(sub => {
@@ -1884,14 +1916,14 @@
                 <div class="air-sub-header-row" onclick="selectAirSub('${sub.id}')">
                     <div class="air-sub-name-wrap">
                         <div class="air-sub-name-header">
-                            <span class="air-sub-name">${sub.name}</span>
+                            <span class="air-sub-name">${escapeAirHtml(sub.name)}</span>
                             ${airState.runningTests[sub.id] ? `<span class="air-sub-testing-icon" title="测速中"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg></span>` : ''}
                             ${trafficInlineTxt}
                         </div>
                         ${trafficHtml}
                     </div>
                     <div class="air-sub-actions">
-                        <button class="air-mini-btn" title="编辑" onclick="startEdit('${sub.id}', '${sub.name}', '${sub.url}', event)" style="color: var(--air-primary);">
+                        <button class="air-mini-btn" title="编辑" onclick="startEdit('${sub.id}', event)" style="color: var(--air-primary);">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                         </button>
                         <button class="air-mini-btn" title="更新" onclick="updateAirSub('${sub.id}', this, event)" style="color: var(--air-primary);">
@@ -1904,15 +1936,22 @@
                 </div>
                 ${airState.isMobile ? `<div class="air-mobile-nodes-wrapper" id="mobile-nodes-${sub.id}"></div>` : ''}
             `;
+            if (expanded && isActive) card.querySelector('.air-mobile-nodes-wrapper').replaceWith(expanded);
             listEl.appendChild(card);
         });
     }
 
-    async function selectAirSub(id) {
-        if (airState.isMobile && airState.currentSubId === id) {
+    async function selectAirSub(id, toggle = true) {
+        const request = ++airState.nodeRequest;
+        ++airState.historyRequest;
+        airState.nodes = [];
+        if (toggle && airState.isMobile && airState.currentSubId === id) {
             airState.currentSubId = null; renderAirSubs(); return;
         }
         if (typeof stopSpeedTest === 'function') stopSpeedTest();
+        if (airState.isMobile && airState.currentSubId && airState.currentSubId !== id) {
+            document.getElementById(`mobile-nodes-${airState.currentSubId}`)?.replaceChildren();
+        }
         airState.currentSubId = id;
         document.querySelectorAll('.air-sub-card').forEach(el => el.classList.remove('active'));
         const activeCard = document.getElementById(`sub-card-${id}`);
@@ -1942,29 +1981,35 @@
         try {
             const res = await fetch(`/api/airport/nodes?id=${id}`);
             const json = await res.json();
-            if (json.status === 'success') {
-                airState.nodes = json.nodes || [];
+            if (request !== airState.nodeRequest || airState.currentSubId !== id) return;
+            if (!res.ok || json.status !== 'success') throw new Error('加载失败');
+            airState.nodes = json.nodes || [];
 
-                if (!airState.isMobile) {
-                    const countBadge = document.getElementById('airNodeCountBadge');
-                    const countNum = document.getElementById('airNodeCountNum');
-                    if (countBadge && countNum) { countBadge.style.display = 'flex'; countNum.innerText = airState.nodes.length; }
-                }
+            if (!airState.isMobile) {
+                const countBadge = document.getElementById('airNodeCountBadge');
+                const countNum = document.getElementById('airNodeCountNum');
+                if (countBadge && countNum) { countBadge.style.display = 'flex'; countNum.innerText = airState.nodes.length; }
+            }
 
-                if (container && !airState.isMobile) { container.style.opacity = '1'; container.style.pointerEvents = 'auto'; }
+            if (container && !airState.isMobile) { container.style.opacity = '1'; container.style.pointerEvents = 'auto'; }
 
-                if (!airState.isMobile && airState.isHistoryMode) {
-                    loadAirSpeedHistory();
-                } else {
-                    renderAirNodes(airState.nodes, containerId);
-                    applyRunningProgressToCurrentSub();
-                }
+            if (!airState.isMobile && airState.isHistoryMode) {
+                loadAirSpeedHistory();
+            } else {
+                renderAirNodes(airState.nodes, containerId);
+                applyRunningProgressToCurrentSub();
+            }
 
-                if (airState.isMobile && activeCard) {
-                    setTimeout(() => { const sidebar = document.querySelector('.air-sidebar'); sidebar.scrollTo({ top: activeCard.offsetTop, behavior: 'auto' }); }, 100);
-                }
+            if (airState.isMobile && activeCard) {
+                setTimeout(() => {
+                    if (request === airState.nodeRequest && activeCard.isConnected) {
+                        document.querySelector('.air-sidebar').scrollTo({ top: activeCard.offsetTop, behavior: 'auto' });
+                    }
+                }, 100);
             }
         } catch (e) {
+            if (request !== airState.nodeRequest || airState.currentSubId !== id) return;
+            document.getElementById('airNodeCountBadge').style.display = 'none';
             if (container) { container.style.opacity = '1'; container.style.pointerEvents = 'auto'; container.innerHTML = '<div class="air-empty-state" style="padding:20px; color:#d74242;">加载失败</div>'; }
         }
     }
@@ -2013,7 +2058,7 @@
         sorted.forEach(node => {
             const item = document.createElement('div');
             item.className = 'air-node-item';
-            const protoTag = node.protocol ? `<span class="air-proto-tag">${node.protocol}</span>` : '';
+            const protoTag = node.protocol ? `<span class="air-proto-tag">${escapeAirHtml(node.protocol)}</span>` : '';
 
             // 当前选中状态图标
             let activeIcon = node.routing_type === 1 ? '🔵 直连' : (node.routing_type === 2 ? '🟠 落地' : '⭕ 禁用');
@@ -2036,7 +2081,7 @@
 
             item.innerHTML = `
                 <div class="air-node-row" onclick="toggleNodeLink('${node.id}', event)">
-                    <div class="air-node-name">${protoTag}${node.name}</div>
+                    <div class="air-node-name">${protoTag}${escapeAirHtml(node.name)}</div>
                     <div class="air-node-actions">
                         <div class="air-speed-tags" id="speed-tags-${node.id}"></div>
 
@@ -2053,9 +2098,9 @@
 
                         <div class="air-routing-wrapper" id="dropdown-${node.id}">
                             <div class="air-routing-capsule">
-                                <button class="air-capsule-item ${node.routing_type === 0 ? 'active' : ''}" data-val="0" onclick="setAirNodeRouting('${node.id}', 0, '${containerId}', event)">禁用</button>
-                                <button class="air-capsule-item ${node.routing_type === 1 ? 'active' : ''}" data-val="1" onclick="setAirNodeRouting('${node.id}', 1, '${containerId}', event)">直连</button>
-                                <button class="air-capsule-item ${node.routing_type === 2 ? 'active' : ''}" data-val="2" onclick="setAirNodeRouting('${node.id}', 2, '${containerId}', event)">落地</button>
+                                <button class="air-capsule-item ${node.routing_type === 0 ? 'active' : ''}" data-val="0" onclick="setAirNodeRouting('${node.id}', 0, event)">禁用</button>
+                                <button class="air-capsule-item ${node.routing_type === 1 ? 'active' : ''}" data-val="1" onclick="setAirNodeRouting('${node.id}', 1, event)">直连</button>
+                                <button class="air-capsule-item ${node.routing_type === 2 ? 'active' : ''}" data-val="2" onclick="setAirNodeRouting('${node.id}', 2, event)">落地</button>
                             </div>
                             <button class="air-circle-btn" title="修改分组" onclick="toggleRoutingMenu('${node.id}', event)" style="color: ${iconColor}; border-color: ${node.routing_type === 0 ? 'var(--air-border)' : iconColor};">
                                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"></line><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M18 9a9 9 0 0 1-9 9"></path></svg>
@@ -2144,20 +2189,48 @@
         if (!isActive) wrapper.classList.add('active');
     }
 
-    async function setAirNodeRouting(nodeId, type, containerId, event) {
+    async function setAirNodeRouting(nodeId, type, event) {
         event.stopPropagation();
         document.getElementById(`dropdown-${nodeId}`).classList.remove('active');
 
+        const subId = airState.currentSubId;
+        const request = airState.nodeRequest;
         const node = airState.nodes.find(n => n.id === nodeId);
-        if (node) node.routing_type = type;
-        renderAirNodes(airState.nodes, containerId);
-        showAirSaveStatus();
-
-        await fetch('/api/airport/node/routing', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: nodeId, routing_type: type })
-        });
+        if (!node || airState.savingRoutes.has(nodeId)) return;
+        airState.savingRoutes.add(nodeId);
+        const button = document.querySelector(`#dropdown-${nodeId} .air-circle-btn`);
+        if (button) button.disabled = true;
+        try {
+            const res = await fetch('/api/airport/node/routing', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: nodeId, routing_type: type })
+            });
+            const data = await res.json();
+            if (airState.currentSubId !== subId) return;
+            if (!res.ok || data.status !== 'success') {
+                showAirSaveStatus(data.message || '分组保存失败', true);
+                return;
+            }
+            if (request !== airState.nodeRequest) {
+                // A concurrent list read may have started before the save committed.
+                await selectAirSub(subId, false);
+                return;
+            }
+            const current = airState.nodes.find(n => n.id === nodeId);
+            if (current) current.routing_type = type;
+            if (current && !airState.isHistoryMode) {
+                if (airState.isMobile) renderAirNodes(airState.nodes, `mobile-nodes-${subId}`);
+                else filterAirNodes('desktop');
+                applyRunningProgressToCurrentSub();
+            }
+            showAirSaveStatus();
+        } catch (_) {
+            if (airState.currentSubId === subId) showAirSaveStatus('分组保存失败，请刷新确认', true);
+        } finally {
+            airState.savingRoutes.delete(nodeId);
+            if (button) button.disabled = false;
+        }
     }
 
     // ================= 测速占位逻辑 & 手动控制机制 =================
@@ -2337,8 +2410,11 @@
 
     // ================= CRUD 逻辑 =================
 
-    function startEdit(id, name, url, event) {
+    function startEdit(id, event) {
         event.stopPropagation();
+        const sub = airState.subs.find(item => item.id === id);
+        if (!sub) return;
+        const { name, url } = sub;
         airState.editingSubId = id;
         document.getElementById('airNewName').value = name;
         document.getElementById('airNewLink').value = url;
@@ -2373,7 +2449,8 @@
                 resetForm();
                 await loadAirSubs();
                 if (!isEdit) {
-                    showAirSaveStatus("添加成功");
+                    if (data.synced === false) showAirSaveStatus("已添加订阅，首次同步失败", true);
+                    else showAirSaveStatus("添加成功");
                     if (data.id) {
                         selectAirSub(data.id);
                     }
@@ -2404,12 +2481,14 @@
                 body: JSON.stringify({ id: id })
             });
 
-            if (res.ok) {
-                showAirSaveStatus("更新成功");
-                if (airState.currentSubId === id) selectAirSub(id);
-            } else {
-                showAirSaveStatus("更新失败", true);
+            const data = await res.json();
+            if (!res.ok || data.status !== 'success') {
+                showAirSaveStatus(data.message || "更新失败", true);
+                return;
             }
+            showAirSaveStatus("更新成功");
+            await loadAirSubs();
+            if (airState.currentSubId === id) await selectAirSub(id, false);
         } catch (e) {
             showAirSaveStatus("网络错误", true);
         } finally {
@@ -2462,6 +2541,7 @@
     let saveTimer;
     function showAirSaveStatus(text = "已保存", isError = false) {
         const el = document.getElementById('airStatusIndicator');
+        text = escapeAirHtml(text);
         if (isError) {
             el.style.color = 'var(--air-danger)';
             el.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg> ${text}`;
