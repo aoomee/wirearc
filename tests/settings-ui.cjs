@@ -61,6 +61,51 @@ const html=`<!doctype html><meta charset="utf-8">${markup}<script>
   await page.evaluate(()=>{triggerSysAutoSave();gsSettingsLoaded=false;triggerGsAutoSave()});
   await page.waitForTimeout(750);assert.equal(requests.length,before);
   assert.match(await page.locator('#gsSaveIndicator').innerText(),/尚未加载/);
+  // Exercise the actual database form without touching a real database.
+  const dbCode=['collectPgParams','resetDBTestBtn','testDBConnectionAction','waitForDBRestart','runDBSwitch','migrateAndSwitchAction','switchDatabaseAction','switchBackToSqlite'].map(name=>source('system_settings_modal.html',name)).join('\n');
+  const dbIds=new Set([...dbCode.matchAll(/getElementById\("([^"]+)"\)/g)].map(m=>m[1]));
+  const dbMarkup=[...dbIds].map(id=>id.startsWith('db_pg_')?`<input id="${id}">`:`<div id="${id}"></div>`).join('');
+  await page.setContent(dbMarkup+'<div id="dbSwitchBackWrap"><button>切回</button></div>');
+  await page.addScriptTag({content:'let dbCurrentType="sqlite",dbTestPassed=false,dbSwitchPending=false;\n'+dbCode});
+  const db=await page.evaluate(async()=>{
+   const field=id=>document.getElementById('db_pg_'+id);
+   field('host').value='db';field('password').value=" a'b ";
+   const notices=[],posts=[];
+   window.alert=message=>notices.push(message);
+   window.waConfirm=async()=>true;
+   window.fetch=async(url,opts)=>{
+    if(url==='/api/db/test-connection'){
+     if(field('host').value==='db') field('host').value='changed';
+     return Response.json({status:'success',version:'<b>pg</b>'});
+    }
+    posts.push([url,JSON.parse(opts.body)]);
+    return Response.json({status:'error',message:'<b>未完成</b>'});
+   };
+   await testDBConnectionAction();
+   await migrateAndSwitchAction(); // stale test must not authorize a new host
+   const stalePosts=posts.length;
+   await testDBConnectionAction();
+   window.waConfirm=async()=>{field('host').value='other';return true};
+   await migrateAndSwitchAction();
+   const changedPosts=posts.length;
+   window.waConfirm=async()=>true;
+   await testDBConnectionAction();
+   await Promise.all([migrateAndSwitchAction(),migrateAndSwitchAction()]);
+   await switchDatabaseAction();
+   await switchBackToSqlite();
+   const reply={restarting:true,boot_id:'original'};
+   let polls=0;
+   window.fetch=async()=>Response.json({status:'success',boot_id:++polls===1?'original':'new',data:{type:'postgres',healthy:true}});
+   await waitForDBRestart(reply,'postgres');
+   let wrongEngine=false;
+   try{await waitForDBRestart(reply,'sqlite')}catch{wrongEngine=true}
+   return {stalePosts,changedPosts,posts,notices,polls,wrongEngine,unsafe:document.querySelectorAll('#dbMigrateResult b, #dbTestResult b').length,result:document.getElementById('dbMigrateResult').textContent};
+  });
+  assert.equal(db.stalePosts,0);assert.equal(db.changedPosts,0);
+  assert.deepEqual(db.posts.map(([url])=>url),['/api/db/migrate','/api/db/switch','/api/db/switch']);
+  assert.equal(db.posts[0][1].switch_after_migration,true);assert.equal(db.posts[0][1].password," a'b ");
+  assert.equal(db.posts[1][1].restart_panel,true);assert.deepEqual(db.posts[2][1],{type:'sqlite',restart_panel:true});
+  assert.equal(db.unsafe,0);assert.equal(db.result,'<b>未完成</b>');assert.equal(db.polls,3);assert.equal(db.wrongEngine,true);
   assert.deepEqual(errors,[]);console.log('PASS: all six settings-save paths reject HTTP/JSON errors, show plain-text failures, preserve unsaved tokens, and block bulk saves after failed loading.');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exit(1)});

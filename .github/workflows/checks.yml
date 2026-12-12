@@ -16,6 +16,18 @@ jobs:
   tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: wirearc_ci
+          POSTGRES_USER: wirearc_ci
+          POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U wirearc_ci -d wirearc_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -34,6 +46,12 @@ jobs:
       - run: go test ./...
         env:
           WIREARC_TEST_NGINX: /usr/sbin/nginx
+      - name: PostgreSQL migration and rollback
+        run: |
+          go test -count=1 -v -run '^TestMigrateToRealPostgresIfConfigured$' ./internal/database
+          WIREARC_TEST_CUTOVER_DSN="$WIREARC_TEST_PG_DSN" go test -count=1 -v -run '^TestDBRestartInChildProcess$' ./internal/server
+        env:
+          WIREARC_TEST_PG_DSN: "host=127.0.0.1 port=${{ job.services.postgres.ports[5432] }} user=wirearc_ci password=ci-${{ github.run_id }}-${{ github.run_attempt }} dbname=wirearc_ci sslmode=disable"
       - name: Linux kernel WireGuard integration
         run: sudo unshare -n env "PATH=$PATH" WIREARC_TEST_KERNEL_WG=1 "$(which go)" test -v -run TestRealLinuxKernelWireGuard ./internal/agent/wgrelay
       - run: go vet ./...

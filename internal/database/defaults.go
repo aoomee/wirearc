@@ -3,6 +3,7 @@ package database
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -19,24 +20,17 @@ var SupportedProtocols = []string{
 	"trojan_wst", "trojan_hut",
 }
 
-// initDefaultConfigs 初始化默认的系统配置参数
-func initDefaultConfigs() error {
-	return initDefaultConfigsWithDB(DB)
-}
-
 func initDefaultConfigsWithDB(db *gorm.DB) error {
 	if err := initAuthSettingsWithDB(db); err != nil {
 		return err
 	}
-	// 初始化普通基础设置
-	initBasicSettingsWithDB(db)
-
-	// 初始化 sing-box 安装脚本模板参数
-	initProxySettingsWithDB(db)
-	return nil
+	if err := initBasicSettingsWithDB(db); err != nil {
+		return err
+	}
+	return initProxySettingsWithDB(db)
 }
 
-func initBasicSettingsWithDB(db *gorm.DB) {
+func initBasicSettingsWithDB(db *gorm.DB) error {
 	// 生成一个随机的 32 位 Hex 字符串作为默认的订阅 Token
 	secureBytes := make([]byte, 16)
 	rand.Read(secureBytes)
@@ -118,14 +112,7 @@ func initBasicSettingsWithDB(db *gorm.DB) {
 		{Key: "cf_ipopt_auto_update", Value: "false", Description: "是否启用 CloudflareST 自动更新"},
 	}
 
-	for _, config := range defaultConfigs {
-		if err := db.Where(SysConfig{Key: config.Key}).FirstOrCreate(&config).Error; err != nil {
-			if logger.Log != nil {
-				logger.Log.Error("初始化设置项配置失败", "key", config.Key, "err", err.Error())
-			}
-		}
-	}
-
+	return ensureDefaults(db, defaultConfigs)
 }
 
 func initAuthSettingsWithDB(db *gorm.DB) error {
@@ -143,7 +130,7 @@ func initAuthSettingsWithDB(db *gorm.DB) error {
 	return nil
 }
 
-func initProxySettingsWithDB(db *gorm.DB) {
+func initProxySettingsWithDB(db *gorm.DB) error {
 	defaultConfigs := []SysConfig{
 		{Key: "proxy_port_ss", Value: "20001", Description: "SS 默认监听端口"},
 		{Key: "proxy_port_hy2", Value: "20002", Description: "HY2 默认监听端口"},
@@ -187,12 +174,14 @@ func initProxySettingsWithDB(db *gorm.DB) {
 		{Key: "proxy_anytls_sni", Value: "learn.microsoft.com", Description: "AnyTLS 客户端 SNI 伪装域名"},
 	}
 
-	for _, config := range defaultConfigs {
+	return ensureDefaults(db, defaultConfigs)
+}
+
+func ensureDefaults(db *gorm.DB, defaults []SysConfig) error {
+	for _, config := range defaults {
 		if err := db.Where(SysConfig{Key: config.Key}).FirstOrCreate(&config).Error; err != nil {
-			if logger.Log != nil {
-				logger.Log.Error("初始化代理配置失败", "key", config.Key, "err", err.Error())
-			}
+			return fmt.Errorf("初始化配置项 %s 失败: %w", config.Key, err)
 		}
 	}
-
+	return nil
 }

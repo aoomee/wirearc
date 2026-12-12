@@ -3577,7 +3577,7 @@
                                         display: block;
                                         margin-bottom: 4px;
                                     ">SSL 模式</label>
-                                <select id="db_pg_sslmode" class="sys-select">
+                                <select id="db_pg_sslmode" class="sys-select" onchange="checkDBTestBtnVisibility()">
                                     <option value="disable">
                                         disable (不加密)
                                     </option>
@@ -6014,20 +6014,23 @@
         renderTgWhitelist();
     }
     // ================= 🗄️ 数据库配置管理 =================
-    let dbCurrentType = "sqlite"; // 当前数据库类型
-    let dbTestPassed = false; // 测试是否通过
+    let dbCurrentType = ""; // 当前数据库类型
+    let dbTestPassed = false; // 仅对通过测试的同一组参数有效
+    let dbSwitchPending = false;
 
     async function loadDBStatus(options = {}) {
+        if (dbSwitchPending) return;
         const silent = !!options.silent;
         if (sysInflight.database) return sysInflight.database;
         sysInflight.database = (async () => {
             try {
                 const res = await fetch("/api/db/status");
                 const result = await res.json();
-                if (result.status === "success") {
+                if (!res.ok || result.status !== "success") throw new Error(result.message || "数据库状态不可用");
+                if (!dbSwitchPending) {
                     const d = result.data;
                     const cfg = result.config;
-                    dbCurrentType = d.type || "sqlite";
+                    dbCurrentType = d.type;
 
                     // 渲染状态卡片
                     const engineEl = document.getElementById("dbEngineDisplay");
@@ -6078,9 +6081,14 @@
                     revealActiveSysForm("database");
                 }
             } catch (e) {
+                if (dbSwitchPending) return;
                 console.error("加载数据库状态失败", e);
+                dbCurrentType = "";
+                dbTestPassed = false;
+                document.getElementById("dbPostTestActions").style.display = "none";
+                document.getElementById("dbEngineDisplay").innerText = "加载失败";
+                document.getElementById("dbHealthDisplay").innerText = e.message;
                 if (!sysHydrated.database) {
-                    document.getElementById("dbEngineDisplay").innerText = "加载失败";
                     sysHydrated.database = true;
                     revealActiveSysForm("database");
                 }
@@ -6149,7 +6157,7 @@
         const host = document.getElementById("db_pg_host").value.trim();
         const dbname = document.getElementById("db_pg_dbname").value.trim();
         const user = document.getElementById("db_pg_user").value.trim();
-        const password = document.getElementById("db_pg_password").value.trim();
+        const password = document.getElementById("db_pg_password").value;
 
         const testWrap = document.getElementById("dbTestBtnWrap");
         const postTestActions = document.getElementById("dbPostTestActions");
@@ -6171,10 +6179,10 @@
     function collectPgParams() {
         return {
             host: document.getElementById("db_pg_host").value.trim(),
-            port: parseInt(document.getElementById("db_pg_port").value) || 5432,
+            port: Number(document.getElementById("db_pg_port").value || "5432"),
             dbname: document.getElementById("db_pg_dbname").value.trim(),
             user: document.getElementById("db_pg_user").value.trim(),
-            password: document.getElementById("db_pg_password").value.trim(),
+            password: document.getElementById("db_pg_password").value,
             sslmode: document.getElementById("db_pg_sslmode").value,
         };
     }
@@ -6184,6 +6192,7 @@
         const resultEl = document.getElementById("dbTestResult");
         const postTestActions = document.getElementById("dbPostTestActions");
         const migrateSection = document.getElementById("dbMigrateSection");
+        dbTestPassed = false;
         btn.disabled = true;
         btn.innerHTML = "⏳ 正在测试连接...";
         btn.className = "btn-sys-geo-action btn-sys-geo-loading";
@@ -6192,20 +6201,27 @@
 
         try {
             const params = collectPgParams();
+            if (!Number.isInteger(params.port) || params.port < 1 || params.port > 65535) {
+                resetDBTestBtn();
+                resultEl.textContent = "端口必须为 1 至 65535 之间的整数";
+                return;
+            }
             const res = await fetch("/api/db/test-connection", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(params),
             });
             const json = await res.json();
-            if (json.status === "success") {
-                dbTestPassed = true;
+            if (JSON.stringify(params) !== JSON.stringify(collectPgParams())) {
+                resetDBTestBtn();
+                return;
+            }
+            if (res.ok && json.status === "success") {
+                dbTestPassed = JSON.stringify(params);
                 btn.innerHTML = "✅ 连接成功";
                 btn.className = "btn-sys-geo-action btn-sys-geo-latest";
-                resultEl.innerHTML =
-                    '<span style="color: #16a34a;">' +
-                    (json.version || "连接成功") +
-                    "</span>";
+                resultEl.style.color = "#16a34a";
+                resultEl.textContent = json.version || "连接成功";
 
                 // 显示操作区域
                 postTestActions.style.display = "block";
@@ -6216,10 +6232,8 @@
                 dbTestPassed = false;
                 btn.innerHTML = "❌ 连接失败，点击重试";
                 btn.className = "btn-sys-geo-action btn-sys-geo-error";
-                resultEl.innerHTML =
-                    '<span style="color: #d74242;">' +
-                    (json.message || "未知错误") +
-                    "</span>";
+                resultEl.style.color = "#d74242";
+                resultEl.textContent = json.message || "未知错误";
             }
         } catch (e) {
             dbTestPassed = false;
@@ -6231,43 +6245,83 @@
         btn.disabled = false;
     }
 
-    async function switchDatabaseAction() {
-        if (!dbTestPassed) {
-            alert("请先通过连接测试");
-            return;
+    async function waitForDBRestart(reply, expected) {
+        if (!reply.restarting || !reply.boot_id) {
+            throw new Error("未收到面板重启确认，请刷新并核对数据库状态，勿重复迁移。");
         }
-        const switchMsg = "确认要直接切换到 PostgreSQL 吗？\n\n如果目标数据库是空的，切换后将丢失原有数据。\n建议选择下方的「迁移数据并切换」以保留数据。";
-        const switchConfirmed = typeof window.waConfirm === 'function'
-            ? await window.waConfirm(switchMsg, { title: '切换数据库', confirmText: '确认切换', tone: 'danger' })
-            : confirm(switchMsg);
-        if (!switchConfirmed) {
-            return;
+        const deadline = Date.now() + 45000;
+        while (Date.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 3000);
+            let current;
+            try {
+                const res = await fetch("/api/db/status", { cache: "no-store", signal: controller.signal });
+                if (res.redirected || res.status === 401 || res.status === 403) return;
+                if (!res.ok) continue;
+                current = await res.json();
+            } catch {
+                continue; // 面板和反向代理重连期间可能暂时不可用
+            } finally {
+                clearTimeout(timeout);
+            }
+            if (!current?.boot_id || current.boot_id === reply.boot_id) continue;
+            if (current.status === "success" && current.data?.healthy && current.data.type === expected) return;
+            throw new Error("面板重启后数据库状态与预期不符，请检查面板日志。");
         }
+        throw new Error("尚未确认面板重启，请检查运行状态和日志，勿重复迁移。");
+    }
 
-        const btn = document.getElementById("btnDBSwitch");
-        btn.disabled = true;
-        btn.innerHTML = "⏳ 切换中...";
-
+    async function runDBSwitch(type, migrate, message, btn) {
+        if (dbSwitchPending) return;
+        const params = type === "postgres" ? collectPgParams() : {};
+        const valid = () => type === "sqlite" || (
+            dbTestPassed === JSON.stringify(params) &&
+            dbTestPassed === JSON.stringify(collectPgParams()) &&
+            (!migrate || dbCurrentType === "sqlite")
+        );
+        if (!valid()) return alert("请核对当前数据库并重新测试连接");
+        dbSwitchPending = true;
+        const label = btn.textContent;
+        const result = document.getElementById("dbMigrateResult");
         try {
-            const params = collectPgParams();
-            params.type = "postgres";
-            const res = await fetch("/api/db/switch", {
+            message += "\n\n切换时面板将短暂重启，可能需要重新登录。请先备份数据。";
+            const confirmed = typeof window.waConfirm === "function"
+                ? await window.waConfirm(message, { title: "切换数据库", confirmText: migrate ? "确认迁移" : "确认切换", tone: "danger" })
+                : confirm(message);
+            if (!confirmed) return;
+            if (!valid()) return alert("连接参数已变化，请重新测试");
+            btn.disabled = true;
+            btn.textContent = migrate ? "正在迁移数据…" : "正在切换数据库…";
+            if (migrate) result.textContent = "";
+            const res = await fetch(migrate ? "/api/db/migrate" : "/api/db/switch", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(params),
+                body: JSON.stringify(migrate
+                    ? { ...params, switch_after_migration: true }
+                    : { ...params, type, restart_panel: true }),
             });
-            const json = await res.json();
-            if (json.status === "success") {
-                alert("✅ " + (json.message || "数据库切换成功"));
-                await loadDBStatus();
-            } else {
-                alert("❌ 切换失败: " + (json.message || "未知错误"));
+            const reply = await res.json();
+            if (!res.ok || reply.status !== "success") {
+                throw new Error(reply.message || "切换失败，请检查面板日志");
             }
+            btn.textContent = "等待面板重启…";
+            await waitForDBRestart(reply, type);
+            window.location.reload();
         } catch (e) {
-            alert("❌ 请求失败，请检查网络");
+            const reason = e instanceof TypeError || e instanceof SyntaxError
+                ? "连接已中断，请刷新确认数据库状态，勿重复迁移。" : e.message;
+            if (migrate) result.textContent = reason;
+            else alert(reason);
+        } finally {
+            dbSwitchPending = false;
+            btn.disabled = false;
+            btn.textContent = label;
         }
-        btn.disabled = false;
-        btn.innerHTML = "🔄 直接切换到 PostgreSQL";
+    }
+
+    async function switchDatabaseAction() {
+        return runDBSwitch("postgres", false, "直接切换到 PostgreSQL？本次不会复制当前数据，将使用目标库中的账户和配置。", document.getElementById("btnDBSwitch"));
     }
 
     async function vacuumDatabaseAction() {
@@ -6313,107 +6367,11 @@
     }
 
     async function switchBackToSqlite() {
-        const sqliteMsg = "确认要切换回 SQLite 吗？\n切换后系统将使用本地嵌入式数据库。";
-        const sqliteConfirmed = typeof window.waConfirm === 'function'
-            ? await window.waConfirm(sqliteMsg, { title: '切回 SQLite', confirmText: '确认切换', tone: 'warning' })
-            : confirm(sqliteMsg);
-        if (!sqliteConfirmed) {
-            return;
-        }
-
-        try {
-            const res = await fetch("/api/db/switch", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ type: "sqlite" }),
-            });
-            const json = await res.json();
-            if (json.status === "success") {
-                alert("✅ " + (json.message || "已切换回 SQLite"));
-                await loadDBStatus();
-            } else {
-                alert("❌ 切换失败: " + (json.message || "未知错误"));
-            }
-        } catch (e) {
-            alert("❌ 请求失败，请检查网络");
-        }
+        return runDBSwitch("sqlite", false, "切回本地 SQLite？当前 PostgreSQL 的数据不会复制到本地。", document.querySelector("#dbSwitchBackWrap button"));
     }
 
     async function migrateAndSwitchAction() {
-        if (!dbTestPassed) {
-            alert("请先通过连接测试");
-            return;
-        }
-        const migrateMsg = "确认要执行数据迁移并切换到 PostgreSQL 吗？\n\n此操作会清空目标 PostgreSQL 中的同名表数据，然后将 SQLite 的数据复制过去，完成后自动切换引擎。\n\n建议先备份 PostgreSQL 数据库。";
-        const migrateConfirmed = typeof window.waConfirm === 'function'
-            ? await window.waConfirm(migrateMsg, { title: '迁移并切换数据库', confirmText: '确认迁移', tone: 'danger' })
-            : confirm(migrateMsg);
-        if (!migrateConfirmed) {
-            return;
-        }
-
-        const btn = document.getElementById("btnDBMigrate");
-        const resultEl = document.getElementById("dbMigrateResult");
-        btn.disabled = true;
-        btn.innerHTML = "⏳ 迁移中，请稍候...";
-        btn.className = "btn-sys-geo-action btn-sys-geo-loading";
-        resultEl.innerHTML =
-            '<span style="color: #888;">正在迁移数据，这可能需要一些时间...</span>';
-
-        const params = collectPgParams();
-        try {
-            // 第一步：迁移数据
-            const migrateRes = await fetch("/api/db/migrate", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(params),
-            });
-            const migrateJson = await migrateRes.json();
-            if (migrateJson.status !== "success") {
-                btn.innerHTML = "❌ 迁移失败，点击重试";
-                btn.className = "btn-sys-geo-action btn-sys-geo-error";
-                resultEl.innerHTML =
-                    '<span style="color: #d74242;">' +
-                    (migrateJson.message || "迁移失败") +
-                    "</span>";
-                btn.disabled = false;
-                return;
-            }
-
-            // 第二步：自动切换到 PostgreSQL
-            resultEl.innerHTML =
-                '<span style="color: #888;">数据迁移完成，正在切换数据库引擎...</span>';
-            btn.innerHTML = "⏳ 正在切换引擎...";
-
-            params.type = "postgres";
-            const switchRes = await fetch("/api/db/switch", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(params),
-            });
-            const switchJson = await switchRes.json();
-            if (switchJson.status === "success") {
-                btn.innerHTML = "✅ 迁移并切换完成";
-                btn.className = "btn-sys-geo-action btn-sys-geo-latest";
-                resultEl.innerHTML =
-                    '<span style="color: #16a34a;">🎉 数据已迁移，数据库已切换为 PostgreSQL</span>';
-                // 刷新数据库状态
-                await loadDBStatus();
-            } else {
-                btn.innerHTML = "❌ 切换失败";
-                btn.className = "btn-sys-geo-action btn-sys-geo-error";
-                resultEl.innerHTML =
-                    '<span style="color: #d74242;">数据迁移成功，但切换引擎失败: ' +
-                    (switchJson.message || "未知错误") +
-                    "</span>";
-            }
-        } catch (e) {
-            btn.innerHTML = "❌ 请求失败，点击重试";
-            btn.className = "btn-sys-geo-action btn-sys-geo-error";
-            resultEl.innerHTML =
-                '<span style="color: #d74242;">网络请求失败</span>';
-        }
-        btn.disabled = false;
+        return runDBSwitch("postgres", true, "将 SQLite 数据迁移到 PostgreSQL 并切换？目标库中同名表的数据将被覆盖，迁移时会暂停写入。", document.getElementById("btnDBMigrate"));
     }
 </script>
 {{end}}
