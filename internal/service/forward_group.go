@@ -233,6 +233,12 @@ func CreateForwardGroup(req ForwardGroupRequest) (database.ForwardGroup, error) 
 	return created, err
 }
 
+// Adding a member, editing the shared destination and deleting a group must
+// observe the same parent row until commit. SQLite serializes writers itself.
+func lockForwardGroupRow(tx *gorm.DB, id string, group *database.ForwardGroup) error {
+	return tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(group, "id = ?", id).Error
+}
+
 func UpdateForwardGroup(req ForwardGroupRequest) (database.ForwardGroup, error) {
 	id := strings.TrimSpace(req.ID)
 	if id == "" {
@@ -241,12 +247,14 @@ func UpdateForwardGroup(req ForwardGroupRequest) (database.ForwardGroup, error) 
 	var updated database.ForwardGroup
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
 		var cur database.ForwardGroup
-		if err := tx.First(&cur, "id = ?", id).Error; err != nil {
+		if err := lockForwardGroupRow(tx, id, &cur); err != nil {
 			return errors.New("中转调度组不存在")
 		}
 		// Keep immutable landing/port while active members exist; otherwise allow editing.
 		var activeMembers int64
-		_ = tx.Model(&database.PortForward{}).Where("group_id = ? AND removing = ?", id, false).Count(&activeMembers).Error
+		if err := tx.Model(&database.PortForward{}).Where("group_id = ? AND removing = ?", id, false).Count(&activeMembers).Error; err != nil {
+			return err
+		}
 		if activeMembers > 0 {
 			req.PeerUUID = cur.PeerUUID
 			req.Protocol = cur.Protocol
@@ -320,16 +328,15 @@ func DeleteForwardGroup(id string) error {
 	if id == "" {
 		return errors.New("缺少中转组 ID")
 	}
-	return database.DB.Transaction(func(tx *gorm.DB) error {
+	var memberIDs []string
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
 		var cur database.ForwardGroup
-		if err := tx.First(&cur, "id = ?", id).Error; err != nil {
+		if err := lockForwardGroupRow(tx, id, &cur); err != nil {
 			return errors.New("中转调度组不存在")
 		}
 		// Mark all member routes for agent cleanup and detach from group so no listeners orphan.
-		var members []database.PortForward
-		_ = tx.Where("group_id = ?", id).Find(&members).Error
-		for _, m := range members {
-			forwardHealth.Delete(m.ID)
+		if err := tx.Model(&database.PortForward{}).Where("group_id = ?", id).Pluck("id", &memberIDs).Error; err != nil {
+			return err
 		}
 		if err := tx.Model(&database.PortForward{}).Where("group_id = ?", id).Updates(map[string]interface{}{
 			"removing": true,
@@ -337,14 +344,23 @@ func DeleteForwardGroup(id string) error {
 		}).Error; err != nil {
 			return err
 		}
-		if err := tx.Delete(&cur).Error; err != nil {
-			return err
-		}
-		forwardGroupCursorMu.Lock()
-		delete(forwardGroupCursors, id)
-		forwardGroupCursorMu.Unlock()
-		return nil
+		return tx.Delete(&cur).Error
 	})
+	if err != nil {
+		return err
+	}
+	// A rolled-back deletion must preserve the routes' last confirmations.
+	for _, memberID := range memberIDs {
+		forwardHealth.Delete(memberID)
+	}
+	forwardGroupCursorMu.Lock()
+	delete(forwardGroupCursors, id)
+	forwardGroupCursorMu.Unlock()
+	select {
+	case forwardWakeCh <- struct{}{}:
+	default:
+	}
+	return nil
 }
 
 func resolveGroupDDNSCreds(g database.ForwardGroup) (ddns.Credentials, bool) {

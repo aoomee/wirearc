@@ -209,6 +209,24 @@ func RenderClashConfig(relayURL, exitURL, baseURL, token string) (string, error)
 	if err != nil {
 		return "", err
 	}
+	// Forward groups share the Clash policy namespace with built-ins and
+	// user modules. Only change display names, never the provider keys.
+	seen := map[string]int{
+		"DIRECT": 1, "REJECT": 1, "REJECT-DROP": 1, "PASS": 1, "GLOBAL": 1, "COMPATIBLE": 1,
+		"🇨🇳 大陆": 1, "⛔️ 拒绝连接": 1, "🌐 DNS_Hijack": 1,
+		"总模式": 1, "💠 中转选择": 1, "订阅更新": 1, "DNS连接": 1, "漏网之鱼": 1,
+	}
+	for _, m := range finalActiveMods {
+		if m.Type != "reject" {
+			seen[m.Name] = 1
+		}
+	}
+	for _, p := range validCustomProxies {
+		seen[p.Name] = 1
+	}
+	for i := range groups {
+		groups[i].Name = dedupeName(groups[i].Name, seen)
+	}
 	data := ClashTemplateData{
 		ForwardGroups:           groups,
 		RelaySubURL:             exitURL,
