@@ -141,18 +141,6 @@ func forwardNodes(db *gorm.DB, r database.PortForward) (t forwardTarget, err err
 
 func CreateForward(q ForwardRequest) error {
 	q.GroupID = strings.TrimSpace(q.GroupID)
-	if q.GroupID != "" && database.DB != nil {
-		var grp database.ForwardGroup
-		if err := database.DB.First(&grp, "id = ?", q.GroupID).Error; err != nil {
-			return errors.New("所属中转调度组不存在")
-		}
-		q.PeerUUID = grp.PeerUUID
-		q.Protocol = grp.Protocol
-		q.EntryPort = grp.EntryPort
-	}
-	if q.EntryPort < 1 || q.EntryPort > 65535 || (q.Mode != "public" && q.Mode != "wireguard") || q.Protocol == "" {
-		return errors.New("端口、协议或传输方式无效")
-	}
 	if q.Priority <= 0 {
 		q.Priority = 10
 	}
@@ -165,6 +153,18 @@ func CreateForward(q ForwardRequest) error {
 	unlock := WGAcquireNodeLocks(q.EntryUUID, q.PeerUUID)
 	defer unlock()
 	return database.DB.Transaction(func(tx *gorm.DB) error {
+		if q.GroupID != "" {
+			var grp database.ForwardGroup
+			if err := lockForwardGroupRow(tx, q.GroupID, &grp); err != nil {
+				return errors.New("所属中转调度组不存在")
+			}
+			q.PeerUUID = grp.PeerUUID
+			q.Protocol = grp.Protocol
+			q.EntryPort = grp.EntryPort
+		}
+		if q.EntryPort < 1 || q.EntryPort > 65535 || (q.Mode != "public" && q.Mode != "wireguard") || q.Protocol == "" {
+			return errors.New("端口、协议或传输方式无效")
+		}
 		id := uuid.New()
 		r := database.PortForward{
 			EntryRemoved: true,
@@ -567,8 +567,9 @@ func TriggerPortForwardQuotaStop(nodeUUID string) {
 	}
 	for _, r := range rows {
 		forwardHealth.Store(r.ID, forwardObservation{
-			at:      time.Now(),
-			message: "节点已触发流量阈值停机，已暂停转发",
+			activeRev: forwardRevision(r),
+			at:        time.Now(),
+			message:   "节点已触发流量阈值停机，已暂停转发",
 		})
 		if r.Mode == "public" && !r.EntryRemoved && forwardReadyCheckFn(r.EntryInstallID, r.EntryIdentity) {
 			route := r
@@ -722,6 +723,9 @@ func runForward(ctx context.Context, r database.PortForward) {
 	}
 
 	obs := forwardObservation{
+		// Attribute failures to the attempted revision. Without a confirmed
+		// timestamp and matching link they cannot make the route healthy.
+		activeRev:        rev,
 		at:               now,
 		message:          err.Error(),
 		consecutiveFails: prev.consecutiveFails + 1,

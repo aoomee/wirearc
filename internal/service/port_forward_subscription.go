@@ -78,7 +78,12 @@ func forwardGroups() ([]ForwardGroup, error) {
 		}
 	}
 
-	sort.Slice(groups, func(i, j int) bool { return groups[i].Name < groups[j].Name })
+	sort.Slice(groups, func(i, j int) bool {
+		if groups[i].Name == groups[j].Name {
+			return groups[i].Key < groups[j].Key
+		}
+		return groups[i].Name < groups[j].Name
+	})
 	return groups, nil
 }
 
@@ -170,6 +175,13 @@ func ForwardProvider(key string) ([]byte, error) {
 		return nil, err
 	}
 	p := ClashProvider{}
+	seen := map[string]int{}
+	add := func(link string) {
+		if n := ParseLinkToClashNode(link, ""); n != nil {
+			n.Name = dedupeName(n.Name, seen)
+			p.Proxies = append(p.Proxies, n)
+		}
+	}
 
 	// Check managed ForwardGroups first.
 	if database.DB != nil && database.DB.Migrator().HasTable(&database.ForwardGroup{}) {
@@ -178,9 +190,7 @@ func ForwardProvider(key string) ([]byte, error) {
 			for _, g := range managed {
 				if managedGroupKey(g.ID) == key {
 					for _, link := range managedGroupSubscriptionLinks(vis, g) {
-						if n := ParseLinkToClashNode(link, ""); n != nil {
-							p.Proxies = append(p.Proxies, n)
-						}
+						add(link)
 					}
 					if len(p.Proxies) == 0 {
 						p.Proxies = []*ClashNode{{Name: "线路暂不可用", Type: "reject"}}
@@ -196,9 +206,7 @@ func ForwardProvider(key string) ([]byte, error) {
 		if forwardGroupKey(r.peer.UUID) != key {
 			continue
 		}
-		if n := ParseLinkToClashNode(r.link, ""); n != nil {
-			p.Proxies = append(p.Proxies, n)
-		}
+		add(r.link)
 	}
 	if len(p.Proxies) == 0 {
 		p.Proxies = []*ClashNode{{Name: "线路暂不可用", Type: "reject"}}
