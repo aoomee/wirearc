@@ -362,6 +362,8 @@ func (h *TrafficHub) collectDirtyNodeTrafficAndClear() []dirtyTrafficItem {
 }
 
 func (h *TrafficHub) flushDirtyNodeTrafficTotal() {
+	trafficCycleMu.RLock()
+	defer trafficCycleMu.RUnlock()
 	items := h.collectDirtyNodeTrafficAndClear()
 	if len(items) == 0 {
 		return
@@ -391,6 +393,8 @@ func (h *TrafficHub) flushDirtyNodeTrafficTotal() {
 }
 
 func (h *TrafficHub) flushNodeTrafficPoint() {
+	trafficCycleMu.RLock()
+	defer trafficCycleMu.RUnlock()
 	// 先快照在线节点集合，避免持 hub.mu 期间再获取 hub.agentMu。
 	h.agentMu.RLock()
 	onlineSet := make(map[string]struct{}, len(h.agentConns))
@@ -511,6 +515,8 @@ func (h *TrafficHub) ensureNodeLiveState(installID string) {
 		return
 	}
 
+	trafficCycleMu.RLock()
+	defer trafficCycleMu.RUnlock()
 	baseRX, baseTX := loadNodeTrafficBase(installID)
 
 	h.mu.Lock()
@@ -861,9 +867,10 @@ func HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 		}
 		totalRX := state.TotalRXBytes
 		totalTX := state.TotalTXBytes
+		reportedAt := state.LastLiveAt
 		hub.mu.Unlock()
 
-		_ = CheckAndHandleNodeTrafficThresholdRealtime(installID, totalTX, totalRX)
+		_ = checkLiveThresholdAt(installID, totalTX, totalRX, reportedAt)
 
 		// 持久化 agent_version 到 NodePool（仅内存态检测到版本变更时查库更新）
 		if agentVersionChanged {
@@ -1338,8 +1345,8 @@ func HasRecentNodeTrafficSignal(installID string) bool {
 
 	hub := GetTrafficHub()
 	hub.mu.RLock()
+	defer hub.mu.RUnlock()
 	st, ok := hub.nodes[installID]
-	hub.mu.RUnlock()
 	if !ok || st == nil {
 		return false
 	}

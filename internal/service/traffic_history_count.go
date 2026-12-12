@@ -140,18 +140,6 @@ func DecrementTrafficHistoryCount(nodeUUID string, delta int64) {
 	_ = DecrementTrafficHistoryCountTx(database.DB, nodeUUID, delta)
 }
 
-// ResetTrafficHistoryCount 将指定节点的历史流量记录计数重置为 0。
-// 用于清除该节点所有历史流量数据后调用。
-func ResetTrafficHistoryCount(nodeUUID string) {
-	if database.DB == nil {
-		return
-	}
-	zero := int64(0)
-	database.DB.Model(&database.NodePool{}).
-		Where("uuid = ?", nodeUUID).
-		Update("traffic_history_count", zero)
-}
-
 // ClearNodeTrafficHistory 清除指定节点的所有历史流量数据并重置计数。
 // 不影响 NodePool 中的累计流量（traffic_up / traffic_down）。
 // 返回删除的记录条数和可能的错误。
@@ -163,9 +151,6 @@ func ClearNodeTrafficHistory(nodeUUID string) (int64, error) {
 	if err != nil {
 		return deleted, err
 	}
-
-	// 重置计数为 0
-	ResetTrafficHistoryCount(nodeUUID)
 
 	if logger.Log != nil {
 		logger.Log.Info("节点历史流量数据已清除", "node_uuid", nodeUUID, "deleted", deleted)

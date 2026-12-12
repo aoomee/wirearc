@@ -7,7 +7,7 @@ const template=name=>fs.readFileSync(path.join(root,'templates/components',name)
 const html=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${baseStyles}</style><script>
 window.allNodesData={}; function loadNodesList(){};
 window.streams=[]; window.EventSource=class { constructor(url){this.url=url;streams.push(this)} close(){this.closed=true} };
-</script>${template('edit_node_modal.html')}${template('node_wg_editor.html')}`;
+</script>${template('add_node_modal.html')}${template('edit_node_modal.html')}${template('node_wg_editor.html')}`;
 const reality='vless://11111111-1111-4111-8111-111111111111@203.0.113.1:443?security=reality&pbk=test&sni=example.com&type=tcp';
 const makeNode=(uuid,landing=false)=>({uuid,name:uuid==='a'?'入口 A':'落地 B',routing_type:landing?2:1,ipv4:landing?'203.0.113.2':'203.0.113.1',ipv6:landing?'2001:db8::2':'2001:db8::1',links:landing?{ss:'ss://mock@203.0.113.2:8388'}:{reality},link_ports:landing?{ss:8388}:{reality:443},disabled_links:[],created_at:'2026-10-01',agent_version:'test'});
 (async()=>{
@@ -82,6 +82,36 @@ const makeNode=(uuid,landing=false)=>({uuid,name:uuid==='a'?'入口 A':'落地 B
    const selectWG=async(peer='b')=>{if(!(await page.locator('#nodeWGCard').isVisible()))await page.locator('#nodeWGToggle').click();await page.locator('#nodeWGMode').selectOption('wg');await page.locator('#nodeWGPeer').selectOption(peer);};
    const complete=async(status='ok')=>{await page.waitForFunction(()=>streams.length>0);await page.evaluate(status=>streams.at(-1).onmessage({data:JSON.stringify({type:'result',status})}),status);};
    await page.goto('https://wg-editor.test/');await open();
+
+   // Both forms must preserve exact quotas. A typo must not become an unlimited node.
+   assert.deepEqual(await page.evaluate(async()=>{
+    const add=document.getElementById('nodeTrafficLimitInput');
+    add.value='20 GG';add.dispatchEvent(new Event('blur'));
+    await submitAddNode(new Event('submit'));
+    return [add.value,document.getElementById('addNodeIndicator').textContent,
+     formatTrafficLimitBytes('1074790400'),formatTrafficLimitBytes('9007199254740993')];
+   }),['20 GG','请填写有效限额，如 500 GB 或 0 B','1025.00 MB','9007199254740993 B']);
+   const beforeInput=saves.length;
+   await page.evaluate(()=>{
+    const el=document.getElementById('editNodeTrafficLimit');
+    el.value='12 GBB';normalizeEditTrafficLimitInput();triggerNodeAutoSave(true);
+   });
+   await page.waitForFunction(()=>editNodeSaveFailed && editNodeAutoSaveTimer===null);
+   assert.equal(saves.length,beforeInput,'invalid input touched the API');
+   assert.equal(await page.locator('#editNodeTrafficLimit').inputValue(),'12 GBB');
+   saveDelay=150;
+   await page.evaluate(()=>{document.getElementById('editNodeTrafficLimit').value='1 GB';triggerNodeAutoSave(true);});
+   await page.waitForFunction(()=>editNodeSaveRunning===1);
+   await page.evaluate(async()=>{
+    document.getElementById('editNodeTrafficLimit').value='1025 MB';
+    triggerNodeAutoSave();
+    await closeEditModal();
+   });
+   saveDelay=0;
+   assert.equal(saves.at(-1).traffic_limit,1074790400,'closing dropped the last pending edit');
+   assert.equal(await page.locator('#editNodeModal.active').count(),0);
+   await open();
+   assert.equal(await page.locator('#editNodeTrafficLimit').inputValue(),'1025.00 MB');
    assert.equal(await page.locator('#editNodeModal .edit-disclosure.is-open').count(),0,'all disclosure cards start collapsed on modal open');
    assert.equal(await page.locator('#protocolListContainer .protocol-card.expanded').count(),0,'existing protocol cards start collapsed on modal open');
    await page.locator('.segment-option[data-type="1"]').focus();await page.keyboard.press('Space');

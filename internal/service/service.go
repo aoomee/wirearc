@@ -81,11 +81,17 @@ func UpdateNode(uuid string, name string, routingType int, links map[string]stri
 		}
 	}
 
-	if err := database.DB.Save(&node).Error; err != nil {
+	result := database.DB.Model(&database.NodePool{}).Where("uuid = ?", uuid).
+		Select("Name", "RoutingType", "Links", "IsBlocked", "DisabledLinks", "IPV4", "IPV6", "Region", "UpdatedAt").Updates(&node)
+	if err := result.Error; err != nil {
 		logger.Log.Error("服务层异常: 保存节点更新失败", "error", err, "uuid", uuid)
 		return err
 	}
 
+	if result.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	DeleteNodeTrafficThresholdConfig(node.InstallID)
 	logger.Log.Debug("服务层: 节点数据更新成功", "uuid", uuid)
 	return nil
 }

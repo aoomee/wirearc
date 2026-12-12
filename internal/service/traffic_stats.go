@@ -48,7 +48,7 @@ func isNodeTrafficStatsPrimaryKeyConflict(err error) bool {
 func saveNodeTrafficTotalOnce(installID string, rxBytes, txBytes int64, reportedAt time.Time) (bool, error) {
 	now := time.Now()
 	res := database.DB.Model(&database.NodePool{}).
-		Where("install_id = ?", installID).
+		Where("install_id = ? AND (traffic_update_at IS NULL OR traffic_update_at <= ?)", installID, reportedAt).
 		Updates(map[string]interface{}{
 			"traffic_down":      rxBytes,
 			"traffic_up":        txBytes,
@@ -77,7 +77,7 @@ func SaveNodeTrafficTotalsBatch(items []TrafficBatchItem, reportedAt time.Time) 
 				continue
 			}
 			if err := tx.Model(&database.NodePool{}).
-				Where("install_id = ?", iid).
+				Where("install_id = ? AND (traffic_update_at IS NULL OR traffic_update_at <= ?)", iid, reportedAt).
 				Updates(map[string]interface{}{
 					"traffic_down":      item.RXBytes,
 					"traffic_up":        item.TXBytes,

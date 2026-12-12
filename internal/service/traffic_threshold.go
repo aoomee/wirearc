@@ -3,6 +3,7 @@ package service
 import (
 	"strings"
 	"sync"
+	"time"
 
 	"wirearc/internal/database"
 	"wirearc/internal/logger"
@@ -69,6 +70,10 @@ func DeleteNodeTrafficThresholdConfig(installID string) {
 }
 
 func CheckAndHandleNodeTrafficThresholdRealtime(installID string, upBytes, downBytes int64) bool {
+	return checkLiveThresholdAt(installID, upBytes, downBytes, time.Now())
+}
+
+func checkLiveThresholdAt(installID string, upBytes, downBytes int64, reportedAt time.Time) bool {
 	installID = strings.TrimSpace(installID)
 	if installID == "" {
 		return false
@@ -91,10 +96,17 @@ func CheckAndHandleNodeTrafficThresholdRealtime(installID string, upBytes, downB
 		TrafficThresholdActionPending: cfg.ActionPending,
 		TrafficUp:                     upBytes,
 		TrafficDown:                   downBytes,
+		TrafficUpdateAt:               &reportedAt,
 	}
 	used := ComputeTrafficUsedByLimitType(upBytes, downBytes, cfg.LimitType)
 	reached := CheckAndHandleNodeTrafficThreshold(node, used, "live-ws")
 	return reached
+}
+
+// Use integer arithmetic even at the upper end of the byte counter range.
+func quotaThresholdBytes(limit int64, percent int) int64 {
+	p := int64(NormalizeTrafficThresholdPercent(percent))
+	return max(1, (limit/100)*p+(limit%100)*p/100)
 }
 
 func CheckAndHandleNodeTrafficThreshold(node *database.NodePool, usedBytes int64, source string) bool {
@@ -104,7 +116,9 @@ func CheckAndHandleNodeTrafficThreshold(node *database.NodePool, usedBytes int64
 
 	node.TrafficLimitType = NormalizeTrafficLimitType(node.TrafficLimitType)
 	node.TrafficThresholdPercent = NormalizeTrafficThresholdPercent(node.TrafficThresholdPercent)
-	UpdateNodeTrafficThresholdConfigFromNode(*node)
+	if source != "live-ws" && source != "subscription" {
+		UpdateNodeTrafficThresholdConfigFromNode(*node)
+	}
 
 	enabled := node.TrafficThresholdEnabled && node.TrafficThresholdPercent > 0 && node.TrafficLimit > 0
 	if !enabled {
@@ -116,11 +130,7 @@ func CheckAndHandleNodeTrafficThreshold(node *database.NodePool, usedBytes int64
 		usedBytes = ComputeTrafficUsedByLimitType(node.TrafficUp, node.TrafficDown, node.TrafficLimitType)
 	}
 
-	thresholdBytes := int64(float64(node.TrafficLimit) * float64(node.TrafficThresholdPercent) / 100.0)
-	if thresholdBytes < 1 {
-		thresholdBytes = 1
-	}
-
+	thresholdBytes := quotaThresholdBytes(node.TrafficLimit, node.TrafficThresholdPercent)
 	reachedNow := usedBytes >= thresholdBytes
 	if !reachedNow {
 		setNodeTrafficThresholdState(node, false, false)
@@ -132,7 +142,10 @@ func CheckAndHandleNodeTrafficThreshold(node *database.NodePool, usedBytes int64
 
 	// 1. 先持久化“节点已超限”事实与“远端阻断待处理”状态，确保订阅立即排除该节点及其关联 WG 配对。
 	if !wasReached {
-		setNodeTrafficThresholdState(node, true, true)
+		if !persistThresholdState(node, true, true, source == "live-ws") {
+			// Do not mark an uncommitted action complete. Retry on the next report.
+			return true
+		}
 		go SendThresholdStopNotification(node.Name, node.TrafficThresholdPercent, usedBytes, thresholdBytes, node.TrafficLimit)
 	}
 
@@ -230,39 +243,60 @@ func getOrLoadTrafficThresholdConfig(installID string) *trafficThresholdRuntimeC
 	}
 
 	trafficThresholdMu.Lock()
-	trafficThresholdCache[cfg.InstallID] = cfg
-	trafficThresholdMu.Unlock()
-
+	if existing := trafficThresholdCache[installID]; existing != nil {
+		cfg = existing
+	} else {
+		trafficThresholdCache[installID] = cfg
+	}
 	copied := *cfg
+	trafficThresholdMu.Unlock()
 	return &copied
 }
 
 func setNodeTrafficThresholdState(node *database.NodePool, reached, actionPending bool) {
+	persistThresholdState(node, reached, actionPending, false)
+}
+
+func persistThresholdState(node *database.NodePool, reached, actionPending, persistLiveTotals bool) bool {
 	if node == nil {
-		return
+		return false
 	}
 	if node.TrafficThresholdReached == reached && node.TrafficThresholdActionPending == actionPending {
-		return
+		return true
 	}
-
+	if strings.TrimSpace(node.UUID) != "" && database.DB != nil {
+		q := database.DB.Model(&database.NodePool{}).Where("uuid = ?", node.UUID)
+		updates := map[string]interface{}{"traffic_threshold_reached": reached, "traffic_threshold_action_pending": actionPending}
+		if persistLiveTotals && node.TrafficUpdateAt != nil {
+			// Do not wait for the periodic flush: a restart must see the same
+			// byte totals that caused this stop, even if the agent is offline.
+			q = q.Where("(traffic_update_at IS NULL OR traffic_update_at <= ?) AND traffic_limit = ? AND traffic_threshold_enabled = ? AND traffic_threshold_percent = ?", *node.TrafficUpdateAt, node.TrafficLimit, true, node.TrafficThresholdPercent)
+			updates["traffic_up"] = node.TrafficUp
+			updates["traffic_down"] = node.TrafficDown
+			updates["traffic_update_at"] = *node.TrafficUpdateAt
+		}
+		result := q.Updates(updates)
+		if result.Error != nil || result.RowsAffected != 1 {
+			if result.Error != nil && logger.Log != nil {
+				logger.Log.Error("流量阈值状态未写入，等待重试", "uuid", node.UUID, "error", result.Error)
+			}
+			DeleteNodeTrafficThresholdConfig(node.InstallID)
+			// A storage failure must not suppress a protective stop. Do not act
+			// on a zero-row conditional update (stale sample or changed limit).
+			if result.Error != nil && reached && actionPending {
+				TriggerWGPairQuotaBlock(node.UUID)
+				TriggerPortForwardQuotaStop(node.UUID)
+			}
+			return false
+		}
+	}
 	node.TrafficThresholdReached = reached
 	node.TrafficThresholdActionPending = actionPending
-	if strings.TrimSpace(node.UUID) != "" && database.DB != nil {
-		database.DB.Model(&database.NodePool{}).Where("uuid = ?", node.UUID).Updates(map[string]interface{}{
-			"traffic_threshold_reached":        reached,
-			"traffic_threshold_action_pending": actionPending,
-		})
-	}
-
-	installID := strings.TrimSpace(node.InstallID)
-	if installID == "" {
-		return
-	}
-
 	trafficThresholdMu.Lock()
-	if cfg, ok := trafficThresholdCache[installID]; ok && cfg != nil {
+	if cfg := trafficThresholdCache[strings.TrimSpace(node.InstallID)]; cfg != nil && cfg.UUID == node.UUID {
 		cfg.Reached = reached
 		cfg.ActionPending = actionPending
 	}
 	trafficThresholdMu.Unlock()
+	return true
 }
