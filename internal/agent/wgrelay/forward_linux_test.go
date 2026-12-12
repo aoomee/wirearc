@@ -40,7 +40,7 @@ func TestForwardNamespaceWorker(t *testing.T) {
 	defer m.Close()
 	var public PublicForwards
 	defer public.Close()
-	if os.Getenv("WIREARC_FORWARD_LANDING") == "1" {
+	if marker := os.Getenv("WIREARC_FORWARD_LANDING"); marker != "" {
 		l, err := net.Listen("tcp4", "0.0.0.0:24443")
 		if err != nil {
 			t.Fatal(err)
@@ -52,7 +52,13 @@ func TestForwardNamespaceWorker(t *testing.T) {
 				if err != nil {
 					return
 				}
-				go func() { defer c.Close(); _, _ = io.Copy(c, c) }()
+				go func() {
+					defer c.Close()
+					// Distinguish identical echo servers behind different routes.
+					if _, err := io.WriteString(c, marker+":"); err == nil {
+						_, _ = io.Copy(c, c)
+					}
+				}()
 			}
 		}()
 	}
@@ -104,7 +110,7 @@ func newForwardWorker(t *testing.T, index int, landing bool) forwardWorker {
 	cmd := exec.Command("unshare", "-n", os.Args[0], "-test.run=^TestForwardNamespaceWorker$")
 	cmd.Env = append(os.Environ(), "WIREARC_FORWARD_WORKER=1")
 	if landing {
-		cmd.Env = append(cmd.Env, "WIREARC_FORWARD_LANDING=1")
+		cmd.Env = append(cmd.Env, "WIREARC_FORWARD_LANDING="+strconv.Itoa(index))
 	}
 	in, _ := cmd.StdinPipe()
 	out, _ := cmd.StdoutPipe()
@@ -151,22 +157,24 @@ func TestRealLinuxKernelWireGuardForwards(t *testing.T) {
 	kernelRun(t, "ip", "address", "add", "192.0.2.1/24", "dev", "fwbr")
 	kernelRun(t, "ip", "link", "set", "fwbr", "up")
 	landing := newForwardWorker(t, 10, true)
+	otherLanding := newForwardWorker(t, 13, true)
 	frontA := newForwardWorker(t, 11, false)
 	frontB := newForwardWorker(t, 12, false)
-	setup := func(w forwardWorker, index int) Payload {
-		a := Payload{Topology: TransparentTopology, PairID: fmt.Sprintf("%032x", index), Revision: 1, Role: "entry", LocalAddress: fmt.Sprintf("10.210.%d.1/32", index), PeerAddress: fmt.Sprintf("10.210.%d.2/32", index), ListenPort: 36100 + index, EntryPort: 24444, TargetPort: 24443}
+	setup := func(w, target forwardWorker, frontIP, index, port int) Payload {
+		t.Helper()
+		a := Payload{Topology: TransparentTopology, PairID: fmt.Sprintf("%032x", index), Revision: 1, Role: "entry", LocalAddress: fmt.Sprintf("10.210.%d.1/32", index), PeerAddress: fmt.Sprintf("10.210.%d.2/32", index), ListenPort: 36100 + index, EntryPort: port, TargetPort: 24443}
 		b := a
 		b.Role = "landing"
 		b.LocalAddress, b.PeerAddress = a.PeerAddress, a.LocalAddress
 		ka := w.call(t, "wg-prepare", a).PublicKey
-		kb := landing.call(t, "wg-prepare", b).PublicKey
+		kb := target.call(t, "wg-prepare", b).PublicKey
 		a.PeerPublicKey = kb
 		a.PeerPort = b.ListenPort
 		b.PeerPublicKey = ka
 		b.PeerPort = a.ListenPort
-		b.PeerEndpoint = fmt.Sprintf("192.0.2.%d", index)
+		b.PeerEndpoint = fmt.Sprintf("192.0.2.%d", frontIP)
 		w.call(t, "wg-configure", a)
-		landing.call(t, "wg-configure", b)
+		target.call(t, "wg-configure", b)
 		ref := Payload{PairID: a.PairID, Revision: 1}
 		w.call(t, "wg-verify", ref)
 		if !w.call(t, "wg-activate", ref).ProxyListening {
@@ -174,7 +182,7 @@ func TestRealLinuxKernelWireGuardForwards(t *testing.T) {
 		}
 		return ref
 	}
-	check := func(addr string) {
+	check := func(addr string, landingID int) {
 		t.Helper()
 		c, err := net.DialTimeout("tcp4", addr, 3*time.Second)
 		if err != nil {
@@ -186,18 +194,26 @@ func TestRealLinuxKernelWireGuardForwards(t *testing.T) {
 		if _, err = c.Write([]byte(payload)); err != nil {
 			t.Fatal(err)
 		}
-		buf := make([]byte, len(payload))
-		if _, err = io.ReadFull(c, buf); err != nil || string(buf) != payload {
+		want := strconv.Itoa(landingID) + ":" + payload
+		buf := make([]byte, len(want))
+		if _, err = io.ReadFull(c, buf); err != nil || string(buf) != want {
 			t.Fatalf("TCP stream mismatch: %q %v", buf, err)
 		}
 	}
-	a := setup(frontA, 11)
-	setup(frontB, 12)
-	check("192.0.2.11:24444")
-	check("192.0.2.12:24444")
+	a := setup(frontA, landing, 11, 11, 24444)
+	setup(frontB, landing, 12, 12, 24444)
+	setup(frontA, otherLanding, 11, 13, 24446)
+	check("192.0.2.11:24444", 10)
+	check("192.0.2.12:24444", 10)
 	public := Payload{PairID: "aaaaaaaaaaaaaaaa", Revision: 1, EntryPort: 24445, TargetPort: 24443, PeerEndpoint: "192.0.2.10"}
 	frontA.call(t, "public", public)
-	check("192.0.2.11:24445")
+	public.PairID = "bbbbbbbbbbbbbbbb"
+	public.EntryPort = 24447
+	public.PeerEndpoint = "192.0.2.13"
+	frontA.call(t, "public", public)
+	check("192.0.2.11:24445", 10)
+	check("192.0.2.11:24446", 13)
+	check("192.0.2.11:24447", 13)
 	a.Revision++
 	frontA.call(t, "wg-remove", a)
 	landing.call(t, "wg-remove", a)
@@ -205,8 +221,10 @@ func TestRealLinuxKernelWireGuardForwards(t *testing.T) {
 		c.Close()
 		t.Fatal("removed listener still open")
 	}
-	check("192.0.2.12:24444")
-	check("192.0.2.11:24445")
+	check("192.0.2.12:24444", 10)
+	check("192.0.2.11:24445", 10)
+	check("192.0.2.11:24446", 13)
+	check("192.0.2.11:24447", 13)
 	// Sever only B's tunnel. Its public listener must never reach the same
 	// landing's still-working public echo socket as an alternative.
 	kernelRun(t, "nsenter", "-t", frontB.pid, "-n", "ip", "link", "set", interfaceName(fmt.Sprintf("%032x", 12)), "down")
@@ -220,5 +238,7 @@ func TestRealLinuxKernelWireGuardForwards(t *testing.T) {
 			t.Fatal("broken WG route delivered data")
 		}
 	}
-	check("192.0.2.11:24445")
+	check("192.0.2.11:24445", 10)
+	check("192.0.2.11:24446", 13)
+	check("192.0.2.11:24447", 13)
 }
