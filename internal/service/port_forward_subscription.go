@@ -134,7 +134,7 @@ func managedGroupSubscriptionLinks(vis SubscriptionVisibilityConfig, g database.
 	// DDNS-enabled group exports one clean unified entry domain node only after
 	// DDNS has confirmed syncing the current domain/provider/TTL/credentials/active IP
 	// AND the synced active route+IP is verified healthy in the current candidate set.
-	if g.DDNSEnabled && strings.TrimSpace(g.DDNSDomain) != "" {
+	if g.DDNSEnabled {
 		activeHealthy := false
 		for _, c := range sorted {
 			if c.RouteID == g.ActiveRouteID && strings.TrimSpace(c.EntryIP) == strings.TrimSpace(g.ActiveIP) && strings.TrimSpace(g.ActiveIP) != "" {
@@ -149,6 +149,7 @@ func managedGroupSubscriptionLinks(vis SubscriptionVisibilityConfig, g database.
 		if unified, err := groupUnifiedDDNSLink(peer, g); err == nil {
 			return []string{unified}
 		}
+		return nil
 	}
 
 	// Non-DDNS group exports all healthy members ordered by the configured strategy (active first).

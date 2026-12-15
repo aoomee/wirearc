@@ -804,8 +804,8 @@ func TestStaleDNSRequestCannotConfirmRotatedCredentials(t *testing.T) {
 
 	// 3. Stale secret-v1 completion must NOT confirm secret-v2 or allow subscription publishing.
 	db.First(&g, "id = ?", grp.ID)
-	if g.DDNSSyncedSpec == forwardGroupDDNSSpec(g, g.ActiveIP) {
-		t.Fatalf("stale secret-v1 request must not confirm secret-v2 spec: %q", g.DDNSSyncedSpec)
+	if g.DDNSSyncedSpec != "" || g.ActiveIP != "" || g.ActiveRouteID != "" {
+		t.Fatal("stale credential completion changed selection or confirmation")
 	}
 	if links := managedGroupSubscriptionLinks(SubscriptionVisibilityConfig{}, g); len(links) != 0 {
 		t.Fatalf("expected subscription withheld until secret-v2 syncs, got %v", links)

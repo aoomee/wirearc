@@ -798,7 +798,7 @@ type ForwardView struct {
 	PeerName         string  `json:"peer_name,omitempty"`
 	UsedPercent      float64 `json:"used_percent,omitempty"`
 	HasTrafficLimit  bool    `json:"has_traffic_limit,omitempty"`
-	DaysUntilReset   int     `json:"days_until_reset,omitempty"`
+	DaysUntilReset   int     `json:"days_until_reset"`
 	IsGroupActive    bool    `json:"is_group_active,omitempty"`
 }
 
