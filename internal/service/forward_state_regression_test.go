@@ -83,10 +83,28 @@ func TestForwardStateLastMemberDisabled(t *testing.T) {
 	if err := db.Create(&r).Error; err != nil {
 		t.Fatal(err)
 	}
-	entry := database.NodePool{UUID: r.EntryUUID, InstallID: "ddns-entry", IPV4: "198.51.100.41"}
-	if err := db.Create(&entry).Error; err != nil {
+	entry := database.NodePool{UUID: r.EntryUUID, InstallID: "ddns-entry", RoutingType: 1, IPV4: "198.51.100.41"}
+	peer := database.NodePool{UUID: r.PeerUUID, InstallID: "ddns-peer", RoutingType: 2, IPV4: "198.51.100.42", Links: map[string]string{"reality": "vless://11111111-1111-4111-8111-111111111111@198.51.100.42:443?security=reality"}}
+	for _, node := range []*database.NodePool{&entry, &peer} {
+		if err := db.Create(node).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.EntryIdentity = seedBoundAgent(t, db, entry)
+	r.EntryInstallID = entry.InstallID
+	r.PeerInstallID = peer.InstallID
+	if err := db.Save(&r).Error; err != nil {
 		t.Fatal(err)
 	}
+	target, err := forwardNodes(db, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	forwardHealth.Store(r.ID, forwardObservation{at: now, confirmedAt: now, link: wgHash(forwardedLink(target, r)), specHash: forwardSpecHash(r, target), activeRev: r.Revision})
+	prevReady := forwardReadyCheckFn
+	forwardReadyCheckFn = func(string, string) bool { return true }
+	t.Cleanup(func() { forwardHealth.Delete(r.ID); forwardReadyCheckFn = prevReady })
 	mock := &blockingDDNSProvider{}
 	prevFactory := ddnsProviderFactory
 	ddnsProviderFactory = func(ddns.Credentials) (ddns.Provider, error) { return mock, nil }

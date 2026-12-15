@@ -83,6 +83,9 @@ func DaysUntilTrafficReset(node database.NodePool, now time.Time) int {
 	now = now.In(time.Local)
 	today := dayStartLocal(now)
 	mode := NormalizeTrafficResetMode(node.TrafficResetMode, node.ResetDay)
+	if shouldResetNodeTrafficNow(mode, NormalizeNodeTrafficResetDay(node.ResetDay), node.TrafficResetIntervalDays, node.TrafficResetAt, node.TrafficResetAnchorAt, node.CreatedAt, now) {
+		return 0
+	}
 	switch mode {
 	case TrafficResetModeCalendarMonth:
 		next := time.Date(today.Year(), today.Month()+1, 1, 0, 0, 0, 0, today.Location())
@@ -95,9 +98,6 @@ func DaysUntilTrafficReset(node database.NodePool, now time.Time) int {
 		day := NormalizeNodeTrafficResetDay(node.ResetDay)
 		if day <= 0 {
 			return -1
-		}
-		if shouldResetNodeTrafficNow(mode, day, 0, node.TrafficResetAt, nil, node.CreatedAt, now) {
-			return 0
 		}
 		targetThisMonth := day
 		if last := lastDayOfMonth(today); targetThisMonth > last {
@@ -167,6 +167,10 @@ func buildForwardCandidate(r database.PortForward, entry database.NodePool, obs 
 	return c
 }
 
+func (c ForwardCandidate) exhausted() bool {
+	return c.HasTrafficLimit && c.TrafficRemaining <= 0
+}
+
 func cmpPriorityTieBreak(a, b ForwardCandidate) bool {
 	if a.Priority != b.Priority {
 		return a.Priority < b.Priority
@@ -190,6 +194,9 @@ func SortForwardCandidates(group database.ForwardGroup, candidates []ForwardCand
 
 	sort.SliceStable(healthy, func(i, j int) bool {
 		a, b := healthy[i], healthy[j]
+		if (strategy == ForwardStrategyRemainingTraffic || strategy == ForwardStrategyResetCycle) && a.exhausted() != b.exhausted() {
+			return !a.exhausted()
+		}
 		switch strategy {
 		case ForwardStrategyLowestLatency:
 			la, lb := a.LatencyMs, b.LatencyMs
@@ -223,7 +230,10 @@ func SortForwardCandidates(group database.ForwardGroup, candidates []ForwardCand
 			if aHasCycle && a.DaysUntilReset != b.DaysUntilReset {
 				return a.DaysUntilReset < b.DaysUntilReset
 			}
-			if a.HasTrafficLimit && b.HasTrafficLimit && a.TrafficRemaining != b.TrafficRemaining {
+			if a.HasTrafficLimit != b.HasTrafficLimit {
+				return a.HasTrafficLimit
+			}
+			if a.HasTrafficLimit && a.TrafficRemaining != b.TrafficRemaining {
 				return a.TrafficRemaining > b.TrafficRemaining
 			}
 			return cmpPriorityTieBreak(a, b)
@@ -295,6 +305,10 @@ func ChooseForwardCandidate(group database.ForwardGroup, candidates []ForwardCan
 		return ForwardDecision{Selected: &chosen, Switched: true, Reason: reason}, rrCursor
 	}
 
+	if (strategy == ForwardStrategyRemainingTraffic || strategy == ForwardStrategyResetCycle) && current.exhausted() && !sorted[0].exhausted() {
+		best := sorted[0]
+		return ForwardDecision{Selected: &best, Switched: true, Reason: fmt.Sprintf("当前前置额度已用尽，切换至 %s", best.EntryName)}, rrCursor
+	}
 	switch strategy {
 	case ForwardStrategyFailover:
 		top := sorted[0]
@@ -357,11 +371,11 @@ func ChooseForwardCandidate(group database.ForwardGroup, candidates []ForwardCan
 		if best.RouteID == current.RouteID || inCooldown {
 			return ForwardDecision{Selected: current}, rrCursor
 		}
-		return ForwardDecision{
-			Selected: &best,
-			Switched: true,
-			Reason:   fmt.Sprintf("按重置周期切换至 %s（距重置 %d 天）", best.EntryName, best.DaysUntilReset),
-		}, rrCursor
+		reason := fmt.Sprintf("按重置周期切换至 %s", best.EntryName)
+		if best.DaysUntilReset >= 0 {
+			reason += fmt.Sprintf("（距重置 %d 天）", best.DaysUntilReset)
+		}
+		return ForwardDecision{Selected: &best, Switched: true, Reason: reason}, rrCursor
 
 	case ForwardStrategyQuotaRelay:
 		relayPct := float64(group.QuotaRelayPercent)

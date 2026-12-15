@@ -374,13 +374,15 @@ func resolveGroupDDNSCredsWithDB(db *gorm.DB, g database.ForwardGroup) (ddns.Cre
 	provider := strings.ToLower(strings.TrimSpace(g.DDNSProvider))
 	keyID := strings.TrimSpace(g.DDNSKeyID)
 	keySecret := strings.TrimSpace(g.DDNSKeySecret)
-	if pid := strings.TrimSpace(g.DDNSProviderID); pid != "" && db != nil && db.Migrator().HasTable(&database.DNSProvider{}) {
+	if pid := strings.TrimSpace(g.DDNSProviderID); pid != "" {
+		// A failed pool lookup must never substitute an unrelated inline or global account.
 		var dp database.DNSProvider
-		if err := db.First(&dp, "id = ?", pid).Error; err == nil {
-			provider = strings.ToLower(strings.TrimSpace(dp.Provider))
-			keyID = strings.TrimSpace(dp.KeyID)
-			keySecret = strings.TrimSpace(dp.KeySecret)
+		if db == nil || db.First(&dp, "id = ?", pid).Error != nil || strings.TrimSpace(dp.Provider) == "" {
+			return ddns.Credentials{}, false
 		}
+		provider = strings.ToLower(strings.TrimSpace(dp.Provider))
+		keyID = strings.TrimSpace(dp.KeyID)
+		keySecret = strings.TrimSpace(dp.KeySecret)
 	}
 	if provider == "" {
 		provider = ddns.ProviderCloudflare
@@ -395,9 +397,6 @@ func resolveGroupDDNSCredsWithDB(db *gorm.DB, g database.ForwardGroup) (ddns.Cre
 					usedGlobalCF = true
 				}
 			}
-		} else if globalToken := strings.TrimSpace(getCFConfig("cf_api_key")); globalToken != "" {
-			keySecret = globalToken
-			usedGlobalCF = true
 		}
 	}
 	return ddns.Credentials{
@@ -413,7 +412,7 @@ func forwardGroupDDNSSpecWithCreds(g database.ForwardGroup, creds ddns.Credentia
 	}
 	domain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(g.DDNSDomain), "."))
 	ip = strings.TrimSpace(ip)
-	if domain == "" || ip == "" {
+	if domain == "" || ip == "" || (g.DDNSProviderID != "" && creds.Provider == "") {
 		return ""
 	}
 	credDigest := wgHash(fmt.Sprintf("%s|%s|%s",
@@ -452,6 +451,9 @@ func applyGroupDDNSWithCreds(ctx context.Context, g database.ForwardGroup, creds
 	if !g.DDNSEnabled || strings.TrimSpace(g.DDNSDomain) == "" {
 		return nil
 	}
+	if g.DDNSProviderID != "" && creds.Provider == "" {
+		return errors.New("无法读取调度组绑定的 DNS 提供商")
+	}
 	prov, err := ddnsProviderFactory(creds)
 	if err != nil {
 		return err
@@ -463,15 +465,82 @@ func applyGroupDDNSWithCreds(ctx context.Context, g database.ForwardGroup, creds
 	}, ip)
 }
 
-func groupDDNSSpecStillCurrent(groupID, targetIP, expectedSpec string) bool {
-	if expectedSpec == "" || database.DB == nil {
-		return false
+func verifiedForwardTarget(db *gorm.DB, g database.ForwardGroup, r database.PortForward) (forwardTarget, error) {
+	if !r.Enabled || r.Removing || r.GroupID != g.ID || r.EntryPort != g.EntryPort || r.PeerUUID != g.PeerUUID || r.Protocol != g.Protocol {
+		return forwardTarget{}, errors.New("前置已停用或与调度组配置不一致")
 	}
-	var latest database.ForwardGroup
-	if err := database.DB.First(&latest, "id = ?", groupID).Error; err != nil {
-		return false
+	target, err := forwardNodes(db, r)
+	if err != nil {
+		return target, err
 	}
-	return forwardGroupDDNSSpec(latest, targetIP) == expectedSpec
+	v, ok := forwardHealth.Load(r.ID)
+	if !ok {
+		return target, errors.New("目标前置尚未通过探活确认")
+	}
+	obs := v.(forwardObservation)
+	if !obs.matchesTarget(r, target) || !obs.fresh(time.Now()) {
+		return target, errors.New("前置探活已失效，请等待重新确认")
+	}
+	return target, nil
+}
+
+// publishForwardSelection runs under lockForwardGroup. A failed or uncertain
+// DNS write must not advance the selected route, cooldown or rotation cursor.
+// The provider call runs outside both transactions so other routes can renew.
+func publishForwardSelection(ctx context.Context, g database.ForwardGroup, r database.PortForward, ip string, creds ddns.Credentials, writeDNS bool, updates map[string]any) error {
+	spec := forwardGroupDDNSSpecWithCreds(g, creds, ip)
+	if g.DDNSEnabled && spec == "" {
+		return errors.New("调度组 DDNS 配置不完整")
+	}
+	db := database.DB.WithContext(ctx)
+	// Session readiness reads the global pool and must run outside the
+	// transaction (production SQLite has one connection).
+	save := func(values map[string]any, pending bool) error {
+		if !forwardRouteAgentsReady(r) {
+			return errors.New("线路 Agent 已离线，未确认切换")
+		}
+		return db.Transaction(func(tx *gorm.DB) error {
+			var latest database.ForwardGroup
+			locked := clause.Locking{Strength: "UPDATE"}
+			if err := tx.Clauses(locked).First(&latest, "id = ?", g.ID).Error; err != nil {
+				return err
+			}
+			if !latest.UpdatedAt.Equal(g.UpdatedAt) || latest.DDNSEnabled != g.DDNSEnabled ||
+				(g.DDNSEnabled && forwardGroupDDNSSpecWithDB(tx, latest, ip) != spec) {
+				return errors.New("调度组或 DNS 配置已变更，请重试")
+			}
+			var member database.PortForward
+			if err := tx.Clauses(locked).First(&member, "id = ? AND revision = ?", r.ID, r.Revision).Error; err != nil {
+				return err
+			}
+			target, err := verifiedForwardTarget(tx, latest, member)
+			if err != nil {
+				return err
+			}
+			if target.entry.IPV4 != ip || member.EntryUUID != r.EntryUUID {
+				return errors.New("前置地址已变化，请重新确认")
+			}
+			if pending {
+				// A timeout may occur after the provider has already changed DNS.
+				// Withdraw the old confirmation before starting this request.
+				return tx.Model(&latest).UpdateColumn("ddns_synced_spec", "").Error
+			}
+			return tx.Model(&latest).Updates(values).Error
+		})
+	}
+	if writeDNS {
+		if err := save(nil, true); err != nil {
+			return err
+		}
+		if err := applyGroupDDNSWithCreds(ctx, g, creds, ip); err != nil {
+			// Only attach errors to the version that initiated the request.
+			result := db.Model(&database.ForwardGroup{}).Where("id = ? AND updated_at = ?", g.ID, g.UpdatedAt).Update("last_ddns_error", err.Error())
+			return errors.Join(err, result.Error)
+		}
+		updates["ddns_synced_spec"] = spec
+		updates["last_ddns_error"] = ""
+	}
+	return save(updates, false)
 }
 
 // Serialize provider writes and their database acknowledgements for a single group.
@@ -512,45 +581,17 @@ func ForceSwitchForwardGroup(ctx context.Context, groupID, routeID string) error
 	if !r.Enabled {
 		return errors.New("该前置线路已停用，无法切换为主用")
 	}
-	target, err := forwardNodes(database.DB, r)
+	target, err := verifiedForwardTarget(database.DB, g, r)
 	if err != nil {
 		return err
 	}
 	entry := target.entry
-	v, ok := forwardHealth.Load(r.ID)
-	if !ok {
-		return errors.New("目标前置尚未通过探活确认，暂不可切换")
-	}
-	obs := v.(forwardObservation)
-	if !obs.matchesTarget(r, target) || !obs.fresh(time.Now()) || !forwardRouteAgentsReady(r) {
-		return errors.New("目标前置当前不健康，拒绝切换")
-	}
-	ip := strings.TrimSpace(entry.IPV4)
-	if ip == "" {
-		return errors.New("目标前置缺少公网 IPv4")
-	}
 	creds, _ := resolveGroupDDNSCreds(g)
-	desiredSpec := forwardGroupDDNSSpecWithCreds(g, creds, ip)
-	ddnsErr := applyGroupDDNSWithCreds(ctx, g, creds, ip)
-	now := time.Now()
-	updates := map[string]interface{}{
-		"active_route_id":    r.ID,
-		"active_ip":          ip,
-		"active_entry_name":  entry.Name,
-		"last_switch_at":     &now,
-		"last_switch_reason": fmt.Sprintf("管理员手动切换至 %s (%s)", entry.Name, ip),
-		"all_down":           false,
-		"last_ddns_error":    "",
-	}
-	if ddnsErr != nil {
-		updates["last_ddns_error"] = ddnsErr.Error()
-	} else if desiredSpec != "" && groupDDNSSpecStillCurrent(g.ID, ip, desiredSpec) {
-		updates["ddns_synced_spec"] = desiredSpec
-	}
-	if err := database.DB.Model(&database.ForwardGroup{}).Where("id = ?", g.ID).Updates(updates).Error; err != nil {
-		return err
-	}
-	return ddnsErr
+	return publishForwardSelection(ctx, g, r, entry.IPV4, creds, g.DDNSEnabled, map[string]any{
+		"active_route_id": r.ID, "active_ip": entry.IPV4, "active_entry_name": entry.Name,
+		"last_switch_at": time.Now(), "last_switch_reason": fmt.Sprintf("管理员手动切换至 %s (%s)", entry.Name, entry.IPV4),
+		"all_down": false,
+	})
 }
 
 func TestForwardGroupDDNS(ctx context.Context, groupID string) (string, error) {
@@ -561,44 +602,38 @@ func TestForwardGroupDDNS(ctx context.Context, groupID string) (string, error) {
 	}
 	defer unlock()
 	var g database.ForwardGroup
-	if err := database.DB.First(&g, "id = ?", strings.TrimSpace(groupID)).Error; err != nil {
+	db := database.DB.WithContext(ctx)
+	if err := db.First(&g, "id = ?", groupID).Error; err != nil {
 		return "", errors.New("中转调度组不存在")
 	}
 	if !g.DDNSEnabled || strings.TrimSpace(g.DDNSDomain) == "" {
 		return "", errors.New("该中转组未启用 DDNS 或未填写域名")
 	}
-	// Prefer the current route when still enabled, then try other enabled entries by priority.
-	var targetIP string
-	err = database.DB.WithContext(ctx).Model(&database.PortForward{}).
-		Joins("JOIN node_pool ON node_pool.uuid = port_forwards.entry_uuid").
-		Where("port_forwards.group_id = ? AND port_forwards.enabled = ? AND port_forwards.removing = ?", g.ID, true, false).
-		Where("TRIM(node_pool.ipv4) <> ''").
-		Clauses(clause.OrderBy{Expression: clause.Expr{
-			SQL:  "CASE WHEN port_forwards.id = ? THEN 0 ELSE 1 END, port_forwards.priority, port_forwards.id",
-			Vars: []interface{}{g.ActiveRouteID},
-		}}).
-		Limit(1).Pluck("node_pool.ipv4", &targetIP).Error
-	if err != nil {
+	// Keep the current route when verified, then try enabled entries by priority.
+	var members []database.PortForward
+	if err := db.Where("group_id = ? AND enabled = ? AND removing = ?", g.ID, true, false).
+		Clauses(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN id = ? THEN 0 ELSE 1 END, priority, id", Vars: []any{g.ActiveRouteID}}}).
+		Find(&members).Error; err != nil {
 		return "", err
 	}
-	targetIP = strings.TrimSpace(targetIP)
-	if targetIP == "" {
-		return "", errors.New("组内暂无可用前置 IPv4，请先添加前置成员")
+	for _, r := range members {
+		target, err := verifiedForwardTarget(db, g, r)
+		if err != nil || !forwardRouteAgentsReady(r) {
+			continue
+		}
+		entry := target.entry
+		updates := map[string]any{"active_route_id": r.ID, "active_ip": entry.IPV4, "active_entry_name": entry.Name, "all_down": false}
+		if r.ID != g.ActiveRouteID || entry.IPV4 != g.ActiveIP || g.AllDown {
+			updates["last_switch_at"] = time.Now()
+			updates["last_switch_reason"] = "手动同步 DDNS 至 " + entry.Name
+		}
+		creds, _ := resolveGroupDDNSCreds(g)
+		if err := publishForwardSelection(ctx, g, r, entry.IPV4, creds, true, updates); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("已将 %s 解析同步至 %s", g.DDNSDomain, entry.IPV4), nil
 	}
-	creds, _ := resolveGroupDDNSCreds(g)
-	desiredSpec := forwardGroupDDNSSpecWithCreds(g, creds, targetIP)
-	if err := applyGroupDDNSWithCreds(ctx, g, creds, targetIP); err != nil {
-		_ = database.DB.Model(&database.ForwardGroup{}).Where("id = ?", g.ID).Update("last_ddns_error", err.Error()).Error
-		return "", err
-	}
-	updates := map[string]interface{}{"last_ddns_error": ""}
-	if desiredSpec != "" && groupDDNSSpecStillCurrent(g.ID, targetIP, desiredSpec) {
-		updates["ddns_synced_spec"] = desiredSpec
-	}
-	if err := database.DB.Model(&database.ForwardGroup{}).Where("id = ?", g.ID).Updates(updates).Error; err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("已将 %s 解析同步至 %s", g.DDNSDomain, targetIP), nil
+	return "", errors.New("暂无通过探活的在线前置，未修改 DNS")
 }
 
 func dispatchForwardGroupReconciles(ctx context.Context, groupBusy *sync.Map, workers *sync.WaitGroup) {
@@ -692,9 +727,8 @@ func reconcileOneForwardGroup(ctx context.Context, snapshot database.ForwardGrou
 
 	forwardGroupCursorMu.Lock()
 	cursor := forwardGroupCursors[g.ID]
-	decision, nextCursor := ChooseForwardCandidate(g, candidates, now, cursor)
-	forwardGroupCursors[g.ID] = nextCursor
 	forwardGroupCursorMu.Unlock()
+	decision, nextCursor := ChooseForwardCandidate(g, candidates, now, cursor)
 
 	if decision.Selected == nil {
 		// All entries down: keep existing DNS record intact to avoid NXDOMAIN negative caching
@@ -704,8 +738,11 @@ func reconcileOneForwardGroup(ctx context.Context, snapshot database.ForwardGrou
 				"all_down":           true,
 				"last_switch_reason": decision.Reason,
 			}
-			_ = database.DB.Model(&database.ForwardGroup{}).Where("id = ?", g.ID).Updates(updates).Error
-			go sendForwardGroupTelegramAlert(fmt.Sprintf("🚨 中转调度组全部不可用\n调度组：%s\n域名：%s\n状态：所有前置中转均不可达，已保持阻断等待恢复", g.Name, fallbackDomainLabel(g)))
+			res := database.DB.WithContext(ctx).Model(&database.ForwardGroup{}).Where("id = ? AND updated_at = ?", g.ID, g.UpdatedAt).Updates(updates)
+			if res.Error != nil || res.RowsAffected != 1 {
+				return
+			}
+			go sendForwardGroupTelegramAlert(database.DB, fmt.Sprintf("🚨 中转调度组全部不可用\n调度组：%s\n域名：%s\n状态：所有前置中转均不可达，已保持阻断等待恢复", g.Name, fallbackDomainLabel(g)))
 		}
 		return
 	}
@@ -714,10 +751,6 @@ func reconcileOneForwardGroup(ctx context.Context, snapshot database.ForwardGrou
 	creds, _ := resolveGroupDDNSCreds(g)
 	desiredSpec := forwardGroupDDNSSpecWithCreds(g, creds, chosen.EntryIP)
 	needDDNSSync := desiredSpec != "" && (g.DDNSSyncedSpec != desiredSpec || decision.Switched || g.ActiveIP != chosen.EntryIP || g.AllDown || g.LastDDNSError != "")
-	var ddnsErr error
-	if needDDNSSync {
-		ddnsErr = applyGroupDDNSWithCreds(ctx, g, creds, chosen.EntryIP)
-	}
 
 	if !decision.Switched && !decision.SlotAdvanced && !g.AllDown && g.ActiveIP == chosen.EntryIP && g.ActiveEntryName == chosen.EntryName && !needDDNSSync {
 		return
@@ -740,31 +773,31 @@ func reconcileOneForwardGroup(ctx context.Context, snapshot database.ForwardGrou
 		}
 		updates["last_switch_reason"] = reason
 	}
-	if ddnsErr != nil {
-		updates["last_ddns_error"] = ddnsErr.Error()
-		if logger.Log != nil {
-			logger.Log.Warn("中转组 DDNS 更新失败", "group", g.Name, "domain", g.DDNSDomain, "ip", chosen.EntryIP, "error", ddnsErr)
-		}
-	} else if needDDNSSync {
-		// Fence against concurrent DNS provider credential/config rotation while upsert was in flight.
-		if groupDDNSSpecStillCurrent(g.ID, chosen.EntryIP, desiredSpec) {
-			updates["last_ddns_error"] = ""
-			updates["ddns_synced_spec"] = desiredSpec
+	var selected database.PortForward
+	for _, m := range members {
+		if m.ID == chosen.RouteID {
+			selected = m
+			break
 		}
 	}
-	_ = database.DB.Model(&database.ForwardGroup{}).Where("id = ?", g.ID).Updates(updates).Error
-
+	if err := publishForwardSelection(ctx, g, selected, chosen.EntryIP, creds, needDDNSSync, updates); err != nil {
+		if logger.Log != nil {
+			logger.Log.Warn("调度组切换未确认", "group", g.Name, "error", err)
+		}
+		return
+	}
+	if nextCursor != cursor {
+		forwardGroupCursorMu.Lock()
+		forwardGroupCursors[g.ID] = nextCursor
+		forwardGroupCursorMu.Unlock()
+	}
 	if (decision.Switched || g.AllDown) && g.ActiveRouteID != "" {
 		ddnsNote := ""
-		if g.DDNSEnabled && g.DDNSDomain != "" {
-			if ddnsErr != nil {
-				ddnsNote = fmt.Sprintf("\nDDNS 更新失败：%s", ddnsErr.Error())
-			} else {
-				ddnsNote = fmt.Sprintf("\nDDNS：%s → %s", g.DDNSDomain, chosen.EntryIP)
-			}
+		if g.DDNSEnabled {
+			ddnsNote = fmt.Sprintf("\nDDNS：%s → %s", g.DDNSDomain, chosen.EntryIP)
 		}
-		go sendForwardGroupTelegramAlert(fmt.Sprintf("🔀 中转调度组自动切换\n调度组：%s\n当前主用：%s (%s)\n原因：%s%s",
-			g.Name, chosen.EntryName, chosen.EntryIP, decision.Reason, ddnsNote))
+		go sendForwardGroupTelegramAlert(database.DB, fmt.Sprintf("🔀 中转调度组自动切换\n调度组：%s\n当前主用：%s (%s)\n原因：%s%s",
+			g.Name, chosen.EntryName, chosen.EntryIP, updates["last_switch_reason"], ddnsNote))
 	}
 }
 
@@ -775,12 +808,12 @@ func fallbackDomainLabel(g database.ForwardGroup) string {
 	return fmt.Sprintf("策略组 (端口 %d)", g.EntryPort)
 }
 
-func sendForwardGroupTelegramAlert(text string) {
-	if database.DB == nil {
+func sendForwardGroupTelegramAlert(db *gorm.DB, text string) {
+	if db == nil {
 		return
 	}
 	var cfgList []database.SysConfig
-	if err := database.DB.Where("key IN ?", []string{"tg_bot_enabled", "tg_bot_token", "tg_bot_whitelist"}).Find(&cfgList).Error; err != nil {
+	if err := db.Where("key IN ?", []string{"tg_bot_enabled", "tg_bot_token", "tg_bot_whitelist"}).Find(&cfgList).Error; err != nil {
 		return
 	}
 	cfg := map[string]string{}
