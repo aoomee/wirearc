@@ -311,18 +311,29 @@ func (c *wgPairCoordinator) valid(p database.WGPair) bool {
 	return c.validState(p, true)
 }
 func (c *wgPairCoordinator) validState(p database.WGPair, online bool) bool {
-	return c.validStateWithDB(c.database(), p, online)
+	return c.validatedEntryLink(c.database(), p, online) != ""
 }
 
-func (c *wgPairCoordinator) validStateWithDB(db *gorm.DB, p database.WGPair, online bool) bool {
+// Return the actual source whose hash and dependencies were checked. The
+// historical pair copy is cleared during cleanup and can be empty after a retry.
+func (c *wgPairCoordinator) validatedEntryLink(db *gorm.DB, p database.WGPair, online bool) string {
 	var owners int64
 	if db.Model(&database.WGPairNode{}).Where("pair_id = ? AND node_uuid IN ?", p.ID, []string{p.EntryUUID, p.PeerUUID}).Count(&owners).Error != nil || owners != 2 {
-		return false
+		return ""
 	}
-	a, b, ah, bh, link, port, e := c.dependencyState(db, p.EntryUUID, p.PeerUUID, online)
-	source, entryPort, sourceErr := wgReality(a)
-	return p.TopologyVersion == 2 && sourceErr == nil && entryPort == p.EntryPort && wgHash(source) == p.LinkHash && e == nil && a.InstallID == p.EntryInstallID && b.InstallID == p.PeerInstallID && a.IPV4 == p.EntryIP && b.IPV4 == p.PeerIP && ah == p.EntryIdentityHash && bh == p.PeerIdentityHash && wgHash(link) == p.TargetLinkHash && port == p.TargetPort
+	a, b, ah, bh, link, port, err := c.dependencyState(db, p.EntryUUID, p.PeerUUID, online)
+	if err != nil || p.TopologyVersion != 2 || a.InstallID != p.EntryInstallID || b.InstallID != p.PeerInstallID ||
+		a.IPV4 != p.EntryIP || b.IPV4 != p.PeerIP || ah != p.EntryIdentityHash || bh != p.PeerIdentityHash ||
+		wgHash(link) != p.TargetLinkHash || port != p.TargetPort {
+		return ""
+	}
+	source, entryPort, err := wgReality(a)
+	if err != nil || entryPort != p.EntryPort || wgHash(source) != p.LinkHash {
+		return ""
+	}
+	return source
 }
+
 func SaveWGPair(ctx context.Context, r WGPairPush) (WGPairDTO, error) {
 	return wgDefault.save(ctx, r)
 }
@@ -588,6 +599,15 @@ func (c *wgPairCoordinator) request(ctx context.Context, p database.WGPair, entr
 	timeout := c.timeout
 	if timeout <= 0 {
 		timeout = 20 * time.Second
+	}
+	// A landing check can consume the remainder of the restart window.
+	// Never start another probe or renew the entry after that boundary.
+	if p.Status == "recovering" {
+		remaining := p.RecoveryDeadline.Sub(c.now())
+		if remaining <= 0 {
+			return nil, context.DeadlineExceeded
+		}
+		timeout = min(timeout, remaining)
 	}
 	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -858,6 +878,9 @@ func (c *wgPairCoordinator) healthFailure(p *database.WGPair, err error) {
 			delay = 5 * time.Second
 		}
 		p.NextRetryAt = now.Add(delay)
+		if p.NextRetryAt.After(p.RecoveryDeadline) {
+			p.NextRetryAt = p.RecoveryDeadline
+		}
 		p.Error = "WG 恢复核验暂未确认，稍后重试"
 		if logger.Log != nil {
 			logger.Log.Warn("WG 恢复核验遇到瞬时故障，等待重试",
@@ -932,9 +955,10 @@ func (c *wgPairCoordinator) checkActive(ctx context.Context, p database.WGPair) 
 		// trigger a non-renewing entry wg-verify (bound TCP dial to B) to initiate
 		// a fresh WireGuard handshake, then re-verify landing before ever renewing A.
 		if errors.Is(err, errWGTransient) {
-			if _, entryErr := c.command(ctx, p, true, "wg-verify"); entryErr == nil {
-				landing, err = c.command(ctx, p, false, "wg-verify")
+			if _, entryErr := c.command(ctx, p, true, "wg-verify"); entryErr != nil {
+				return fmt.Errorf("entry handshake verification failed: %w", entryErr)
 			}
+			landing, err = c.command(ctx, p, false, "wg-verify")
 		}
 	}
 	if err != nil {
@@ -1052,11 +1076,12 @@ func (c *wgPairCoordinator) step(parent context.Context, id string) error {
 			return nil
 		}
 		next := before
-		if !c.validState(next, false) {
+		depErr := c.activeDependencies(next)
+		if depErr != nil && !errors.Is(depErr, errWGTransient) {
 			next.AutoRecover = false
 			next.NextRetryAt = time.Time{}
 			next.Error = "REALITY 已阻断，可重试原隧道或手动恢复直连"
-		} else if !c.valid(next) {
+		} else if depErr != nil || !c.valid(next) {
 			next.RetryCount++
 			next.NextRetryAt = c.now().Add(wgAutoRecoverBackoff(next.RetryCount))
 		} else {
@@ -1110,23 +1135,27 @@ func (c *wgPairCoordinator) step(parent context.Context, id string) error {
 			c.healthFailure(&next, err)
 			skipRemote = true
 		}
-	} else if next.Status != "cleanup_pending" {
-		if next.TopologyVersion != 2 || !next.Enabled || next.RestoreDirect || !c.validState(next, false) {
+	} else if next.Status == "recovering" {
+		depErr := c.activeDependencies(next)
+		switch {
+		case !next.Enabled || next.RestoreDirect || next.RecoveryDeadline.IsZero() || (depErr != nil && !errors.Is(depErr, errWGTransient)):
 			failWG(&next)
 			skipRemote = true
-		} else if next.Status == "recovering" && (next.RecoveryDeadline.IsZero() || !c.now().Before(next.RecoveryDeadline)) {
+		case !c.now().Before(next.RecoveryDeadline):
 			failWG(&next)
 			next.AutoRecover = true
 			skipRemote = true
-		} else if !c.valid(next) {
-			if next.Status == "recovering" {
-				next.NextRetryAt = c.now().Add(time.Second)
-				next.Error = "waiting for authenticated agents after panel restart"
-			} else {
-				failWG(&next)
+		case depErr != nil:
+			next.NextRetryAt = c.now().Add(time.Second)
+			if next.NextRetryAt.After(next.RecoveryDeadline) {
+				next.NextRetryAt = next.RecoveryDeadline
 			}
+			next.Error = "waiting for authenticated agents after panel restart"
 			skipRemote = true
 		}
+	} else if next.Status != "cleanup_pending" && (!next.Enabled || next.RestoreDirect || !c.valid(next)) {
+		failWG(&next)
+		skipRemote = true
 	}
 	wgNodeMu.Unlock()
 	defer func() { cancel(); wgNodeMu.Lock(); delete(c.inflight, id); wgNodeMu.Unlock() }()
@@ -1149,10 +1178,13 @@ func (c *wgPairCoordinator) step(parent context.Context, id string) error {
 		return ErrWGConflict
 	}
 	// Revocation or protocol drift during the remote command invalidates success.
-	if before.Status == "active" && next.Status == "active" {
+	if (before.Status == "active" || before.Status == "recovering") && next.Status == "active" {
 		err := c.activeDependencies(next)
 		if err == nil {
 			err = ctx.Err()
+		}
+		if err == nil && before.Status == "recovering" && !c.now().Before(before.RecoveryDeadline) {
+			err = context.DeadlineExceeded
 		}
 		if err != nil {
 			// Charge at most one failure and never publish the discarded success.
@@ -1160,9 +1192,6 @@ func (c *wgPairCoordinator) step(parent context.Context, id string) error {
 			c.healthFailure(&next, err)
 		}
 	} else if (next.Status == "active" || next.Status == "pending") && (ctx.Err() != nil || !c.valid(next)) {
-		failWG(&next)
-	}
-	if before.Status == "recovering" && next.Status == "active" && !c.now().Before(before.RecoveryDeadline) {
 		failWG(&next)
 	}
 	// Shutdown can arrive during dependency checks, after the earlier fence.
@@ -1351,14 +1380,18 @@ func (c *wgPairCoordinator) activeSubscriptionEntries(routingType int) []wgSubsc
 	sort.Slice(pairs, func(i, j int) bool { return pairs[i].ID < pairs[j].ID })
 	var entries []wgSubscriptionEntry
 	for _, p := range pairs {
-		if c.confirmed[p.ID] != p.DesiredRevision || p.AppliedRevision != p.DesiredRevision || c.now().Sub(p.HealthCheckedAt) > wgSubscriptionFreshness || !c.valid(p) {
+		if p.DesiredRevision == 0 || c.confirmed[p.ID] != p.DesiredRevision || p.AppliedRevision != p.DesiredRevision || c.now().Sub(p.HealthCheckedAt) > wgSubscriptionFreshness {
+			continue
+		}
+		source := c.validatedEntryLink(c.database(), p, true)
+		if source == "" {
 			continue
 		}
 		// Publish the original A REALITY link, never B credentials or a new listener.
 		entries = append(entries, wgSubscriptionEntry{
 			EntryUUID: p.EntryUUID,
 			PeerUUID:  p.PeerUUID,
-			Link:      p.RealityLink,
+			Link:      source,
 		})
 	}
 	return entries
