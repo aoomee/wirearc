@@ -20,10 +20,7 @@ var SupportedProtocols = []string{
 	"trojan_wst", "trojan_hut",
 }
 
-func initDefaultConfigsWithDB(db *gorm.DB) error {
-	if err := initAuthSettingsWithDB(db); err != nil {
-		return err
-	}
+func initNonAuthConfigs(db *gorm.DB) error {
 	if err := initBasicSettingsWithDB(db); err != nil {
 		return err
 	}

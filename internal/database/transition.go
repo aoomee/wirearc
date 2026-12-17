@@ -19,8 +19,47 @@ func closeHandle(db *gorm.DB) {
 	}
 }
 
-func prepareDefaults(db *gorm.DB) error {
-	if err := initDefaultConfigsWithDB(db); err != nil {
+// Only the process opening its selected database may create credentials.
+// The switch transaction can commit before exec fails, leaving an initialized
+// target whose one-time password would otherwise be lost during rollback.
+func prepareSwitchDefaults(db *gorm.DB) error {
+	state, err := readAuthState(db)
+	if err != nil {
+		return err
+	}
+	if !state.hasAdmin {
+		if password := os.Getenv(InitialAdminPasswordEnv); password != "" {
+			if err := ValidateAdminPassword(password); err != nil {
+				return err
+			}
+		} else if err := checkBootstrapPath("data"); err != nil {
+			return fmt.Errorf("无法准备初始密码文件: %w", err)
+		}
+	}
+	return prepareNonAuthDefaults(db)
+}
+
+// Check directory access without reading or replacing the running panel's file.
+func checkBootstrapPath(dir string) error {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(filepath.Join(dir, InitialAdminPasswordFile))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err == nil && !info.Mode().IsRegular() {
+		return errors.New("初始密码文件不是普通文件")
+	}
+	probe, err := os.CreateTemp(dir, ".bootstrap-check-*")
+	if err != nil {
+		return err
+	}
+	return errors.Join(probe.Close(), os.Remove(probe.Name()))
+}
+
+func prepareNonAuthDefaults(db *gorm.DB) error {
+	if err := initNonAuthConfigs(db); err != nil {
 		return fmt.Errorf("初始化数据库配置失败: %w", err)
 	}
 	if db.Dialector.Name() == "postgres" {
@@ -162,22 +201,6 @@ func SwitchDatabase(cfg DBConfig, migrate bool, activate func() error) error {
 	if err := autoMigrateAll(next); err != nil {
 		return fmt.Errorf("新数据库表结构迁移失败: %w", err)
 	}
-	var (
-		pwPath         = filepath.Join("data", InitialAdminPasswordFile)
-		pwSaved        bool
-		pwMissing      bool
-		pwOriginal     []byte
-		restoreAuthErr = func() {
-			if !pwSaved {
-				return
-			}
-			if pwMissing {
-				_ = os.Remove(pwPath)
-			} else {
-				_ = writeInitialPassword(filepath.Dir(pwPath), strings.TrimRight(string(pwOriginal), "\r\n"))
-			}
-		}
-	)
 	if migrate {
 		// Reserve SQLite's writer slot before taking the snapshot. Keep it through
 		// activation so no acknowledged writes can land in a gap between requests.
@@ -192,31 +215,19 @@ func SwitchDatabase(cfg DBConfig, migrate bool, activate func() error) error {
 		if err := copySnapshot(source, next, 500, true); err != nil {
 			return err
 		}
-	} else {
-		rawPW, pwErr := os.ReadFile(pwPath)
-		if pwErr == nil || errors.Is(pwErr, os.ErrNotExist) {
-			pwSaved = true
-			pwMissing = errors.Is(pwErr, os.ErrNotExist)
-			pwOriginal = rawPW
-		}
-		if err := next.Transaction(prepareDefaults); err != nil {
-			restoreAuthErr()
-			return err
-		}
+	} else if err := next.Transaction(prepareSwitchDefaults); err != nil {
+		return err
 	}
 	if err := configUnchanged(original, missing); err != nil {
-		restoreAuthErr()
 		return err
 	}
 	if err := SaveDBConfig(cfg); err != nil {
-		restoreAuthErr()
 		return fmt.Errorf("保存配置文件失败: %w", err)
 	}
 	err = activate()
 	if err == nil {
 		err = errors.New("面板进程未重新启动")
 	}
-	restoreAuthErr()
 	var rollbackErr error
 	if missing {
 		rollbackErr = os.Remove(dbConfigPath)

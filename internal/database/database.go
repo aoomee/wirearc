@@ -683,7 +683,11 @@ func InitDBWithError() error {
 	}
 
 	// No partially initialized handle may escape to the background workers.
-	if err := prepareDefaults(db); err != nil {
+	if err := initAuthSettingsWithDB(db); err != nil {
+		closeHandle(db)
+		return fmt.Errorf("初始化数据库认证配置失败: %w", err)
+	}
+	if err := prepareNonAuthDefaults(db); err != nil {
 		closeHandle(db)
 		return err
 	}
@@ -934,7 +938,7 @@ func copySnapshot(srcTx, dstDB *gorm.DB, batchSize int, initialize bool) error {
 		}
 
 		if initialize {
-			return prepareDefaults(dstTx)
+			return prepareSwitchDefaults(dstTx)
 		}
 
 		// 4. 在同一事务内修正 PostgreSQL 自增序列，确保迁移后第一条新增记录正常写入。
