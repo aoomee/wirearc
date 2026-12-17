@@ -28,31 +28,48 @@ func ValidateAdminPassword(password string) error {
 	return nil
 }
 
+type authState struct {
+	hasAdmin  bool
+	hasSecret bool
+}
+
+// Both switch validation and bootstrap reject incomplete credentials. Never
+// return the password hash or session key to callers.
+func readAuthState(tx *gorm.DB) (authState, error) {
+	var rows []SysConfig
+	if err := tx.Where("key IN ?", []string{"admin_username", "admin_password", "jwt_secret"}).Find(&rows).Error; err != nil {
+		return authState{}, err
+	}
+	settings := make(map[string]string, len(rows))
+	for _, row := range rows {
+		settings[row.Key] = row.Value
+	}
+	username, hasUsername := settings["admin_username"]
+	passwordHash, hasPassword := settings["admin_password"]
+	if hasUsername != hasPassword || (hasUsername && (strings.TrimSpace(username) == "" || passwordHash == "")) {
+		return authState{}, errors.New("管理员配置不完整，请恢复数据库备份；不会自动重置账号")
+	}
+	if hasPassword {
+		if _, err := bcrypt.Cost([]byte(passwordHash)); err != nil {
+			return authState{}, errors.New("管理员密码记录损坏，请恢复数据库备份")
+		}
+	}
+	secret, hasSecret := settings["jwt_secret"]
+	if hasSecret && strings.TrimSpace(secret) == "" {
+		return authState{}, errors.New("会话密钥为空，请恢复数据库备份")
+	}
+	return authState{hasAdmin: hasUsername, hasSecret: hasSecret}, nil
+}
+
 // Account creation and JWT initialization are atomic. Existing credentials are
 // never replaced, including when a deployment changes its bootstrap environment.
 func initializeAuth(db *gorm.DB, dataDir, configuredPassword string) (created bool, err error) {
 	err = db.Transaction(func(tx *gorm.DB) error {
-		var rows []SysConfig
-		if err := tx.Where("key IN ?", []string{"admin_username", "admin_password", "jwt_secret"}).Find(&rows).Error; err != nil {
+		state, err := readAuthState(tx)
+		if err != nil {
 			return err
 		}
-		settings := make(map[string]string, len(rows))
-		for _, row := range rows {
-			settings[row.Key] = row.Value
-		}
-		username, hasUsername := settings["admin_username"]
-		passwordHash, hasPassword := settings["admin_password"]
-		if hasUsername != hasPassword || (hasUsername && (strings.TrimSpace(username) == "" || passwordHash == "")) {
-			return errors.New("管理员配置不完整，请恢复数据库备份；不会自动重置账号")
-		}
-		if hasPassword {
-			if _, err := bcrypt.Cost([]byte(passwordHash)); err != nil {
-				return errors.New("管理员密码记录损坏，请恢复数据库备份")
-			}
-		}
-		if secret, exists := settings["jwt_secret"]; exists && strings.TrimSpace(secret) == "" {
-			return errors.New("会话密钥为空，请恢复数据库备份")
-		} else if !exists {
+		if !state.hasSecret {
 			secretBytes := make([]byte, 32)
 			if _, err := rand.Read(secretBytes); err != nil {
 				return err
@@ -61,7 +78,7 @@ func initializeAuth(db *gorm.DB, dataDir, configuredPassword string) (created bo
 				return err
 			}
 		}
-		if hasUsername {
+		if state.hasAdmin {
 			return nil
 		}
 		password := configuredPassword
