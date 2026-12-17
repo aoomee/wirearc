@@ -2,11 +2,13 @@ package server
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"runtime"
 	"strconv"
 	"syscall"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -109,6 +111,7 @@ func apiSwitchDatabase(w http.ResponseWriter, r *http.Request) {
 		sendJSON(w, "error", "请求数据格式错误")
 		return
 	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 4096))
 
 	if !req.RestartPanel {
 		sendJSON(w, "error", "切换数据库需要重启面板，请刷新页面后确认")
@@ -173,6 +176,8 @@ func handleDBSwitch(w http.ResponseWriter, cfg database.DBConfig, migrate bool) 
 	err = service.SwitchPanelDatabase(cfg, migrate, func() {
 		notified = true
 		sendPanelRestartNotice(w)
+		// Allow local/proxy/cloudflared buffers a brief window to flush the 202 body before stopping tunnel or exec.
+		time.Sleep(100 * time.Millisecond)
 	}, func() error { return syscall.Exec(exe, os.Args, os.Environ()) })
 	if err != nil {
 		logger.Log.Error("切换数据库失败", "type", cfg.Type, "error", err)
@@ -249,6 +254,7 @@ func apiMigrateDatabase(w http.ResponseWriter, r *http.Request) {
 		sendJSON(w, "error", "请求数据格式错误")
 		return
 	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 4096))
 
 	if req.Host == "" || req.User == "" || req.DBName == "" {
 		sendJSON(w, "error", "PostgreSQL 连接参数不完整")

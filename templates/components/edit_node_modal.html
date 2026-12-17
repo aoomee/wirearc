@@ -2339,7 +2339,8 @@
                 editNodeAutoSaveTimer = setTimeout(runSave, 50);
                 return;
             }
-            const trafficLimitRaw = document.getElementById('editNodeTrafficLimit').value;
+            const rawTrafficLimitInput = document.getElementById('editNodeTrafficLimit').value;
+            const trafficLimitRaw = rawTrafficLimitInput.trim() === '' ? '0 B' : rawTrafficLimitInput;
             const trafficLimit = parseTrafficLimitInputToBytes(trafficLimitRaw);
             if (trafficLimit === null) {
                 editNodeSaveFailed = true;

@@ -133,6 +133,11 @@ func CheckAndHandleNodeTrafficThreshold(node *database.NodePool, usedBytes int64
 	thresholdBytes := quotaThresholdBytes(node.TrafficLimit, node.TrafficThresholdPercent)
 	reachedNow := usedBytes >= thresholdBytes
 	if !reachedNow {
+		// Live counters are monotonic within a billing cycle; a delayed or
+		// out-of-order live-ws report must never clear an already committed stop.
+		if source == "live-ws" && (node.TrafficThresholdReached || node.TrafficThresholdActionPending) {
+			return node.TrafficThresholdReached
+		}
 		setNodeTrafficThresholdState(node, false, false)
 		return false
 	}
@@ -270,7 +275,7 @@ func persistThresholdState(node *database.NodePool, reached, actionPending, pers
 		if persistLiveTotals && node.TrafficUpdateAt != nil {
 			// Do not wait for the periodic flush: a restart must see the same
 			// byte totals that caused this stop, even if the agent is offline.
-			q = q.Where("(traffic_update_at IS NULL OR traffic_update_at <= ?) AND traffic_limit = ? AND traffic_threshold_enabled = ? AND traffic_threshold_percent = ?", *node.TrafficUpdateAt, node.TrafficLimit, true, node.TrafficThresholdPercent)
+			q = q.Where("(traffic_update_at IS NULL OR traffic_update_at <= ?) AND traffic_limit = ? AND traffic_limit_type = ? AND traffic_threshold_enabled = ? AND traffic_threshold_percent = ?", *node.TrafficUpdateAt, node.TrafficLimit, node.TrafficLimitType, true, node.TrafficThresholdPercent)
 			updates["traffic_up"] = node.TrafficUp
 			updates["traffic_down"] = node.TrafficDown
 			updates["traffic_update_at"] = *node.TrafficUpdateAt
@@ -299,4 +304,47 @@ func persistThresholdState(node *database.NodePool, reached, actionPending, pers
 	}
 	trafficThresholdMu.Unlock()
 	return true
+}
+
+// ReconcileNodeTrafficThresholdAfterConfigChange clears a previously committed
+// quota stop if updated quota settings are no longer exceeded by current DB
+// traffic counters, guarded against concurrent live counter/config changes.
+func ReconcileNodeTrafficThresholdAfterConfigChange(nodeUUID string) {
+	nodeUUID = strings.TrimSpace(nodeUUID)
+	if nodeUUID == "" || database.DB == nil {
+		return
+	}
+	var node database.NodePool
+	if err := database.DB.Select(
+		"uuid", "install_id", "traffic_up", "traffic_down",
+		"traffic_limit", "traffic_limit_type",
+		"traffic_threshold_enabled", "traffic_threshold_percent",
+		"traffic_threshold_reached", "traffic_threshold_action_pending",
+	).Where("uuid = ?", nodeUUID).First(&node).Error; err != nil {
+		return
+	}
+	if !node.TrafficThresholdReached && !node.TrafficThresholdActionPending {
+		return
+	}
+	limitType := NormalizeTrafficLimitType(node.TrafficLimitType)
+	percent := NormalizeTrafficThresholdPercent(node.TrafficThresholdPercent)
+	enabled := node.TrafficThresholdEnabled && percent > 0 && node.TrafficLimit > 0
+	stillReached := false
+	if enabled {
+		used := ComputeTrafficUsedByLimitType(node.TrafficUp, node.TrafficDown, limitType)
+		stillReached = used >= quotaThresholdBytes(node.TrafficLimit, percent)
+	}
+	if stillReached {
+		return
+	}
+	res := database.DB.Model(&database.NodePool{}).Where(
+		"uuid = ? AND traffic_up = ? AND traffic_down = ? AND traffic_limit = ? AND traffic_limit_type = ? AND traffic_threshold_enabled = ? AND traffic_threshold_percent = ?",
+		node.UUID, node.TrafficUp, node.TrafficDown, node.TrafficLimit, node.TrafficLimitType, node.TrafficThresholdEnabled, node.TrafficThresholdPercent,
+	).Updates(map[string]interface{}{
+		"traffic_threshold_reached":        false,
+		"traffic_threshold_action_pending": false,
+	})
+	if res.Error == nil && res.RowsAffected == 1 {
+		DeleteNodeTrafficThresholdConfig(node.InstallID)
+	}
 }

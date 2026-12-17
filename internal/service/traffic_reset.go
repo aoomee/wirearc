@@ -319,6 +319,8 @@ func resetNodeTrafficCycle(node *database.NodePool, mode string, resetDay int, i
 	}
 	now = now.In(time.Local)
 
+	trafficTransitionMu.RLock()
+	defer trafficTransitionMu.RUnlock()
 	trafficCycleMu.Lock()
 	defer trafficCycleMu.Unlock()
 	// A scan can race with the user changing the rule or another completed reset.

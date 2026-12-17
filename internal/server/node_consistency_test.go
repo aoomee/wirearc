@@ -86,3 +86,60 @@ func TestPanelEditPreservesConcurrentCounters(t *testing.T) {
 		t.Errorf("concurrent update lost: injected=%v up=%d version=%s", injected, n.TrafficUp, n.AgentVersion)
 	}
 }
+
+func TestPanelQuotaRelaxationClearsStoppedState(t *testing.T) {
+	db := panelNode(t)
+	// Node currently used 90 bytes (up=80, down=10) with limit=100, percent=80 (threshold=80) -> reached.
+	if err := db.Model(&database.NodePool{}).Where("uuid = ?", "test").Updates(map[string]interface{}{
+		"traffic_up": 80, "traffic_down": 10, "traffic_limit": 100, "traffic_limit_type": "total",
+		"traffic_threshold_enabled": true, "traffic_threshold_percent": 80,
+		"traffic_threshold_reached": true, "traffic_threshold_action_pending": true,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Raising limit to 105 (80% = 84) still leaves 90 >= 84 -> must stay reached.
+	if panelWrite(t, apiUpdateNode, `{"uuid":"test","name":"old","routing_type":1,"traffic_limit":105,"traffic_limit_type":"total"}`) != "success" {
+		t.Fatal("update to 105 failed")
+	}
+	var n database.NodePool
+	if err := db.First(&n, "uuid = ?", "test").Error; err != nil || !n.TrafficThresholdReached {
+		t.Fatalf("node still over raised limit should remain reached: %+v", n)
+	}
+
+	// Raising limit to 200 (80% = 160) drops 90 < 160 -> must clear stopped state.
+	if panelWrite(t, apiUpdateNode, `{"uuid":"test","name":"old","routing_type":1,"traffic_limit":200,"traffic_limit_type":"total"}`) != "success" {
+		t.Fatal("update to 200 failed")
+	}
+	if err := db.First(&n, "uuid = ?", "test").Error; err != nil || n.TrafficThresholdReached || n.TrafficThresholdActionPending {
+		t.Fatalf("raising limit below threshold should clear reached/pending: %+v", n)
+	}
+
+	// Re-arm stopped state (threshold=80% of 100, down=10, up=80), then switch limit type to "down" -> 10 < 80 clears it.
+	if err := db.Model(&database.NodePool{}).Where("uuid = ?", "test").Updates(map[string]interface{}{
+		"traffic_limit": 100, "traffic_limit_type": "total",
+		"traffic_threshold_reached": true, "traffic_threshold_action_pending": false,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if panelWrite(t, apiUpdateNode, `{"uuid":"test","name":"old","routing_type":1,"traffic_limit":100,"traffic_limit_type":"down"}`) != "success" {
+		t.Fatal("limit type switch failed")
+	}
+	if err := db.First(&n, "uuid = ?", "test").Error; err != nil || n.TrafficThresholdReached {
+		t.Fatalf("changing limit_type to non-exceeded direction should clear reached: %+v", n)
+	}
+
+	// Re-arm stopped state (total=90, limit=100, percent=80), then raise percent to 95 -> 90 < 95 clears it.
+	if err := db.Model(&database.NodePool{}).Where("uuid = ?", "test").Updates(map[string]interface{}{
+		"traffic_limit": 100, "traffic_limit_type": "total", "traffic_threshold_percent": 80,
+		"traffic_threshold_reached": true, "traffic_threshold_action_pending": false,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if panelWrite(t, apiUpdateOfflineNotifySetting, `{"uuid":"test","traffic_threshold_percent":95}`) != "success" {
+		t.Fatal("percent update failed")
+	}
+	if err := db.First(&n, "uuid = ?", "test").Error; err != nil || n.TrafficThresholdReached {
+		t.Fatalf("raising threshold percent above current usage should clear reached: %+v", n)
+	}
+}

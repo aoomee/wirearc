@@ -1199,6 +1199,7 @@ func (c *wgPairCoordinator) step(parent context.Context, id string) error {
 	if err := parent.Err(); err != nil {
 		return err
 	}
+	clearedThresholdAction := false
 	err := db.WithContext(parent).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Save(&next).Error; err != nil {
 			return err
@@ -1212,9 +1213,11 @@ func (c *wgPairCoordinator) step(parent context.Context, id string) error {
 			// Quota-triggered cleanup has completed remote blocking on Entry A; clear
 			// the pending enforcement marker on any quota-exceeded endpoints while
 			// preserving TrafficThresholdReached = true.
-			return tx.Model(&database.NodePool{}).
+			res := tx.Model(&database.NodePool{}).
 				Where("uuid IN ? AND traffic_threshold_reached = ? AND traffic_threshold_action_pending = ?", []string{next.EntryUUID, next.PeerUUID}, true, true).
-				Update("traffic_threshold_action_pending", false).Error
+				Update("traffic_threshold_action_pending", false)
+			clearedThresholdAction = res.RowsAffected > 0
+			return res.Error
 		}
 		return nil
 	})
@@ -1222,8 +1225,9 @@ func (c *wgPairCoordinator) step(parent context.Context, id string) error {
 		delete(c.confirmed, id)
 		return err
 	}
-	if next.Status == "disabled" && !next.AutoRecover {
-		// Only publish the acknowledgement after the pair transaction commits.
+	if clearedThresholdAction {
+		// Only publish the acknowledgement after the pair transaction commits
+		// and actually cleared a pending threshold enforcement row.
 		trafficThresholdMu.Lock()
 		for _, cfg := range trafficThresholdCache {
 			if cfg != nil && cfg.Reached && (cfg.UUID == next.EntryUUID || cfg.UUID == next.PeerUUID) {
