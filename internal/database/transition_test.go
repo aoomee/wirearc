@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
 
@@ -236,30 +237,157 @@ func TestValidatePostgresConfigRejectsInvalidSSLModeAndNul(t *testing.T) {
 }
 
 func TestDBTransitionRestoresInitialAdminPasswordOnFailure(t *testing.T) {
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	tmp := t.TempDir()
-	if err := os.Chdir(tmp); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(wd) })
+	t.Chdir(t.TempDir())
+	transitionFixture(t)
 	t.Setenv(InitialAdminPasswordEnv, "")
-
-	_, _ = transitionFixture(t)
 	pwPath := filepath.Join("data", InitialAdminPasswordFile)
 	if err := writeInitialPassword("data", "ExistingRecoveryPassword1234"); err != nil {
 		t.Fatal(err)
 	}
-	if err := SwitchDatabase(DBConfig{Type: "sqlite"}, false, func() error { return errors.New("exec boom") }); err == nil {
-		t.Fatal("expected activation failure")
+	failed := errors.New("exec boom")
+	if err := SwitchDatabase(DBConfig{Type: "sqlite"}, false, func() error {
+		if data, err := os.ReadFile(pwPath); err != nil || string(data) != "ExistingRecoveryPassword1234\n" {
+			t.Error("switch replaced the source recovery file before activation")
+		}
+		return failed
+	}); !errors.Is(err, failed) {
+		t.Fatal("handoff not reached", err)
 	}
 	got, err := os.ReadFile(pwPath)
 	if err != nil {
 		t.Fatalf("read recovery password: %v", err)
 	}
 	if strings.TrimSpace(string(got)) != "ExistingRecoveryPassword1234" {
-		t.Fatalf("recovery password corrupted after failed switch: got %q", string(got))
+		t.Fatal("recovery file changed after failed switch")
+	}
+}
+
+func TestDBTransitionRetryBootstrapsOnStartup(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		migrate bool
+		env     string
+	}{
+		{"switch", false, ""},
+		{"migration", true, ""},
+		{"configured", false, "ConfiguredFixture9147!"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			old, next := transitionFixture(t)
+			t.Setenv(InitialAdminPasswordEnv, tc.env)
+			file := filepath.Join("data", InitialAdminPasswordFile)
+			target := filepath.Join(filepath.Dir(dbConfigPath), "next.db")
+			cfg := DBConfig{Type: "sqlite"}
+			if tc.migrate {
+				cfg = DBConfig{Type: "postgres", Host: "pg", User: "app", DBName: "data"}
+			}
+			failed := errors.New("handoff failed")
+			err := SwitchDatabase(cfg, tc.migrate, func() error {
+				var count int64
+				if err := next.Model(&SysConfig{}).Where("key IN ?", []string{"admin_username", "admin_password", "jwt_secret"}).Count(&count).Error; err != nil || count != 0 {
+					t.Error("auth rows committed before startup", err)
+				}
+				return failed
+			})
+			if !errors.Is(err, failed) || DB != old {
+				t.Fatal("unexpected failure path", err)
+			}
+			if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+				t.Error("failed switch left a recovery file")
+			}
+			openSQLiteFn = func() (*gorm.DB, error) { return openIsolatedSQLite(t, target), nil }
+			openPostgresFn = func(DBConfig) (*gorm.DB, error) { return openSQLiteFn() }
+			// Reopen the same physical database as a new process would. Returning
+			// from the callback simulates the end of the child for this test only.
+			err = SwitchDatabase(cfg, tc.migrate, func() error {
+				if err := InitDBWithError(); err != nil {
+					t.Fatal(err)
+				}
+				defer func() { DB = old }()
+				password := tc.env
+				if password == "" {
+					data, err := os.ReadFile(file)
+					if err != nil {
+						t.Fatal("missing recovery file after retry", err)
+					}
+					password = strings.TrimSuffix(string(data), "\n")
+					if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0600 {
+						t.Fatal("unexpected recovery file permissions")
+					}
+				} else if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("environment bootstrap created a recovery file")
+				}
+				hash := authValue(t, DB, "admin_password")
+				if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
+					t.Fatal("bootstrap password did not match target account")
+				}
+				if err := InitDBWithError(); err != nil || authValue(t, DB, "admin_password") != hash {
+					t.Fatal("restart changed target account", err)
+				}
+				return failed
+			})
+			if !errors.Is(err, failed) {
+				t.Fatal("retry did not reach startup", err)
+			}
+		})
+	}
+}
+
+func TestDBTransitionAuthPreflight(t *testing.T) {
+	for _, kind := range []string{"missing password", "invalid hash", "empty session key", "invalid override", "bad recovery path"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			_, next := transitionFixture(t)
+			t.Setenv(InitialAdminPasswordEnv, "")
+			var rows []SysConfig
+			switch kind {
+			case "missing password":
+				rows = []SysConfig{{Key: "admin_username", Value: "admin"}}
+			case "invalid hash":
+				rows = []SysConfig{{Key: "admin_username", Value: "admin"}, {Key: "admin_password", Value: "invalid"}}
+			case "empty session key":
+				rows = []SysConfig{{Key: "jwt_secret", Value: " "}}
+			case "invalid override":
+				t.Setenv(InitialAdminPasswordEnv, "short")
+			case "bad recovery path":
+				if err := os.MkdirAll(filepath.Join("data", InitialAdminPasswordFile), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(rows) > 0 {
+				if err := next.Create(&rows).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := SwitchDatabase(DBConfig{Type: "sqlite"}, false, rejectRestart(t)); err == nil {
+				t.Fatal("invalid bootstrap accepted")
+			}
+		})
+	}
+}
+
+func TestDBTransitionPreservesExistingTargetAccount(t *testing.T) {
+	t.Chdir(t.TempDir())
+	_, next := transitionFixture(t)
+	if _, err := initializeAuth(next, "data", os.Getenv(InitialAdminPasswordEnv)); err != nil {
+		t.Fatal(err)
+	}
+	hash, secret := authValue(t, next, "admin_password"), authValue(t, next, "jwt_secret")
+	t.Setenv(InitialAdminPasswordEnv, "")
+	target := filepath.Join(filepath.Dir(dbConfigPath), "next.db")
+	failed := errors.New("simulated restart failure")
+	if err := SwitchDatabase(DBConfig{Type: "sqlite"}, false, func() error { return failed }); !errors.Is(err, failed) {
+		t.Fatal(err)
+	}
+	openSQLiteFn = func() (*gorm.DB, error) { return openIsolatedSQLite(t, target), nil }
+	if err := InitDBWithError(); err != nil {
+		t.Fatal(err)
+	}
+	if authValue(t, DB, "admin_password") != hash || authValue(t, DB, "jwt_secret") != secret {
+		t.Fatal("existing target credentials changed")
+	}
+	if _, err := os.Stat(filepath.Join("data", InitialAdminPasswordFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("reissued password for existing account")
 	}
 }
