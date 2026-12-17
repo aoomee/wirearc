@@ -1474,7 +1474,13 @@ func stopCFTunnelLocked() {
 			// 正常退出
 		case <-time.After(5 * time.Second):
 			logger.Log.Warn("cloudflared 优雅停止超时，强制终止")
-			cfProcess.Kill()
+			_ = cfProcess.Kill()
+			if done != nil {
+				select {
+				case <-done:
+				case <-time.After(2 * time.Second):
+				}
+			}
 		}
 	}
 

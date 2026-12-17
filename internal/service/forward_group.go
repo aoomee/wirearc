@@ -484,6 +484,17 @@ func verifiedForwardTarget(db *gorm.DB, g database.ForwardGroup, r database.Port
 	return target, nil
 }
 
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return string(runes[:maxRunes])
+}
+
 // publishForwardSelection runs under lockForwardGroup. A failed or uncertain
 // DNS write must not advance the selected route, cooldown or rotation cursor.
 // The provider call runs outside both transactions so other routes can renew.
@@ -534,8 +545,21 @@ func publishForwardSelection(ctx context.Context, g database.ForwardGroup, r dat
 		}
 		if err := applyGroupDDNSWithCreds(ctx, g, creds, ip); err != nil {
 			// Only attach errors to the version that initiated the request.
-			result := db.Model(&database.ForwardGroup{}).Where("id = ? AND updated_at = ?", g.ID, g.UpdatedAt).Update("last_ddns_error", err.Error())
-			return errors.Join(err, result.Error)
+			// Compare timestamps in Go to avoid SQLite TEXT formatting mismatches.
+			saveErr := db.Transaction(func(tx *gorm.DB) error {
+				var latest database.ForwardGroup
+				if txErr := lockForwardGroupRow(tx, g.ID, &latest); txErr != nil {
+					if errors.Is(txErr, gorm.ErrRecordNotFound) {
+						return nil
+					}
+					return txErr
+				}
+				if !latest.UpdatedAt.Equal(g.UpdatedAt) {
+					return nil
+				}
+				return tx.Model(&latest).Update("last_ddns_error", truncateRunes(err.Error(), 255)).Error
+			})
+			return errors.Join(err, saveErr)
 		}
 		updates["ddns_synced_spec"] = spec
 		updates["last_ddns_error"] = ""
@@ -736,10 +760,24 @@ func reconcileOneForwardGroup(ctx context.Context, snapshot database.ForwardGrou
 		if !g.AllDown {
 			updates := map[string]interface{}{
 				"all_down":           true,
-				"last_switch_reason": decision.Reason,
+				"last_switch_reason": truncateRunes(decision.Reason, 255),
 			}
-			res := database.DB.WithContext(ctx).Model(&database.ForwardGroup{}).Where("id = ? AND updated_at = ?", g.ID, g.UpdatedAt).Updates(updates)
-			if res.Error != nil || res.RowsAffected != 1 {
+			markedAllDown := false
+			txErr := database.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				var latest database.ForwardGroup
+				if err := lockForwardGroupRow(tx, g.ID, &latest); err != nil {
+					return err
+				}
+				if !latest.UpdatedAt.Equal(g.UpdatedAt) || latest.AllDown {
+					return nil
+				}
+				if err := tx.Model(&latest).Updates(updates).Error; err != nil {
+					return err
+				}
+				markedAllDown = true
+				return nil
+			})
+			if txErr != nil || !markedAllDown {
 				return
 			}
 			go sendForwardGroupTelegramAlert(database.DB, fmt.Sprintf("🚨 中转调度组全部不可用\n调度组：%s\n域名：%s\n状态：所有前置中转均不可达，已保持阻断等待恢复", g.Name, fallbackDomainLabel(g)))

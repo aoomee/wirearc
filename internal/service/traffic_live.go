@@ -779,8 +779,10 @@ func HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 		// 确保内存态已初始化（在无锁状态下查库，避免持锁 DB I/O）
 		hub.ensureNodeLiveState(installID)
 
-		// Pause live counters while the panel takes the final database snapshot.
+		// Pause live counters while the panel takes the final database snapshot
+		// and serialize against billing-cycle resets before checking thresholds.
 		trafficTransitionMu.RLock()
+		trafficCycleMu.RLock()
 		hub.mu.Lock()
 		state, exists := hub.nodes[installID]
 		if !exists || state == nil {
@@ -874,13 +876,14 @@ func HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 		} else {
 			logger.Log.Warn("Agent WS 消息缺少 boot_id，忽略累计", "install_id", installID)
 		}
-		trafficTransitionMu.RUnlock()
 		totalRX := state.TotalRXBytes
 		totalTX := state.TotalTXBytes
 		reportedAt := state.LastLiveAt
 		hub.mu.Unlock()
 
 		_ = checkLiveThresholdAt(installID, totalTX, totalRX, reportedAt)
+		trafficCycleMu.RUnlock()
+		trafficTransitionMu.RUnlock()
 
 		// 持久化 agent_version 到 NodePool（仅内存态检测到版本变更时查库更新）
 		if agentVersionChanged {
@@ -1221,7 +1224,10 @@ func ResetNodeTrafficLiveState(installID string, nodeUUID string, resetAt time.T
 		resetAt = time.Now()
 	}
 
-	hub := GetTrafficHub()
+	hub := globalHubPtr.Load()
+	if hub == nil {
+		return
+	}
 
 	hub.mu.Lock()
 	if st, ok := hub.nodes[installID]; ok && st != nil {

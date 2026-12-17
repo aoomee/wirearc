@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -32,6 +34,27 @@ func prepareDefaults(db *gorm.DB) error {
 func validatePostgresConfig(cfg DBConfig) error {
 	if cfg.Type != "postgres" || cfg.Host == "" || cfg.User == "" || cfg.DBName == "" || cfg.Port < 0 || cfg.Port > 65535 {
 		return errors.New("PostgreSQL 连接参数无效")
+	}
+	for _, field := range []string{cfg.Host, cfg.User, cfg.Password, cfg.DBName, cfg.SSLMode} {
+		if strings.ContainsRune(field, 0) {
+			return errors.New("PostgreSQL 连接参数包含非法字符")
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.SSLMode)) {
+	case "", "disable", "allow", "prefer", "require", "verify-ca", "verify-full":
+	default:
+		return errors.New("PostgreSQL SSL 模式无效")
+	}
+	return nil
+}
+
+func configUnchanged(original []byte, missing bool) error {
+	latest, readErr := os.ReadFile(dbConfigPath)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return fmt.Errorf("保存配置文件失败: %w", readErr)
+	}
+	if missing != errors.Is(readErr, os.ErrNotExist) || !bytes.Equal(latest, original) {
+		return errors.New("切换期间数据库配置已被修改，未覆盖配置")
 	}
 	return nil
 }
@@ -64,6 +87,9 @@ func MigrateToPostgres(cfg DBConfig) error {
 		return fmt.Errorf("连接目标数据库失败: %w", err)
 	}
 	defer closeHandle(dst)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	dst = dst.WithContext(ctx)
 	if err := autoMigrateAll(dst); err != nil {
 		return fmt.Errorf("创建目标表失败: %w", err)
 	}
@@ -130,9 +156,28 @@ func SwitchDatabase(cfg DBConfig, migrate bool, activate func() error) error {
 	defer cancel()
 	next = next.WithContext(ctx)
 	cfg.WebPort = current.WebPort
+	if err := configUnchanged(original, missing); err != nil {
+		return err
+	}
 	if err := autoMigrateAll(next); err != nil {
 		return fmt.Errorf("新数据库表结构迁移失败: %w", err)
 	}
+	var (
+		pwPath         = filepath.Join("data", InitialAdminPasswordFile)
+		pwSaved        bool
+		pwMissing      bool
+		pwOriginal     []byte
+		restoreAuthErr = func() {
+			if !pwSaved {
+				return
+			}
+			if pwMissing {
+				_ = os.Remove(pwPath)
+			} else {
+				_ = writeInitialPassword(filepath.Dir(pwPath), strings.TrimRight(string(pwOriginal), "\r\n"))
+			}
+		}
+	)
 	if migrate {
 		// Reserve SQLite's writer slot before taking the snapshot. Keep it through
 		// activation so no acknowledged writes can land in a gap between requests.
@@ -147,23 +192,31 @@ func SwitchDatabase(cfg DBConfig, migrate bool, activate func() error) error {
 		if err := copySnapshot(source, next, 500, true); err != nil {
 			return err
 		}
-	} else if err := next.Transaction(prepareDefaults); err != nil {
+	} else {
+		rawPW, pwErr := os.ReadFile(pwPath)
+		if pwErr == nil || errors.Is(pwErr, os.ErrNotExist) {
+			pwSaved = true
+			pwMissing = errors.Is(pwErr, os.ErrNotExist)
+			pwOriginal = rawPW
+		}
+		if err := next.Transaction(prepareDefaults); err != nil {
+			restoreAuthErr()
+			return err
+		}
+	}
+	if err := configUnchanged(original, missing); err != nil {
+		restoreAuthErr()
 		return err
 	}
-	latest, readErr := os.ReadFile(dbConfigPath)
-	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-		return fmt.Errorf("保存配置文件失败: %w", readErr)
-	}
-	if missing != errors.Is(readErr, os.ErrNotExist) || !bytes.Equal(latest, original) {
-		return errors.New("切换期间数据库配置已被修改，未覆盖配置")
-	}
 	if err := SaveDBConfig(cfg); err != nil {
+		restoreAuthErr()
 		return fmt.Errorf("保存配置文件失败: %w", err)
 	}
 	err = activate()
 	if err == nil {
 		err = errors.New("面板进程未重新启动")
 	}
+	restoreAuthErr()
 	var rollbackErr error
 	if missing {
 		rollbackErr = os.Remove(dbConfigPath)

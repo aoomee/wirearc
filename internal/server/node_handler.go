@@ -479,6 +479,9 @@ func apiUpdateNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Let the next report reload the committed threshold state, including pending work.
+	if req.TrafficLimit != nil || strings.TrimSpace(req.TrafficLimitRaw) != "" || req.TrafficLimitType != "" {
+		service.ReconcileNodeTrafficThresholdAfterConfigChange(targetNode.UUID)
+	}
 	service.DeleteNodeTrafficThresholdConfig(targetNode.InstallID)
 
 	changedDetails := make([]string, 0)
@@ -669,7 +672,8 @@ func apiAddNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := service.ResolveTrafficLimit(req.TrafficLimitRaw, req.TrafficLimit); err != nil {
+	resolvedLimit, err := service.ResolveTrafficLimit(req.TrafficLimitRaw, req.TrafficLimit)
+	if err != nil {
 		sendJSON(w, "error", err.Error())
 		return
 	}
@@ -687,7 +691,7 @@ func apiAddNode(w http.ResponseWriter, r *http.Request) {
 		ResetDay:                 service.NormalizeNodeTrafficResetDay(req.ResetDay),
 		TrafficResetIntervalDays: service.NormalizeTrafficResetIntervalDays(req.TrafficResetIntervalDays),
 		TrafficLimitType:         service.NormalizeTrafficLimitType(req.TrafficLimitType),
-		TrafficLimit:             max(0, req.TrafficLimit),
+		TrafficLimit:             resolvedLimit,
 		Links:                    make(map[string]string),
 	}
 	node.TrafficResetMode = service.NormalizeTrafficResetMode(req.TrafficResetMode, node.ResetDay)
@@ -699,9 +703,6 @@ func apiAddNode(w http.ResponseWriter, r *http.Request) {
 		node.TrafficResetAnchorAt = &anchor
 	}
 	node.TrafficResetAt = service.ResolveTrafficResetAtOnRuleChange(node.TrafficResetMode, node.ResetDay, now)
-	if raw := strings.TrimSpace(req.TrafficLimitRaw); raw != "" {
-		node.TrafficLimit = service.ParseTrafficLimitInputToBytes(raw)
-	}
 
 	var defaults database.SysConfig
 	if err := database.DB.Where("key = ?", "pref_default_install_protocols").Limit(1).Find(&defaults).Error; err != nil {
@@ -996,6 +997,10 @@ func apiUpdateOfflineNotifySetting(w http.ResponseWriter, r *http.Request) {
 	if res.RowsAffected == 0 {
 		sendJSON(w, "error", "节点不存在")
 		return
+	}
+
+	if req.TrafficThresholdPercent != nil {
+		service.ReconcileNodeTrafficThresholdAfterConfigChange(req.UUID)
 	}
 
 	// ----------------------------------------------------

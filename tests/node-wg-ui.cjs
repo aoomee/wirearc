@@ -99,6 +99,9 @@ const makeNode=(uuid,landing=false)=>({uuid,name:uuid==='a'?'入口 A':'落地 B
    await page.waitForFunction(()=>editNodeSaveFailed && editNodeAutoSaveTimer===null);
    assert.equal(saves.length,beforeInput,'invalid input touched the API');
    assert.equal(await page.locator('#editNodeTrafficLimit').inputValue(),'12 GBB');
+   await page.evaluate(()=>{document.getElementById('editNodeTrafficLimit').value='';triggerNodeAutoSave(true);});
+   await page.waitForFunction(()=>editNodeAutoSaveTimer===null && editNodeSaveRunning===0 && !editNodeSaveFailed);
+   assert.equal(saves.at(-1).traffic_limit,0,'clearing traffic limit input should save unlimited (0)');
    saveDelay=150;
    await page.evaluate(()=>{document.getElementById('editNodeTrafficLimit').value='1 GB';triggerNodeAutoSave(true);});
    await page.waitForFunction(()=>editNodeSaveRunning===1);

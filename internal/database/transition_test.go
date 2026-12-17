@@ -217,3 +217,49 @@ func TestDBStatusCoversManagedTablesAndDetectsMissingTables(t *testing.T) {
 		t.Fatal("missing table reported as healthy")
 	}
 }
+
+func TestValidatePostgresConfigRejectsInvalidSSLModeAndNul(t *testing.T) {
+	base := DBConfig{Type: "postgres", Host: "127.0.0.1", Port: 5432, User: "wirearc", Password: "secret", DBName: "wirearc"}
+	if err := validatePostgresConfig(base); err != nil {
+		t.Fatalf("valid config rejected: %v", err)
+	}
+	badSSL := base
+	badSSL.SSLMode = "disable host=evil"
+	if err := validatePostgresConfig(badSSL); err == nil {
+		t.Fatal("accepted invalid sslmode")
+	}
+	badNul := base
+	badNul.Password = "abc\x00def"
+	if err := validatePostgresConfig(badNul); err == nil {
+		t.Fatal("accepted NUL byte in password")
+	}
+}
+
+func TestDBTransitionRestoresInitialAdminPasswordOnFailure(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(wd) })
+	t.Setenv(InitialAdminPasswordEnv, "")
+
+	_, _ = transitionFixture(t)
+	pwPath := filepath.Join("data", InitialAdminPasswordFile)
+	if err := writeInitialPassword("data", "ExistingRecoveryPassword1234"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SwitchDatabase(DBConfig{Type: "sqlite"}, false, func() error { return errors.New("exec boom") }); err == nil {
+		t.Fatal("expected activation failure")
+	}
+	got, err := os.ReadFile(pwPath)
+	if err != nil {
+		t.Fatalf("read recovery password: %v", err)
+	}
+	if strings.TrimSpace(string(got)) != "ExistingRecoveryPassword1234" {
+		t.Fatalf("recovery password corrupted after failed switch: got %q", string(got))
+	}
+}

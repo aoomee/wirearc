@@ -16,6 +16,8 @@ func flushTrafficBeforeRestart(h *TrafficHub) error {
 	if h == nil {
 		return nil
 	}
+	trafficCycleMu.RLock()
+	defer trafficCycleMu.RUnlock()
 	h.mu.RLock()
 	now := time.Now()
 	var batch []TrafficBatchItem
