@@ -125,11 +125,17 @@ func LoadDBConfig() DBConfig {
 
 // SaveDBConfig 原子保存数据库配置到文件（写临时文件 + fsync + rename）
 func SaveDBConfig(cfg DBConfig) error {
+	_, err := saveDBConfig(cfg)
+	return err
+}
+
+// Return the exact bytes we own so a failed handoff can detect external edits.
+func saveDBConfig(cfg DBConfig) ([]byte, error) {
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
-		return fmt.Errorf("序列化配置失败: %w", err)
+		return nil, fmt.Errorf("序列化配置失败: %w", err)
 	}
-	return saveDBConfigBytes(data)
+	return data, saveDBConfigBytes(data)
 }
 
 func saveDBConfigBytes(data []byte) error {

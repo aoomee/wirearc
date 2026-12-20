@@ -241,7 +241,7 @@ func TestDBTransitionRestoresInitialAdminPasswordOnFailure(t *testing.T) {
 	transitionFixture(t)
 	t.Setenv(InitialAdminPasswordEnv, "")
 	pwPath := filepath.Join("data", InitialAdminPasswordFile)
-	if err := writeInitialPassword("data", "ExistingRecoveryPassword1234"); err != nil {
+	if err := writePasswordFile(pwPath, "ExistingRecoveryPassword1234"); err != nil {
 		t.Fatal(err)
 	}
 	failed := errors.New("exec boom")
