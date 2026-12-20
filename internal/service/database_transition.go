@@ -11,6 +11,16 @@ import (
 
 // Only the infrequent cutover takes the write lock. Never perform SQL with hub.mu held.
 var trafficTransitionMu sync.RWMutex
+var trafficStopping bool // protected by trafficTransitionMu
+
+// FlushTrafficForShutdown drains in-flight reports and closes admission before
+// taking the last snapshot. Dirty counters remain available for a retry.
+func FlushTrafficForShutdown() error {
+	trafficTransitionMu.Lock()
+	defer trafficTransitionMu.Unlock()
+	trafficStopping = true
+	return flushTrafficBeforeRestart(globalHubPtr.Load())
+}
 
 func flushTrafficBeforeRestart(h *TrafficHub) error {
 	if h == nil {
@@ -42,7 +52,7 @@ func SwitchPanelDatabase(cfg database.DBConfig, migrate bool, notify func(), res
 		return errors.New("优选任务操作进行中，请稍后再切换数据库")
 	}
 	defer cfIPOptMu.Unlock()
-	if cfIPOptState.Status == "running" {
+	if cfIPOptState.Status == "running" || cfIPOptStopChan != nil {
 		return errors.New("请等待优选任务完成后再切换数据库")
 	}
 	trafficTransitionMu.Lock()

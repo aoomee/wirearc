@@ -71,7 +71,8 @@ func (rt *Runtime) executeWGCommand(cmd ServerCommand, reply func(CommandResult)
 	ctx, cancel := context.WithTimeout(ctx, cmdTimeout)
 	defer cancel()
 
-	if strings.HasPrefix(cmd.Action, "wg-forward-") {
+	forward := strings.HasPrefix(cmd.Action, "wg-forward-")
+	if forward {
 		action := strings.TrimPrefix(cmd.Action, "wg-forward-")
 		if action == "public" || action == "stop" {
 			probeCtx, done := context.WithTimeout(ctx, 4*time.Second)
@@ -125,6 +126,10 @@ func (rt *Runtime) executeWGCommand(cmd ServerCommand, reply func(CommandResult)
 	data, err := rt.wgManager.Execute(ctx, cmd.Action, cmd.Payload)
 	if err != nil {
 		log.Printf("[Agent] WG 命令失败 (action=%s): %v", cmd.Action, err)
+		if forward && (errors.Is(err, wgrelay.ErrRevisionConflict) || errors.Is(err, wgrelay.ErrStaleRevision) || errors.Is(err, wgrelay.ErrNewerPrepare)) {
+			reply(CommandResult{Type: "result", Status: "error", ErrorCode: wgrelay.ForwardRevisionCode, Message: "转发配置版本冲突"})
+			return
+		}
 		if cmd.Action == "wg-verify" && probeFailure(err) {
 			return
 		}

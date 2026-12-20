@@ -18,7 +18,8 @@ import (
 const (
 	TransparentTopology = "vless_forward_v1"
 	// ProbeTimeoutCode marks transient WG probe timeouts/unreachable errors eligible for bounded active retries.
-	ProbeTimeoutCode = "wg_probe_timeout"
+	ProbeTimeoutCode    = "wg_probe_timeout"
+	ForwardRevisionCode = "wg_forward_revision"
 	// QueueBusyCode marks an Agent command queue saturation that should be retried without tearing down an active pair.
 	QueueBusyCode = "wg_agent_busy"
 )
@@ -26,6 +27,7 @@ const (
 var (
 	ErrProbeTimeout     = errors.New("WireGuard probe timed out")
 	ErrUnsupported      = errors.New("wgrelay requires Linux with systemd, root, and existing ip/wg tools")
+	ErrNewerPrepare     = errors.New("relay requires a newer prepare revision")
 	ErrStaleRevision    = errors.New("stale relay revision")
 	ErrRevisionConflict = errors.New("relay revision conflicts with existing configuration")
 	ErrNotOwned         = errors.New("relay interface is not owned by this manager")

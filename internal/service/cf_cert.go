@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -91,31 +92,71 @@ func LoadCertificate() error {
 	return nil
 }
 
-// SaveCertificatePair 保存证书并进行热加载校验
+// Stage files on the destination filesystem so each rename is atomic.
+func stageCertFile(path string, data []byte, mode os.FileMode) (string, error) {
+	f, err := os.CreateTemp(filepath.Dir(path), ".tls-*")
+	if err != nil {
+		return "", err
+	}
+	if _, err = f.Write(data); err == nil {
+		err = f.Chmod(mode)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
+
+// SaveCertificatePair validates both inputs before touching the live files.
 func SaveCertificatePair(certContent, keyContent []byte) error {
+	pair, err := tls.X509KeyPair(certContent, keyContent)
+	if err != nil {
+		return fmt.Errorf("证书格式错误或密钥不匹配: %w", err)
+	}
 	certMutex.Lock()
 	defer certMutex.Unlock()
-
-	// 备份旧证书
-	os.Rename(CertFile, CertFile+".bak")
-	os.Rename(KeyFile, KeyFile+".bak")
-
-	if err := os.WriteFile(CertFile, certContent, 0644); err != nil {
-		return err
-	}
-	if err := os.WriteFile(KeyFile, keyContent, 0600); err != nil {
-		return err
-	}
-
-	// 尝试加载新证书进行校验
-	pair, err := tls.LoadX509KeyPair(CertFile, KeyFile)
+	cert, err := stageCertFile(CertFile, certContent, 0644)
 	if err != nil {
-		// 校验失败，回滚
-		os.Rename(CertFile+".bak", CertFile)
-		os.Rename(KeyFile+".bak", KeyFile)
-		return fmt.Errorf("证书格式错误或密钥不匹配，已回滚: %v", err)
+		return err
 	}
+	defer os.Remove(cert)
+	key, err := stageCertFile(KeyFile, keyContent, 0600)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(key)
 
+	// The key stays intact until the final rename. Only the certificate can
+	// need restoration. Keep its backup if restoration itself fails.
+	var backup string
+	old, err := os.ReadFile(CertFile)
+	if err == nil {
+		backup, err = stageCertFile(CertFile, old, 0644)
+		if err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err = os.Rename(cert, CertFile); err != nil {
+		if backup != "" {
+			os.Remove(backup)
+		}
+		return err
+	}
+	if err = os.Rename(key, KeyFile); err != nil {
+		if backup != "" {
+			return errors.Join(err, os.Rename(backup, CertFile))
+		}
+		return errors.Join(err, os.Remove(CertFile))
+	}
+	if backup != "" {
+		os.Remove(backup)
+	}
 	currentCert = &pair
 	return nil
 }

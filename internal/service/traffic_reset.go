@@ -368,12 +368,7 @@ func resetNodeTrafficCycle(node *database.NodePool, mode string, resetDay int, i
 
 	ResetNodeTrafficLiveState(node.InstallID, node.UUID, now)
 
-	trafficThresholdMu.Lock()
-	if cfg, ok := trafficThresholdCache[node.InstallID]; ok && cfg != nil {
-		cfg.Reached = false
-		cfg.ActionPending = false
-	}
-	trafficThresholdMu.Unlock()
+	DeleteNodeTrafficThresholdConfig(node.InstallID)
 
 	logger.Log.Info("node traffic cycle reset",
 		"uuid", node.UUID,

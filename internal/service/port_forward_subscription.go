@@ -103,6 +103,7 @@ func managedGroupSubscriptionLinks(vis SubscriptionVisibilityConfig, g database.
 	now := time.Now()
 	candidates := make([]ForwardCandidate, 0, len(members))
 	linkByRoute := map[string]string{}
+	revisions := map[string]uint64{}
 	for _, r := range members {
 		if !vis.ShouldIncludeNodeInClashSub(r.EntryUUID) {
 			continue
@@ -125,6 +126,7 @@ func managedGroupSubscriptionLinks(vis SubscriptionVisibilityConfig, g database.
 		}
 		candidates = append(candidates, buildForwardCandidate(r, t.entry, obs, now))
 		linkByRoute[r.ID] = link
+		revisions[r.ID] = r.Revision
 	}
 	sorted := SortForwardCandidates(g, candidates)
 	if len(sorted) == 0 {
@@ -138,6 +140,20 @@ func managedGroupSubscriptionLinks(vis SubscriptionVisibilityConfig, g database.
 	if db.First(&latest, "id = ?", g.ID).Error != nil || !latest.UpdatedAt.Equal(g.UpdatedAt) ||
 		latest.DDNSEnabled != g.DDNSEnabled || latest.ActiveRouteID != g.ActiveRouteID || latest.ActiveIP != g.ActiveIP ||
 		latest.DDNSSyncedSpec != g.DDNSSyncedSpec || latest.AllDown != g.AllDown || latest.LastDDNSError != g.LastDDNSError {
+		return nil
+	}
+
+	// Member edits do not necessarily touch the group timestamp.
+	var current []database.PortForward
+	if db.Select("id", "revision").Where("group_id = ? AND removing = ? AND enabled = ?", g.ID, false, true).Find(&current).Error != nil {
+		return nil
+	}
+	for _, r := range current {
+		if rev, ok := revisions[r.ID]; ok && rev == r.Revision {
+			delete(revisions, r.ID)
+		}
+	}
+	if len(revisions) != 0 {
 		return nil
 	}
 

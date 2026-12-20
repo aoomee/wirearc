@@ -58,6 +58,20 @@ func main() {
 		sig := <-sigChan
 		logger.Log.Info("收到系统退出信号，开始优雅关闭...", "signal", sig.String())
 
+		exitCode := 0
+		for attempt := 1; attempt <= 3; attempt++ {
+			if err := service.FlushTrafficForShutdown(); err != nil {
+				logger.Log.Error("退出前保存流量失败", "attempt", attempt, "error", err)
+				if attempt == 3 {
+					exitCode = 1
+					break
+				}
+				time.Sleep(250 * time.Millisecond)
+				continue
+			}
+			break
+		}
+
 		// [FIX-09] 正确退出顺序：先停 Tunnel → 等待存量请求 → 再停 Web Server
 		// 步骤 1: 停止 cloudflared 子进程（断开公网入口）
 		service.StopCFTunnel()
@@ -80,8 +94,8 @@ func main() {
 		defer cancel()
 		server.GracefulShutdown(ctx)
 
-		logger.Log.Info("WireArc Core 已安全退出")
-		os.Exit(0)
+		logger.Log.Info("WireArc Core 退出", "exit_code", exitCode)
+		os.Exit(exitCode)
 	}()
 
 	// 4. 启动 Web 服务 (将打包好的前端模板传入)

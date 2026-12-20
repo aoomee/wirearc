@@ -46,6 +46,10 @@ jobs:
       - run: go test ./...
         env:
           WIREARC_TEST_NGINX: /usr/sbin/nginx
+      - name: Flush final traffic on SIGTERM
+        run: python3 tests/traffic_shutdown.py
+      - name: WireGuard forwarding over authenticated WSS
+        run: go test -race -tags auditv122 -run '^TestV122WGColdStartRevision$' ./internal/service
       - name: PostgreSQL migration and rollback
         run: |
           go test -count=1 -v -run '^TestMigrateToRealPostgresIfConfigured$' ./internal/database

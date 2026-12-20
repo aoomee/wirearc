@@ -1009,10 +1009,10 @@ func apiUpdateOfflineNotifySetting(w http.ResponseWriter, r *http.Request) {
 	// 内存立刻拉平最新的状态，保证推送不再查表
 	// ----------------------------------------------------
 	var node database.NodePool
-	queryErr := database.DB.Select("uuid", "install_id", "name", "traffic_limit", "traffic_limit_type", "traffic_threshold_enabled", "traffic_threshold_percent", "traffic_threshold_reached", "traffic_threshold_action_pending", "offline_notify_enabled", "offline_notify_grace_sec").Where("uuid = ?", req.UUID).First(&node).Error
+	queryErr := database.DB.Select("uuid", "install_id", "name", "offline_notify_enabled", "offline_notify_grace_sec").Where("uuid = ?", req.UUID).First(&node).Error
 	if queryErr == nil {
 		service.UpdateNodeNotifyConfigFromDB(node.InstallID, node.OfflineNotifyEnabled, node.OfflineNotifyGraceSec, node.Name)
-		service.UpdateNodeTrafficThresholdConfigFromNode(node)
+		service.DeleteNodeTrafficThresholdConfig(node.InstallID)
 	}
 
 	if req.OfflineNotifyGraceSec != nil {
@@ -1100,6 +1100,7 @@ func apiUpdateTunnelNodeSetting(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.TunnelID) != "" {
 		updates["tunnel_id"] = strings.TrimSpace(req.TunnelID)
 	}
+	domain := strings.TrimSpace(req.TunnelDomain)
 	if req.TunnelEnabled != nil {
 		updates["tunnel_enabled"] = *req.TunnelEnabled
 		if *req.TunnelEnabled {
@@ -1108,7 +1109,6 @@ func apiUpdateTunnelNodeSetting(w http.ResponseWriter, r *http.Request) {
 				sendJSON(w, "error", "该节点暂无可通过 Tunnel 加速的协议。")
 				return
 			}
-			domain := strings.TrimSpace(req.TunnelDomain)
 			if domain == "" {
 				domain = strings.TrimSpace(node.TunnelDomain)
 			}
@@ -1120,30 +1120,36 @@ func apiUpdateTunnelNodeSetting(w http.ResponseWriter, r *http.Request) {
 				}
 				domain = generated
 			}
-			updates["tunnel_domain"] = domain
-			if _, ok := updates["tunnel_id"]; !ok {
-				// 每节点独立 Tunnel 设计：检查节点是否已有专属 Tunnel
-				existingID := strings.TrimSpace(node.TunnelID)
-				existingToken := strings.TrimSpace(node.TunnelToken)
-				if existingID != "" && existingToken != "" {
-					// 节点已有专属 Tunnel，直接复用
-				} else {
-					// 节点没有专属 Tunnel —— 自动创建
-					newTunnelID, newToken, newName, createErr := service.CreateNodeDedicatedTunnel(node.Name)
-					if createErr != nil {
-						sendJSON(w, "error", "创建节点专属 Tunnel 失败: "+createErr.Error())
-						return
-					}
-					updates["tunnel_id"] = newTunnelID
-					updates["tunnel_token"] = newToken
-					updates["tunnel_name"] = newName
-				}
-			}
-		} else if strings.TrimSpace(req.TunnelDomain) != "" {
-			updates["tunnel_domain"] = strings.TrimSpace(req.TunnelDomain)
 		}
-	} else if strings.TrimSpace(req.TunnelDomain) != "" {
-		updates["tunnel_domain"] = strings.TrimSpace(req.TunnelDomain)
+	}
+	if domain != "" {
+		release, err := service.ReserveTunnelDomain(domain)
+		if err != nil {
+			sendJSON(w, "error", err.Error())
+			return
+		}
+		defer release()
+		updates["tunnel_domain"] = domain
+	}
+	if req.TunnelEnabled != nil && *req.TunnelEnabled {
+		if _, ok := updates["tunnel_id"]; !ok {
+			// 每节点独立 Tunnel 设计：检查节点是否已有专属 Tunnel
+			existingID := strings.TrimSpace(node.TunnelID)
+			existingToken := strings.TrimSpace(node.TunnelToken)
+			if existingID != "" && existingToken != "" {
+				// 节点已有专属 Tunnel，直接复用
+			} else {
+				// 节点没有专属 Tunnel —— 自动创建
+				newTunnelID, newToken, newName, createErr := service.CreateNodeDedicatedTunnel(node.Name)
+				if createErr != nil {
+					sendJSON(w, "error", "创建节点专属 Tunnel 失败: "+createErr.Error())
+					return
+				}
+				updates["tunnel_id"] = newTunnelID
+				updates["tunnel_token"] = newToken
+				updates["tunnel_name"] = newName
+			}
+		}
 	}
 
 	if len(updates) == 0 {

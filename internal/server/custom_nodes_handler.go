@@ -2,6 +2,8 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
+	"gorm.io/gorm"
 	"net/http"
 
 	"wirearc/internal/logger"
@@ -96,6 +98,10 @@ func apiCustomNodesUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := service.UpdateCustomNode(req.ID, req.Link, req.RoutingType); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			sendJSON(w, "error", "自定义节点不存在，请刷新后重试")
+			return
+		}
 		sendJSON(w, "error", "更新失败: "+err.Error())
 		return
 	}

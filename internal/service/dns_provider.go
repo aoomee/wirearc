@@ -146,6 +146,8 @@ func UpdateDNSProvider(req DNSProviderRequest) (DNSProviderView, error) {
 	if err := validateDNSProviderReq(&req, false); err != nil {
 		return DNSProviderView{}, err
 	}
+	domainAssignmentMu.Lock()
+	defer domainAssignmentMu.Unlock()
 	var updated database.DNSProvider
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
 		var cur database.DNSProvider
@@ -177,12 +179,14 @@ func UpdateDNSProvider(req DNSProviderRequest) (DNSProviderView, error) {
 		}
 		// Keep denormalized provider type on referencing groups in sync and force re-sync if provider/credentials changed.
 		credsChanged := providerChanged || req.KeyID != "" || req.KeySecret != ""
-		if credsChanged && tx.Migrator().HasTable(&database.ForwardGroup{}) {
+		if credsChanged {
 			updates := map[string]interface{}{"ddns_synced_spec": ""}
 			if providerChanged {
 				updates["ddns_provider"] = cur.Provider
 			}
-			_ = tx.Model(&database.ForwardGroup{}).Where("ddns_provider_id = ?", cur.ID).Updates(updates).Error
+			if err := tx.Model(&database.ForwardGroup{}).Where("ddns_provider_id = ?", cur.ID).Updates(updates).Error; err != nil {
+				return err
+			}
 		}
 		updated = cur
 		return nil
@@ -207,6 +211,9 @@ func UpdateDNSProvider(req DNSProviderRequest) (DNSProviderView, error) {
 }
 
 func DeleteDNSProvider(id string) error {
+	// Serialize the reference check with assigning this provider to a group.
+	domainAssignmentMu.Lock()
+	defer domainAssignmentMu.Unlock()
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return errors.New("缺少 DNS 提供商 ID")
@@ -216,11 +223,11 @@ func DeleteDNSProvider(id string) error {
 		if err := tx.First(&cur, "id = ?", id).Error; err != nil {
 			return errors.New("DNS 提供商不存在")
 		}
-		if tx.Migrator().HasTable(&database.ForwardGroup{}) {
-			var ref database.ForwardGroup
-			if err := tx.Where("ddns_provider_id = ?", id).First(&ref).Error; err == nil {
-				return fmt.Errorf("调度组「%s」正在使用该 DNS 提供商，请先解绑后再删除", ref.Name)
-			}
+		var ref database.ForwardGroup
+		if err := tx.Where("ddns_provider_id = ?", id).First(&ref).Error; err == nil {
+			return fmt.Errorf("调度组「%s」正在使用该 DNS 提供商，请先解绑后再删除", ref.Name)
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
 		}
 		return tx.Delete(&cur).Error
 	})
