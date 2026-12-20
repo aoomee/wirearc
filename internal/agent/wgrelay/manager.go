@@ -199,7 +199,7 @@ func (m *Manager) Execute(ctx context.Context, action string, raw json.RawMessag
 		return nil, errors.New("new relay revision must be prepared first")
 	}
 	if r.Phase == "removed" || r.Phase == "removing" || r.Phase == "failed" {
-		return nil, errors.New("relay requires a newer prepare revision")
+		return nil, ErrNewerPrepare
 	}
 	switch action {
 	case "wg-configure":
@@ -303,7 +303,7 @@ func (m *Manager) Execute(ctx context.Context, action string, raw json.RawMessag
 func (m *Manager) prepare(ctx context.Context, p Payload, old *record) (json.RawMessage, error) {
 	if old != nil && p.Revision == old.Config.Revision {
 		if old.Phase == "removed" || old.Phase == "removing" || old.Phase == "failed" {
-			return nil, errors.New("relay requires a newer prepare revision")
+			return nil, ErrNewerPrepare
 		}
 		if sameLocal(p, old.Config) && (p.PeerPublicKey == "" || p.PeerPublicKey == old.Config.PeerPublicKey) && (p.PeerEndpoint == "" || p.PeerEndpoint == old.Config.PeerEndpoint) && (p.PeerPort == 0 || p.PeerPort == old.Config.PeerPort) {
 			return m.result(old)

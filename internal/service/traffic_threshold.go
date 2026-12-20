@@ -23,6 +23,7 @@ type trafficThresholdRuntimeConfig struct {
 
 var (
 	trafficThresholdMu    sync.RWMutex
+	trafficThresholdEpoch uint64
 	trafficThresholdCache = make(map[string]*trafficThresholdRuntimeConfig)
 )
 
@@ -65,6 +66,7 @@ func DeleteNodeTrafficThresholdConfig(installID string) {
 		return
 	}
 	trafficThresholdMu.Lock()
+	trafficThresholdEpoch++
 	delete(trafficThresholdCache, installID)
 	trafficThresholdMu.Unlock()
 }
@@ -185,7 +187,9 @@ func CheckAndHandleNodeTrafficThreshold(node *database.NodePool, usedBytes int64
 	// 2b. 若节点参与了透明端口转发（公网或 WG），同样不得发 reset-links 破坏共享落地凭据，
 	//     立即停止该节点相关转发线路并从订阅撤下。
 	if PortForwardNodeInUse(node.UUID) {
-		TriggerPortForwardQuotaStop(node.UUID)
+		if !TriggerPortForwardQuotaStop(node.UUID) {
+			return true
+		}
 		setNodeTrafficThresholdState(node, true, false)
 		logger.Log.Info("端口转发节点达到流量阈值，已持久化超限状态并暂停关联转发线路",
 			"uuid", node.UUID, "install_id", node.InstallID, "source", source,
@@ -242,33 +246,40 @@ func buildTrafficThresholdConfig(node database.NodePool) *trafficThresholdRuntim
 }
 
 func getOrLoadTrafficThresholdConfig(installID string) *trafficThresholdRuntimeConfig {
-	trafficThresholdMu.RLock()
-	if cfg, ok := trafficThresholdCache[installID]; ok && cfg != nil {
-		copied := *cfg
+	for {
+		trafficThresholdMu.RLock()
+		epoch := trafficThresholdEpoch
+		if cfg, ok := trafficThresholdCache[installID]; ok && cfg != nil {
+			copied := *cfg
+			trafficThresholdMu.RUnlock()
+			return &copied
+		}
 		trafficThresholdMu.RUnlock()
+
+		var node database.NodePool
+		if err := database.DB.Select("uuid", "install_id", "name", "traffic_limit", "traffic_limit_type", "traffic_threshold_enabled", "traffic_threshold_percent", "traffic_threshold_reached", "traffic_threshold_action_pending").Where("install_id = ?", installID).First(&node).Error; err != nil {
+			return nil
+		}
+
+		cfg := buildTrafficThresholdConfig(node)
+		if cfg.InstallID == "" {
+			return nil
+		}
+
+		trafficThresholdMu.Lock()
+		if existing := trafficThresholdCache[installID]; existing != nil {
+			cfg = existing
+		} else if epoch != trafficThresholdEpoch {
+			// A configuration edit invalidated an in-flight read.
+			trafficThresholdMu.Unlock()
+			continue
+		} else {
+			trafficThresholdCache[installID] = cfg
+		}
+		copied := *cfg
+		trafficThresholdMu.Unlock()
 		return &copied
 	}
-	trafficThresholdMu.RUnlock()
-
-	var node database.NodePool
-	if err := database.DB.Select("uuid", "install_id", "name", "traffic_limit", "traffic_limit_type", "traffic_threshold_enabled", "traffic_threshold_percent", "traffic_threshold_reached", "traffic_threshold_action_pending").Where("install_id = ?", installID).First(&node).Error; err != nil {
-		return nil
-	}
-
-	cfg := buildTrafficThresholdConfig(node)
-	if cfg.InstallID == "" {
-		return nil
-	}
-
-	trafficThresholdMu.Lock()
-	if existing := trafficThresholdCache[installID]; existing != nil {
-		cfg = existing
-	} else {
-		trafficThresholdCache[installID] = cfg
-	}
-	copied := *cfg
-	trafficThresholdMu.Unlock()
-	return &copied
 }
 
 func setNodeTrafficThresholdState(node *database.NodePool, reached, actionPending bool) {
@@ -286,7 +297,13 @@ func persistThresholdState(node *database.NodePool, reached, actionPending bool,
 		q := database.DB.Model(&database.NodePool{}).Where("uuid = ?", node.UUID)
 		updates := map[string]interface{}{"traffic_threshold_reached": reached, "traffic_threshold_action_pending": actionPending}
 		snapshot := source == "subscription" || source == "config"
-		if snapshot || source == "live-ws" {
+		ack := reached && !actionPending
+		if ack {
+			// Only acknowledge a pending stop. A config edit or reset may have cleared it.
+			delete(updates, "traffic_threshold_reached")
+			q = q.Where("traffic_threshold_reached = ? AND traffic_threshold_action_pending = ?", true, true)
+		}
+		if ack || snapshot || source == "live-ws" {
 			q = q.Where("install_id = ? AND traffic_limit = ? AND traffic_limit_type = ? AND traffic_threshold_enabled = ? AND traffic_threshold_percent = ?",
 				node.InstallID, node.TrafficLimit, node.TrafficLimitType, true, node.TrafficThresholdPercent)
 		}
@@ -326,12 +343,8 @@ func persistThresholdState(node *database.NodePool, reached, actionPending bool,
 	}
 	node.TrafficThresholdReached = reached
 	node.TrafficThresholdActionPending = actionPending
-	trafficThresholdMu.Lock()
-	if cfg := trafficThresholdCache[strings.TrimSpace(node.InstallID)]; cfg != nil && cfg.UUID == node.UUID {
-		cfg.Reached = reached
-		cfg.ActionPending = actionPending
-	}
-	trafficThresholdMu.Unlock()
+	// Do not patch flags into a newer config cached during the SQL write.
+	DeleteNodeTrafficThresholdConfig(node.InstallID)
 	return true
 }
 

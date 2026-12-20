@@ -297,6 +297,7 @@ var (
 )
 
 type forwardObservation struct {
+	quotaStop        *forwardQuotaStop
 	at               time.Time
 	confirmedAt      time.Time
 	message, link    string
@@ -557,50 +558,97 @@ func PortForwardNodeInUse(nodeUUID string) bool {
 
 // TriggerPortForwardQuotaStop immediately withdraws subscriptions and stops entry
 // forwarding for routes touching a quota-exceeded node without mutating landing VLESS links.
-func TriggerPortForwardQuotaStop(nodeUUID string) {
+func TriggerPortForwardQuotaStop(nodeUUID string) bool {
 	nodeUUID = strings.TrimSpace(nodeUUID)
 	if nodeUUID == "" || database.DB == nil || !database.DB.Migrator().HasTable(&database.PortForward{}) {
-		return
+		return false
 	}
 	var rows []database.PortForward
 	if err := database.DB.Where("(entry_uuid = ? OR peer_uuid = ?) AND enabled = ? AND removing = ?", nodeUUID, nodeUUID, true, false).Find(&rows).Error; err != nil {
-		return
+		return false
 	}
+	reserved := true
 	for _, r := range rows {
-		rev := forwardRevision(r)
-		stop := r.Mode == "public" && !r.EntryRemoved
-		if r.Mode == "public" {
-			// Reserve N+1 for the stop and N+2 for recovery. A late stop must
-			// neither remove a recovered listener nor fence its next renewal.
-			var current database.PortForward
-			res := database.DB.Model(&current).
-				Clauses(clause.Returning{Columns: []clause.Column{{Name: "entry_removed"}}}).
-				Where("id = ? AND revision = ? AND enabled = ? AND removing = ?", r.ID, r.Revision, true, false).
-				Update("revision", rev+2)
-			if res.Error == nil && res.RowsAffected == 0 {
+		if v, ok := forwardHealth.Load(r.ID); ok {
+			obs := v.(forwardObservation)
+			if obs.quotaStop != nil && obs.activeRev == forwardRevision(r) {
+				obs.quotaStop.dispatch(r)
 				continue
 			}
-			if res.Error == nil {
-				// The first setup may have marked the entry touched after our read.
-				stop = !current.EntryRemoved
-				rev += 2
-			}
 		}
-		forwardHealth.Store(r.ID, forwardObservation{
-			activeRev: rev,
-			at:        time.Now(),
-			message:   "节点已触发流量阈值停机，已暂停转发",
-		})
-		if stop && forwardReadyCheckFn(r.EntryInstallID, r.EntryIdentity) {
-			send := forwardSendFn
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-				defer cancel()
-				ref := wgrelay.Payload{PairID: r.ID, Revision: forwardRevision(r) + 1}
-				_, _ = forwardCommand(ctx, send, r.EntryInstallID, r.EntryIdentity, "stop", ref)
-			}()
+		if !reserveForwardStop(r) {
+			reserved = false
 		}
 	}
+	return reserved
+}
+
+// A stop may be triggered by the websocket reader itself, so never wait for
+// an Agent response on that goroutine. Retry unacknowledged sides on ticks.
+type forwardQuotaStop struct {
+	mu                  sync.Mutex
+	entryDone, peerDone bool
+}
+
+func reserveForwardStop(r database.PortForward) bool {
+	// N+1 fences in-flight setup. N+2 is reserved for recovery, so even a
+	// delayed remove cannot tear down a subsequently re-verified route.
+	rev := forwardRevision(r)
+	var touched database.PortForward
+	res := database.DB.Model(&touched).
+		Clauses(clause.Returning{Columns: []clause.Column{{Name: "entry_removed"}, {Name: "peer_removed"}}}).
+		Where("id = ? AND revision = ? AND enabled = ? AND removing = ?", r.ID, r.Revision, true, false).
+		Update("revision", rev+2)
+	if res.Error != nil || res.RowsAffected != 1 {
+		return false
+	}
+	r.Revision = rev + 2
+	stop := &forwardQuotaStop{entryDone: touched.EntryRemoved, peerDone: r.Mode == "public" || touched.PeerRemoved}
+	forwardHealth.Store(r.ID, forwardObservation{activeRev: r.Revision, at: time.Now(), message: "节点已触发流量阈值停机，已暂停转发", quotaStop: stop})
+	stop.dispatch(r)
+	return true
+}
+
+func (s *forwardQuotaStop) dispatch(r database.PortForward) {
+	if !s.mu.TryLock() {
+		return
+	}
+	entry := !s.entryDone && forwardReadyCheckFn(r.EntryInstallID, r.EntryIdentity)
+	peer := !s.peerDone && forwardReadyCheckFn(r.PeerInstallID, r.PeerIdentity)
+	if !entry && !peer {
+		s.mu.Unlock()
+		return
+	}
+	send := forwardSendFn
+	go func() {
+		defer s.mu.Unlock()
+		ref := wgrelay.Payload{PairID: r.ID, Revision: r.Revision - 1}
+		remove := func(id, identity, action string) bool {
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			status, err := forwardCommand(ctx, send, id, identity, action, ref)
+			return err == nil && status.Phase == "removed"
+		}
+		if entry {
+			action := "stop"
+			if r.Mode == "wireguard" {
+				action = "remove"
+			}
+			s.entryDone = remove(r.EntryInstallID, r.EntryIdentity, action)
+		}
+		if peer {
+			s.peerDone = remove(r.PeerInstallID, r.PeerIdentity, "remove")
+		}
+	}()
+}
+
+func forwardStillCurrent(r database.PortForward, spec string) bool {
+	var latest database.PortForward
+	if err := database.DB.First(&latest, "id = ? AND enabled = ? AND removing = ? AND revision = ?", r.ID, true, false, r.Revision).Error; err != nil {
+		return false
+	}
+	target, err := forwardNodes(database.DB, latest)
+	return err == nil && forwardSpecHash(latest, target) == spec
 }
 
 func stopDisabledForward(ctx context.Context, r database.PortForward) {
@@ -653,6 +701,14 @@ func runForward(ctx context.Context, r database.PortForward) {
 	rev := forwardRevision(r)
 
 	t, err := forwardNodes(database.DB, r)
+	if nodeQuotaBlocked(t.entry) || nodeQuotaBlocked(t.peer) {
+		if prev.quotaStop != nil && prev.activeRev == rev {
+			prev.quotaStop.dispatch(r)
+		} else {
+			reserveForwardStop(r)
+		}
+		return
+	}
 	var syncedStatus wgrelay.Status
 	var specHash, linkHash string
 	hardFailure := false
@@ -706,6 +762,12 @@ func runForward(ctx context.Context, r database.PortForward) {
 						r.PeerRemoved = false
 					}
 				}
+				switch action {
+				case "wg-forward-prepare", "wg-forward-activate", "wg-forward-public":
+					if !forwardStillCurrent(r, specHash) {
+						return nil, errors.New("线路或节点状态已变更")
+					}
+				}
 				return forwardSendFn(c, id, hash, action, p)
 			}
 			canFastPath := !specChanged && prev.activeRev == rev && prev.link != "" && prev.link == linkHash && prev.specHash == specHash
@@ -723,12 +785,12 @@ func runForward(ctx context.Context, r database.PortForward) {
 		}
 	}
 
+	// An in-flight result (including a debounced failure) must not republish
+	// health after a quota stop, member withdrawal, or change of target.
+	if specHash != "" && !forwardStillCurrent(r, specHash) {
+		return
+	}
 	if err == nil {
-		// Fence against concurrent disable/removal while renewal was in flight.
-		var latest database.PortForward
-		if dbErr := database.DB.First(&latest, "id = ?", r.ID).Error; dbErr != nil || latest.Removing || !latest.Enabled || forwardRevision(latest) != rev {
-			return
-		}
 		forwardHealth.Store(r.ID, forwardObservation{
 			at:               now,
 			confirmedAt:      now,
@@ -807,19 +869,19 @@ func RunPortForwards(ctx context.Context) {
 
 type ForwardView struct {
 	database.PortForward
-	Status           string  `json:"status"`
-	Healthy          bool    `json:"healthy"`
-	LatencyMs        int64   `json:"latency_ms,omitempty"`
-	ActiveConns      int64   `json:"active_conns,omitempty"`
-	WGPort           int     `json:"wg_port,omitempty"`
-	WGTarget         string  `json:"wg_target,omitempty"`
-	EntryName        string  `json:"entry_name,omitempty"`
-	EntryIP          string  `json:"entry_ip,omitempty"`
-	PeerName         string  `json:"peer_name,omitempty"`
-	UsedPercent      float64 `json:"used_percent,omitempty"`
-	HasTrafficLimit  bool    `json:"has_traffic_limit,omitempty"`
-	DaysUntilReset   int     `json:"days_until_reset"`
-	IsGroupActive    bool    `json:"is_group_active,omitempty"`
+	Status          string  `json:"status"`
+	Healthy         bool    `json:"healthy"`
+	LatencyMs       int64   `json:"latency_ms,omitempty"`
+	ActiveConns     int64   `json:"active_conns,omitempty"`
+	WGPort          int     `json:"wg_port,omitempty"`
+	WGTarget        string  `json:"wg_target,omitempty"`
+	EntryName       string  `json:"entry_name,omitempty"`
+	EntryIP         string  `json:"entry_ip,omitempty"`
+	PeerName        string  `json:"peer_name,omitempty"`
+	UsedPercent     float64 `json:"used_percent,omitempty"`
+	HasTrafficLimit bool    `json:"has_traffic_limit,omitempty"`
+	DaysUntilReset  int     `json:"days_until_reset"`
+	IsGroupActive   bool    `json:"is_group_active,omitempty"`
 }
 
 func ForwardList() ([]ForwardView, error) {

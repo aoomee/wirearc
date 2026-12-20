@@ -77,7 +77,9 @@ func updateTrafficSample(q *gorm.DB, reportedAt time.Time, values map[string]any
 }
 
 func saveNodeTrafficTotalOnce(db *gorm.DB, installID string, rxBytes, txBytes int64, reportedAt time.Time) (bool, error) {
-	q := db.Model(&database.NodePool{}).Where("install_id = ?", installID)
+	// Two reports can share a clock tick (including PostgreSQL microsecond
+	// precision). Totals cannot decrease here. Billing resets use their own write.
+	q := db.Model(&database.NodePool{}).Where("install_id = ? AND COALESCE(traffic_up,0) <= ? AND COALESCE(traffic_down,0) <= ?", installID, txBytes, rxBytes)
 	rows, err := updateTrafficSample(q, reportedAt, map[string]any{
 		"traffic_down": rxBytes, "traffic_up": txBytes, "traffic_update_at": reportedAt,
 	})

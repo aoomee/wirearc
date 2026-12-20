@@ -556,7 +556,7 @@ func startCFIPOptTaskInternal(isScheduled bool) (taskID string, err error) {
 	defer cfIPOptMu.Unlock()
 
 	// 检查是否已有任务运行
-	if cfIPOptState.Status == "running" {
+	if cfIPOptState.Status == "running" || cfIPOptStopChan != nil {
 		return "", fmt.Errorf("任务正在运行中")
 	}
 
@@ -567,7 +567,7 @@ func startCFIPOptTaskInternal(isScheduled bool) (taskID string, err error) {
 	}
 
 	// 生成任务 ID
-	taskID = fmt.Sprintf("%d", time.Now().Unix())
+	taskID = fmt.Sprintf("%d", time.Now().UnixNano())
 
 	// 初始化状态
 	cfIPOptState = CFIPOptTaskState{
@@ -626,11 +626,34 @@ func StopCFIPOptTask() error {
 func GetCFIPOptProgress() CFIPOptTaskState {
 	cfIPOptMu.Lock()
 	defer cfIPOptMu.Unlock()
-	return cfIPOptState
+	snapshot := cfIPOptState
+	snapshot.LogLines = append([]string(nil), cfIPOptState.LogLines...)
+	return snapshot
 }
 
 // runCFIPOptTask 执行优选任务
 func runCFIPOptTask(taskID string, isScheduled bool) {
+	cfIPOptMu.Lock()
+	if cfIPOptState.TaskID != taskID {
+		cfIPOptMu.Unlock()
+		return
+	}
+	stop := cfIPOptStopChan
+	cfIPOptMu.Unlock()
+	// Retain ownership until the process, its output readers and log are closed.
+	defer func() {
+		cfIPOptMu.Lock()
+		defer cfIPOptMu.Unlock()
+		if cfIPOptStopChan == stop {
+			cfIPOptCmd = nil
+			cfIPOptStopChan = nil
+		}
+	}()
+	select {
+	case <-stop:
+		return
+	default:
+	}
 	// 创建日志文件
 	logFilePath := filepath.Join(cfIPOptLogDir, fmt.Sprintf("task_%s.log", taskID))
 	logFile, err := os.Create(logFilePath)
@@ -687,27 +710,35 @@ func runCFIPOptTask(taskID string, isScheduled bool) {
 		logger.Log.Info("CF 优选已开启调试模式")
 	}
 
-	cfIPOptCmd = exec.Command(absBinaryPath, args...)
-	cfIPOptCmd.Dir = absWorkDir
+	cmd := exec.Command(absBinaryPath, args...)
+	cmd.Dir = absWorkDir
 
-	// 关闭 stdin，防止子进程等待输入
-	cfIPOptCmd.Stdin = nil
-
-	// 创建管道获取输出
-	stdout, err := cfIPOptCmd.StdoutPipe()
-	if err != nil {
-		setTaskFailed(fmt.Sprintf("创建 stdout 管道失败: %v", err))
+	// A stop during configuration lookup must win before process creation.
+	cfIPOptMu.Lock()
+	if cfIPOptState.Status != "running" || cfIPOptState.TaskID != taskID || cfIPOptStopChan != stop {
+		cfIPOptMu.Unlock()
 		return
 	}
-	stderr, err := cfIPOptCmd.StderrPipe()
-	if err != nil {
-		setTaskFailed(fmt.Sprintf("创建 stderr 管道失败: %v", err))
-		return
-	}
-
-	// 启动进程
 	startTime := time.Now()
-	if err := cfIPOptCmd.Start(); err != nil {
+	stdout, err := cmd.StdoutPipe()
+	var stderr io.ReadCloser
+	if err == nil {
+		stderr, err = cmd.StderrPipe()
+	}
+	if err == nil {
+		err = cmd.Start()
+	}
+	if err == nil {
+		cfIPOptCmd = cmd
+	}
+	cfIPOptMu.Unlock()
+	if err != nil {
+		if stdout != nil {
+			stdout.Close()
+		}
+		if stderr != nil {
+			stderr.Close()
+		}
 		setTaskFailed(fmt.Sprintf("启动 CloudflareST 失败: %v", err))
 		return
 	}
@@ -857,56 +888,42 @@ func runCFIPOptTask(taskID string, isScheduled bool) {
 		}
 	}()
 
-	// 等待完成或超时
+	// Keep the timeout active even when the process closes its pipes early.
+	// Wait must follow EOF on both readers.
 	done := make(chan error, 1)
-	go func() {
-		done <- cfIPOptCmd.Wait()
-	}()
-
+	go func() { <-outputDone; done <- cmd.Wait() }()
 	select {
-	case <-cfIPOptStopChan:
-		// 用户停止
-		cfIPOptMu.Lock()
-		cfIPOptState.Status = "stopped"
-		cfIPOptState.EndedAt = time.Now()
-		cfIPOptMu.Unlock()
-
-	case err := <-done:
-		// 等待输出处理完毕，确保所有日志都被记录
-		<-outputDone
-
-		cfIPOptMu.Lock()
-		defer cfIPOptMu.Unlock()
-
-		if err != nil {
-			cfIPOptState.Status = "failed"
-			cfIPOptState.Error = err.Error()
-			cfIPOptState.EndedAt = time.Now()
-			logger.Log.Error("CloudflareST 执行失败", "error", err)
-		} else {
-			// 解析结果
-			duration := time.Since(startTime)
-			if err := parseAndSaveResult(duration); err != nil {
-				cfIPOptState.Status = "failed"
-				cfIPOptState.Error = fmt.Sprintf("解析结果失败: %v", err)
-				cfIPOptState.EndedAt = time.Now()
-			} else {
-				cfIPOptState.Status = "completed"
-				cfIPOptState.Progress = 100
-				cfIPOptState.EndedAt = time.Now()
-				logger.Log.Info("CF 优选任务完成", "task_id", taskID, "duration", duration)
-			}
-		}
-
+	case <-stop:
+		<-done
+		return
+	case err = <-done:
 	case <-time.After(cfIPOptTaskTimeout):
-		// 超时
-		cfIPOptCmd.Process.Kill()
-		cfIPOptMu.Lock()
-		cfIPOptState.Status = "failed"
-		cfIPOptState.Error = "任务执行超时（20分钟）"
-		cfIPOptState.EndedAt = time.Now()
-		cfIPOptMu.Unlock()
+		_ = cmd.Process.Kill()
+		<-done
+		setTaskFailed("任务执行超时（20分钟）")
+		return
 	}
+	cfIPOptMu.Lock()
+	defer cfIPOptMu.Unlock()
+	if cfIPOptState.Status != "running" || cfIPOptStopChan != stop {
+		return
+	}
+	cfIPOptState.EndedAt = time.Now()
+	if err != nil {
+		cfIPOptState.Status = "failed"
+		cfIPOptState.Error = err.Error()
+		logger.Log.Error("CloudflareST 执行失败", "error", err)
+		return
+	}
+	duration := time.Since(startTime)
+	if err := parseAndSaveResult(duration); err != nil {
+		cfIPOptState.Status = "failed"
+		cfIPOptState.Error = fmt.Sprintf("解析结果失败: %v", err)
+		return
+	}
+	cfIPOptState.Status = "completed"
+	cfIPOptState.Progress = 100
+	logger.Log.Info("CF 优选任务完成", "task_id", taskID, "duration", duration)
 }
 
 // isProgressBarLine 检查是否为进度条行（包含进度条特征）
@@ -1030,6 +1047,9 @@ func isProgressBarLineUnlocked(line string) bool {
 func setTaskFailed(errMsg string) {
 	cfIPOptMu.Lock()
 	defer cfIPOptMu.Unlock()
+	if cfIPOptState.Status != "running" {
+		return
+	}
 	cfIPOptState.Status = "failed"
 	cfIPOptState.Error = errMsg
 	cfIPOptState.EndedAt = time.Now()
@@ -1433,7 +1453,7 @@ func runCFIPOptScheduler(intervalHours int) {
 func triggerScheduledIPOpt() {
 	cfIPOptMu.Lock()
 	// 检查是否有任务正在运行
-	if cfIPOptState.Status == "running" {
+	if cfIPOptState.Status == "running" || cfIPOptStopChan != nil {
 		logger.Log.Info("定时优选跳过：已有任务运行中")
 		cfIPOptMu.Unlock()
 		return

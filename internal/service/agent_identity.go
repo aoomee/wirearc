@@ -425,6 +425,9 @@ func sendBoundCommand(ctx context.Context, installID, identity, action string, p
 				if result.retryableWGFailure(action) {
 					return nil, errWGTransient
 				}
+				if strings.HasPrefix(action, "wg-forward-") && result.ErrorCode == wgrelay.ForwardRevisionCode {
+					return nil, wgrelay.ErrRevisionConflict
+				}
 				// Older panels could leave the agent's stop revision ahead of
 				// the database. Only expose known public-forward rejections.
 				if action == "wg-forward-public" {

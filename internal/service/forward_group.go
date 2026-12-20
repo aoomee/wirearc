@@ -22,6 +22,8 @@ import (
 )
 
 var (
+	domainAssignmentMu   sync.Mutex
+	pendingTunnelHosts   = make(map[string]bool)
 	forwardGroupOps      sync.Map // group ID -> channel closed when the current DNS operation finishes
 	forwardGroupCursorMu sync.Mutex
 	forwardGroupCursors  = map[string]int{}
@@ -132,6 +134,9 @@ func validateForwardGroupReq(tx *gorm.DB, req *ForwardGroupRequest) error {
 		default:
 			return errors.New("不支持的 DDNS 服务商")
 		}
+		if pendingTunnelHosts[req.DDNSDomain] {
+			return errors.New("入口域名正在分配给 Tunnel")
+		}
 		if err := checkForwardDomainConflict(tx, req.DDNSDomain, strings.TrimSpace(req.ID)); err != nil {
 			return err
 		}
@@ -152,6 +157,45 @@ func extractDomainHost(raw string) string {
 		raw = h
 	}
 	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+}
+
+// ReserveTunnelDomain checks every protocol hostname before creating a tunnel.
+// The reservation spans the external call and the local update without holding
+// a transaction or a global mutex during network I/O.
+func ReserveTunnelDomain(domain string) (func(), error) {
+	domainAssignmentMu.Lock()
+	defer domainAssignmentMu.Unlock()
+	node := database.NodePool{TunnelEnabled: true, TunnelDomain: extractDomainHost(domain)}
+	hosts := map[string]bool{node.TunnelDomain: true}
+	for _, proto := range database.SupportedProtocols {
+		if host := resolveNodeAccelerateHost(node, proto, ""); host != "" {
+			hosts[host] = true
+		}
+	}
+	for host := range hosts {
+		if pendingTunnelHosts[host] {
+			return nil, errors.New("Tunnel 域名正在更新，请稍后重试")
+		}
+	}
+	var groups []database.ForwardGroup
+	if err := database.DB.Select("ddns_domain").Where("ddns_enabled = ?", true).Find(&groups).Error; err != nil {
+		return nil, fmt.Errorf("检查调度组域名失败: %w", err)
+	}
+	for _, g := range groups {
+		if hosts[extractDomainHost(g.DDNSDomain)] {
+			return nil, errors.New("Tunnel 域名与调度组入口域名冲突")
+		}
+	}
+	for host := range hosts {
+		pendingTunnelHosts[host] = true
+	}
+	return func() {
+		domainAssignmentMu.Lock()
+		defer domainAssignmentMu.Unlock()
+		for host := range hosts {
+			delete(pendingTunnelHosts, host)
+		}
+	}, nil
 }
 
 // checkForwardDomainConflict prevents a ForwardGroup DDNS entry domain from
@@ -206,6 +250,8 @@ func checkForwardDomainConflict(tx *gorm.DB, domain, excludeGroupID string) erro
 }
 
 func CreateForwardGroup(req ForwardGroupRequest) (database.ForwardGroup, error) {
+	domainAssignmentMu.Lock()
+	defer domainAssignmentMu.Unlock()
 	req.ID = "" // A new group cannot exclude an existing domain owner.
 	var created database.ForwardGroup
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
@@ -262,6 +308,8 @@ func UpdateForwardGroup(req ForwardGroupRequest) (database.ForwardGroup, error) 
 	if id == "" {
 		return database.ForwardGroup{}, errors.New("缺少中转组 ID")
 	}
+	domainAssignmentMu.Lock()
+	defer domainAssignmentMu.Unlock()
 	var updated database.ForwardGroup
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
 		var cur database.ForwardGroup
@@ -290,6 +338,13 @@ func UpdateForwardGroup(req ForwardGroupRequest) (database.ForwardGroup, error) 
 		}
 		if err := validateForwardGroupReq(tx, &req); err != nil {
 			return err
+		}
+		// The group row is locked. A new publisher must re-read it before
+		// contacting DNS, and an existing one must finish before we release the name.
+		if cur.DDNSEnabled && (!req.DDNSEnabled || cur.DDNSDomain != req.DDNSDomain) {
+			if _, busy := forwardGroupOps.Load(id); busy {
+				return errors.New("调度组正在同步，请稍后再更换域名")
+			}
 		}
 		cur.Name = req.Name
 		cur.PeerUUID = strings.TrimSpace(req.PeerUUID)
@@ -351,6 +406,9 @@ func DeleteForwardGroup(id string) error {
 		var cur database.ForwardGroup
 		if err := lockForwardGroupRow(tx, id, &cur); err != nil {
 			return errors.New("中转调度组不存在")
+		}
+		if _, busy := forwardGroupOps.Load(id); busy {
+			return errors.New("调度组正在同步，请稍后再删除")
 		}
 		// Mark all member routes for agent cleanup and detach from group so no listeners orphan.
 		if err := tx.Model(&database.PortForward{}).Where("group_id = ?", id).Pluck("id", &memberIDs).Error; err != nil {

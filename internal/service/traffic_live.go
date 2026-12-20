@@ -353,10 +353,11 @@ type dirtyTrafficItem struct {
 	tx        int64
 }
 
-func (h *TrafficHub) collectDirtyNodeTrafficAndClear() []dirtyTrafficItem {
+func (h *TrafficHub) collectDirtyNodeTrafficAndClear() ([]dirtyTrafficItem, time.Time) {
 	items := make([]dirtyTrafficItem, 0, 64)
 
 	h.mu.Lock()
+	sampledAt := time.Now()
 	for iid, st := range h.nodes {
 		if st == nil || !st.Dirty {
 			continue
@@ -366,13 +367,16 @@ func (h *TrafficHub) collectDirtyNodeTrafficAndClear() []dirtyTrafficItem {
 	}
 	h.mu.Unlock()
 
-	return items
+	return items, sampledAt
 }
 
 func (h *TrafficHub) flushDirtyNodeTrafficTotal() {
 	trafficCycleMu.RLock()
 	defer trafficCycleMu.RUnlock()
-	items := h.collectDirtyNodeTrafficAndClear()
+	h.flushCollectedTraffic(h.collectDirtyNodeTrafficAndClear())
+}
+
+func (h *TrafficHub) flushCollectedTraffic(items []dirtyTrafficItem, now time.Time) {
 	if len(items) == 0 {
 		return
 	}
@@ -384,7 +388,6 @@ func (h *TrafficHub) flushDirtyNodeTrafficTotal() {
 			TXBytes:   item.tx,
 		})
 	}
-	now := time.Now()
 	if err := SaveNodeTrafficTotalsBatch(batch, now); err != nil {
 		logger.Log.Error("批量实时累计流量写库失败，回退逐条重试", "count", len(batch), "error", err)
 		for _, item := range items {
@@ -790,6 +793,10 @@ func HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 		// Pause live counters while the panel takes the final database snapshot
 		// and serialize against billing-cycle resets before checking thresholds.
 		trafficTransitionMu.RLock()
+		if trafficStopping {
+			trafficTransitionMu.RUnlock()
+			return
+		}
 		trafficCycleMu.RLock()
 		hub.mu.Lock()
 		state := hub.nodes[installID]

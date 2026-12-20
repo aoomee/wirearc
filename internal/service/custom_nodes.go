@@ -1,9 +1,9 @@
 package service
 
 import (
+	"strings"
 	"wirearc/internal/database"
 	"wirearc/internal/logger"
-	"strings"
 
 	"gorm.io/gorm"
 )
@@ -99,7 +99,7 @@ func UpdateCustomNode(id string, link string, routingType int) error {
 		return result.Error
 	}
 	if result.RowsAffected == 0 {
-		logger.Log.Warn("更新自定义节点: 节点不存在", "id", id)
+		return gorm.ErrRecordNotFound
 	}
 
 	return nil

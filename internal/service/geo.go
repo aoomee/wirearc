@@ -29,9 +29,10 @@ const (
 )
 
 type GeoService struct {
-	db   *geoip2.Reader
-	mu   sync.RWMutex
-	path string
+	updateMu sync.Mutex
+	db       *geoip2.Reader
+	mu       sync.RWMutex
+	path     string
 }
 
 // InitGeoIP 初始化 GeoIP 服务
@@ -66,11 +67,6 @@ func (s *GeoService) Reload() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.db != nil {
-		s.db.Close()
-		s.db = nil
-	}
-
 	if _, err := os.Stat(s.path); os.IsNotExist(err) {
 		return errors.New("数据库文件不存在")
 	}
@@ -80,6 +76,9 @@ func (s *GeoService) Reload() error {
 		return fmt.Errorf("打开 MMDB 文件失败: %w", err)
 	}
 
+	if s.db != nil {
+		s.db.Close()
+	}
 	s.db = db
 	return nil
 }
@@ -133,6 +132,8 @@ func (s *GeoService) GetRemoteVersion() (string, error) {
 
 // ForceUpdate 强制下载并更新数据库版本号
 func (s *GeoService) ForceUpdate() error {
+	s.updateMu.Lock()
+	defer s.updateMu.Unlock()
 	slog.Info("开始后台更新 GeoIP 数据库...")
 
 	// 1. 获取远程最新版本号
@@ -141,32 +142,45 @@ func (s *GeoService) ForceUpdate() error {
 		return fmt.Errorf("获取远程版本失败: %w", err)
 	}
 
-	tempPath := s.path + ".update"
-
-	// 2. 下载文件
+	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".geo-*.mmdb")
+	if err != nil {
+		return err
+	}
+	tempPath := tmp.Name()
+	defer os.Remove(tempPath)
+	if err := tmp.Close(); err != nil {
+		return err
+	}
 	if err := downloadFile(tempPath, GeoDownloadURL); err != nil {
 		return fmt.Errorf("下载文件失败: %w", err)
 	}
-
-	// 3. 加锁替换物理文件
-	s.mu.Lock()
-	if s.db != nil {
-		s.db.Close()
-		s.db = nil
+	next, err := geoip2.Open(tempPath)
+	if err != nil {
+		return fmt.Errorf("打开下载的 MMDB 文件失败: %w", err)
 	}
+	if _, err = next.Country(net.IPv4(1, 1, 1, 1)); err != nil {
+		next.Close()
+		return fmt.Errorf("校验国家数据库失败: %w", err)
+	}
+	s.mu.Lock()
 	if err := os.Rename(tempPath, s.path); err != nil {
 		s.mu.Unlock()
+		next.Close()
 		return fmt.Errorf("替换文件失败: %w", err)
 	}
+	old := s.db
+	s.db = next
 	s.mu.Unlock()
-
-	// 4. 重载进内存
-	if err := s.Reload(); err != nil {
-		return err
+	if old != nil {
+		old.Close()
 	}
-
-	// 5. 写入版本号到 SQLite 数据库
-	database.DB.Model(&database.SysConfig{}).Where("key = ?", GeoDBConfigKey).Update("value", remoteVersion)
+	res := database.DB.Model(&database.SysConfig{}).Where("key = ?", GeoDBConfigKey).Update("value", remoteVersion)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return errors.New("GeoIP 数据库版本配置不存在")
+	}
 
 	slog.Info("GeoIP 数据库更新完成", "version", remoteVersion)
 	return nil
@@ -246,8 +260,6 @@ func downloadFile(filepath string, url string) error {
 	if err != nil {
 		return err
 	}
-	defer out.Close()
-
 	_, err = io.Copy(out, resp.Body)
-	return err
+	return errors.Join(err, out.Close())
 }
