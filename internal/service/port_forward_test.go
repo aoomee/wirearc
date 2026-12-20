@@ -247,7 +247,7 @@ func TestPortForwardQuotaDoesNotSendResetLinksAndWithdrawsHealth(t *testing.T) {
 	b.TrafficLimit = 100
 	b.TrafficThresholdEnabled = true
 	b.TrafficThresholdPercent = 80
-	b.TrafficUp = 95
+	b.TrafficUp = 75
 	if err := c.db.Save(&b).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -272,6 +272,12 @@ func TestPortForwardQuotaDoesNotSendResetLinksAndWithdrawsHealth(t *testing.T) {
 	}
 
 	// Trigger quota threshold on landing: must NOT require reset-links, must clear pending & withdraw health.
+	if err := c.db.Model(&b).Update("traffic_up", 95).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := forwardNodes(c.db, pf); err == nil {
+		t.Fatal("route still eligible after exceeding quota, before enforcement")
+	}
 	if !CheckAndHandleNodeTrafficThreshold(&b, 95, "test-pf-quota") {
 		t.Fatal("expected threshold reached")
 	}

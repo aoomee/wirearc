@@ -425,6 +425,16 @@ func sendBoundCommand(ctx context.Context, installID, identity, action string, p
 				if result.retryableWGFailure(action) {
 					return nil, errWGTransient
 				}
+				// Older panels could leave the agent's stop revision ahead of
+				// the database. Only expose known public-forward rejections.
+				if action == "wg-forward-public" {
+					switch result.Message {
+					case wgrelay.ErrStaleRevision.Error():
+						return nil, wgrelay.ErrStaleRevision
+					case wgrelay.ErrRevisionConflict.Error():
+						return nil, wgrelay.ErrRevisionConflict
+					}
+				}
 				if logger.Log != nil {
 					logger.Log.Warn("WG Agent 命令返回失败", "install_id", installID, "action", action, "message", result.Message)
 				}

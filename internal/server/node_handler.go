@@ -185,7 +185,7 @@ func apiUpdateNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	unlockWG := service.WGAcquireNodeLocks(req.UUID)
+	unlockWG := sync.OnceFunc(service.WGAcquireNodeLocks(req.UUID))
 	defer unlockWG()
 	if err := service.WGNodeMutationAllowed(req.UUID); err != nil {
 		sendJSON(w, "error", "请先停用 WG 配对并等待清理完成，再修改节点配置")
@@ -478,6 +478,8 @@ func apiUpdateNode(w http.ResponseWriter, r *http.Request) {
 		sendJSON(w, "error", "数据库更新失败，请刷新后重试")
 		return
 	}
+	// Reconciliation takes traffic locks and can acquire the WG lock itself.
+	unlockWG()
 	// Let the next report reload the committed threshold state, including pending work.
 	if req.TrafficLimit != nil || strings.TrimSpace(req.TrafficLimitRaw) != "" || req.TrafficLimitType != "" {
 		service.ReconcileNodeTrafficThresholdAfterConfigChange(targetNode.UUID)

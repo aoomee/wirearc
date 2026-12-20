@@ -45,20 +45,43 @@ func isNodeTrafficStatsPrimaryKeyConflict(err error) bool {
 	return strings.Contains(msg, "node_traffic_stats_pkey") && strings.Contains(msg, "SQLSTATE 23505")
 }
 
-func saveNodeTrafficTotalOnce(installID string, rxBytes, txBytes int64, reportedAt time.Time) (bool, error) {
-	now := time.Now()
-	res := database.DB.Model(&database.NodePool{}).
-		Where("install_id = ? AND (traffic_update_at IS NULL OR traffic_update_at <= ?)", installID, reportedAt).
-		Updates(map[string]interface{}{
-			"traffic_down":      rxBytes,
-			"traffic_up":        txBytes,
-			"traffic_update_at": reportedAt,
-			"updated_at":        now,
-		})
-	if res.Error != nil {
-		return false, res.Error
+// SQLite stores timestamps as text. Legacy RFC3339 and driver-native values
+// can sort in the opposite order to their instants. Compare the parsed value
+// within the write transaction so a reset cannot slip between read and write.
+func updateTrafficSample(q *gorm.DB, reportedAt time.Time, values map[string]any) (int64, error) {
+	if q.Dialector.Name() != "sqlite" {
+		res := q.Where("(traffic_update_at IS NULL OR traffic_update_at <= ?)", reportedAt).Updates(values)
+		return res.RowsAffected, res.Error
 	}
-	return res.RowsAffected > 0, nil
+	var rows int64
+	write := func(tx *gorm.DB) error {
+		var current database.NodePool
+		res := tx.Session(&gorm.Session{}).Select("traffic_update_at").Limit(1).Find(&current)
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error
+		}
+		if current.TrafficUpdateAt != nil && current.TrafficUpdateAt.After(reportedAt) {
+			return nil
+		}
+		res = tx.Updates(values)
+		rows = res.RowsAffected
+		return res.Error
+	}
+	var err error
+	if _, inBatch := q.Statement.ConnPool.(gorm.TxCommitter); inBatch {
+		err = write(q)
+	} else {
+		err = q.Transaction(write)
+	}
+	return rows, err
+}
+
+func saveNodeTrafficTotalOnce(db *gorm.DB, installID string, rxBytes, txBytes int64, reportedAt time.Time) (bool, error) {
+	q := db.Model(&database.NodePool{}).Where("install_id = ?", installID)
+	rows, err := updateTrafficSample(q, reportedAt, map[string]any{
+		"traffic_down": rxBytes, "traffic_up": txBytes, "traffic_update_at": reportedAt,
+	})
+	return rows == 1 && err == nil, err
 }
 
 // SaveNodeTrafficTotalsBatch 在单个事务内批量更新多个节点的累计流量，显著降低 SQLite 写锁与事务开销。
@@ -69,21 +92,13 @@ func SaveNodeTrafficTotalsBatch(items []TrafficBatchItem, reportedAt time.Time) 
 	if reportedAt.IsZero() {
 		reportedAt = time.Now()
 	}
-	now := time.Now()
 	return database.DB.Transaction(func(tx *gorm.DB) error {
 		for _, item := range items {
 			iid := strings.TrimSpace(item.InstallID)
 			if iid == "" {
 				continue
 			}
-			if err := tx.Model(&database.NodePool{}).
-				Where("install_id = ? AND (traffic_update_at IS NULL OR traffic_update_at <= ?)", iid, reportedAt).
-				Updates(map[string]interface{}{
-					"traffic_down":      item.RXBytes,
-					"traffic_up":        item.TXBytes,
-					"traffic_update_at": reportedAt,
-					"updated_at":        now,
-				}).Error; err != nil {
+			if _, err := saveNodeTrafficTotalOnce(tx, iid, item.RXBytes, item.TXBytes, reportedAt); err != nil {
 				return err
 			}
 		}
@@ -422,7 +437,7 @@ func SaveNodeTrafficTotalOnly(installID string, rxBytes, txBytes int64, reported
 		reportedAt = time.Now()
 	}
 
-	return saveNodeTrafficTotalOnce(installID, rxBytes, txBytes, reportedAt)
+	return saveNodeTrafficTotalOnce(database.DB, installID, rxBytes, txBytes, reportedAt)
 }
 
 // SaveNodeTrafficPointOnly 仅写入历史点数据，不更新 node_pool 累计流量。

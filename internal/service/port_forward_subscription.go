@@ -131,6 +131,16 @@ func managedGroupSubscriptionLinks(vis SubscriptionVisibilityConfig, g database.
 		return nil
 	}
 
+	// A switch can withdraw confirmation without changing UpdatedAt while
+	// the candidates are being collected. Recheck both before exporting any
+	// link, including raw entry IPs from a previously non-DDNS group.
+	var latest database.ForwardGroup
+	if db.First(&latest, "id = ?", g.ID).Error != nil || !latest.UpdatedAt.Equal(g.UpdatedAt) ||
+		latest.DDNSEnabled != g.DDNSEnabled || latest.ActiveRouteID != g.ActiveRouteID || latest.ActiveIP != g.ActiveIP ||
+		latest.DDNSSyncedSpec != g.DDNSSyncedSpec || latest.AllDown != g.AllDown || latest.LastDDNSError != g.LastDDNSError {
+		return nil
+	}
+
 	// DDNS-enabled group exports one clean unified entry domain node only after
 	// DDNS has confirmed syncing the current domain/provider/TTL/credentials/active IP
 	// AND the synced active route+IP is verified healthy in the current candidate set.
