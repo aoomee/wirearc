@@ -1,7 +1,9 @@
 package database
 
 import (
+	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -16,6 +18,7 @@ import (
 
 const InitialAdminPasswordFile = "initial-admin-password"
 const InitialAdminPasswordEnv = "WIREARC_INITIAL_ADMIN_PASSWORD"
+const generatedPasswordBytes = 24
 
 // ValidateAdminPassword also guards bcrypt's 72-byte limit without truncation.
 func ValidateAdminPassword(password string) error {
@@ -29,8 +32,9 @@ func ValidateAdminPassword(password string) error {
 }
 
 type authState struct {
-	hasAdmin  bool
-	hasSecret bool
+	hasAdmin    bool
+	pendingName string
+	hasSecret   bool
 }
 
 // Both switch validation and bootstrap reject incomplete credentials. Never
@@ -58,12 +62,13 @@ func readAuthState(tx *gorm.DB) (authState, error) {
 	if hasSecret && strings.TrimSpace(secret) == "" {
 		return authState{}, errors.New("会话密钥为空，请恢复数据库备份")
 	}
-	return authState{hasAdmin: hasUsername, hasSecret: hasSecret}, nil
+	return authState{hasAdmin: hasUsername, hasSecret: hasSecret, pendingName: pendingPasswordName([]byte(passwordHash))}, nil
 }
 
 // Account creation and JWT initialization are atomic. Existing credentials are
 // never replaced, including when a deployment changes its bootstrap environment.
 func initializeAuth(db *gorm.DB, dataDir, configuredPassword string) (created bool, err error) {
+	var pending string
 	err = db.Transaction(func(tx *gorm.DB) error {
 		state, err := readAuthState(tx)
 		if err != nil {
@@ -79,12 +84,15 @@ func initializeAuth(db *gorm.DB, dataDir, configuredPassword string) (created bo
 			}
 		}
 		if state.hasAdmin {
+			// Resume publication only for this account after a crash between
+			// commit and rename. Never regenerate a removed recovery file.
+			pending = filepath.Join(dataDir, state.pendingName)
 			return nil
 		}
 		password := configuredPassword
 		generated := password == ""
 		if generated {
-			secretBytes := make([]byte, 24)
+			secretBytes := make([]byte, generatedPasswordBytes)
 			if _, err := rand.Read(secretBytes); err != nil {
 				return err
 			}
@@ -106,17 +114,73 @@ func initializeAuth(db *gorm.DB, dataDir, configuredPassword string) (created bo
 			return err
 		}
 		if generated {
-			if err := writeInitialPassword(dataDir, password); err != nil {
+			dest, statErr := os.Lstat(filepath.Join(dataDir, InitialAdminPasswordFile))
+			if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+				return statErr
+			}
+			if statErr == nil && dest.IsDir() {
+				return errors.New("初始密码文件路径是目录")
+			}
+			pending = filepath.Join(dataDir, pendingPasswordName(hash))
+			if err := writePasswordFile(pending, password); err != nil {
 				return err
 			}
 		}
 		created = true
 		return nil
 	})
-	return created && err == nil, err
+	if err != nil {
+		// A lost PostgreSQL commit reply is ambiguous. Keep its private
+		// candidate available for recovery on the next successful startup.
+		if created && pending != "" && db.Dialector.Name() == "sqlite" {
+			err = errors.Join(err, os.Remove(pending))
+		}
+		return false, err
+	}
+	if pending != "" {
+		if err := publishInitialPassword(db, pending, created); err != nil {
+			return false, err
+		}
+	}
+	return created, nil
 }
 
-func writeInitialPassword(dir, password string) error {
+// Bind the private staging name to the salted record, not the plaintext.
+func pendingPasswordName(hash []byte) string {
+	id := sha256.Sum256(hash)
+	return ".initial-admin-password-pending-" + hex.EncodeToString(id[:])
+}
+
+func publishInitialPassword(db *gorm.DB, pending string, created bool) error {
+	info, err := os.Lstat(pending)
+	if errors.Is(err, os.ErrNotExist) && !created {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() != int64(base64.RawURLEncoding.EncodedLen(generatedPasswordBytes)+1) {
+		return errors.New("初始密码暂存文件异常，请检查数据目录")
+	}
+	if !created {
+		// Verify a previous process's candidate before replacing the file.
+		var row SysConfig
+		if err := db.First(&row, "key = ?", "admin_password").Error; err != nil {
+			return err
+		}
+		data, err := os.ReadFile(pending)
+		if err != nil {
+			return err
+		}
+		if bcrypt.CompareHashAndPassword([]byte(row.Value), bytes.TrimSuffix(data, []byte("\n"))) != nil {
+			return errors.New("暂存的初始密码与当前账号不匹配")
+		}
+	}
+	return os.Rename(pending, filepath.Join(filepath.Dir(pending), InitialAdminPasswordFile))
+}
+
+func writePasswordFile(path, password string) error {
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
@@ -141,7 +205,7 @@ func writeInitialPassword(dir, password string) error {
 		return err
 	}
 	// Rename replaces a stale file or symlink, never follows it to another file.
-	return os.Rename(f.Name(), filepath.Join(dir, InitialAdminPasswordFile))
+	return os.Rename(f.Name(), path)
 }
 
 // Remove only the file belonging to the credential that was actually changed.

@@ -221,12 +221,18 @@ func SwitchDatabase(cfg DBConfig, migrate bool, activate func() error) error {
 	if err := configUnchanged(original, missing); err != nil {
 		return err
 	}
-	if err := SaveDBConfig(cfg); err != nil {
+	written, err := saveDBConfig(cfg)
+	if err != nil {
 		return fmt.Errorf("保存配置文件失败: %w", err)
 	}
 	err = activate()
 	if err == nil {
 		err = errors.New("面板进程未重新启动")
+	}
+	// Activation can block while stopping the tunnel. Never restore or delete
+	// a configuration edited externally during that interval.
+	if conflict := configUnchanged(written, false); conflict != nil {
+		return fmt.Errorf("面板重启失败，无法安全回滚数据库配置，请检查配置文件: %w", errors.Join(err, conflict))
 	}
 	var rollbackErr error
 	if missing {
