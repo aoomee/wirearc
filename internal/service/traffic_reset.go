@@ -8,6 +8,9 @@ import (
 
 	"wirearc/internal/database"
 	"wirearc/internal/logger"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -310,6 +313,10 @@ func lastDayOfMonth(t time.Time) int {
 	return time.Date(y, m+1, 0, 0, 0, 0, 0, loc).Day()
 }
 
+func sameResetTime(a, b *time.Time) bool {
+	return a == b || (a != nil && b != nil && a.Equal(*b))
+}
+
 func resetNodeTrafficCycle(node *database.NodePool, mode string, resetDay int, intervalDays int, now time.Time) error {
 	if node == nil || strings.TrimSpace(node.UUID) == "" {
 		return nil
@@ -323,15 +330,28 @@ func resetNodeTrafficCycle(node *database.NodePool, mode string, resetDay int, i
 	defer trafficTransitionMu.RUnlock()
 	trafficCycleMu.Lock()
 	defer trafficCycleMu.Unlock()
-	// A scan can race with the user changing the rule or another completed reset.
-	result := database.DB.Model(&database.NodePool{}).
-		Where(map[string]interface{}{
-			"uuid": node.UUID, "install_id": node.InstallID,
-			"traffic_reset_mode": node.TrafficResetMode, "reset_day": node.ResetDay,
-			"traffic_reset_interval_days": node.TrafficResetIntervalDays,
-			"traffic_reset_anchor_at":     node.TrafficResetAnchorAt, "traffic_reset_at": node.TrafficResetAt,
-		}).
-		Updates(map[string]interface{}{
+	// SQLite accepts multiple timestamp encodings but compares their text.
+	// Recheck the scan under the database lock using actual instants. A
+	// concurrent SQLite writer invalidates the transaction rather than letting
+	// a stale read upgrade to a write. PostgreSQL locks the selected row.
+	var reset bool
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		var current database.NodePool
+		result := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("traffic_reset_at", "traffic_reset_anchor_at").
+			Where(map[string]any{
+				"uuid": node.UUID, "install_id": node.InstallID,
+				"traffic_reset_mode": node.TrafficResetMode, "reset_day": node.ResetDay,
+				"traffic_reset_interval_days": node.TrafficResetIntervalDays,
+			}).Limit(1).Find(&current)
+		if result.Error != nil || result.RowsAffected == 0 {
+			return result.Error
+		}
+		if !sameResetTime(current.TrafficResetAt, node.TrafficResetAt) ||
+			!sameResetTime(current.TrafficResetAnchorAt, node.TrafficResetAnchorAt) {
+			return nil
+		}
+		result = tx.Model(&database.NodePool{}).Where("uuid = ?", node.UUID).Updates(map[string]interface{}{
 			"traffic_up":                       int64(0),
 			"traffic_down":                     int64(0),
 			"traffic_update_at":                now,
@@ -339,11 +359,11 @@ func resetNodeTrafficCycle(node *database.NodePool, mode string, resetDay int, i
 			"traffic_threshold_action_pending": false,
 			"traffic_reset_at":                 now,
 		})
-	if result.Error != nil {
+		reset = result.RowsAffected == 1
 		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return nil
+	})
+	if err != nil || !reset {
+		return err
 	}
 
 	ResetNodeTrafficLiveState(node.InstallID, node.UUID, now)

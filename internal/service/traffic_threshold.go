@@ -147,7 +147,7 @@ func CheckAndHandleNodeTrafficThreshold(node *database.NodePool, usedBytes int64
 
 	// 1. 先持久化“节点已超限”事实与“远端阻断待处理”状态，确保订阅立即排除该节点及其关联 WG 配对。
 	if !wasReached {
-		if !persistThresholdState(node, true, true, source == "live-ws") {
+		if !persistThresholdState(node, true, true, source) {
 			// Do not mark an uncommitted action complete. Retry on the next report.
 			return true
 		}
@@ -259,10 +259,10 @@ func getOrLoadTrafficThresholdConfig(installID string) *trafficThresholdRuntimeC
 }
 
 func setNodeTrafficThresholdState(node *database.NodePool, reached, actionPending bool) {
-	persistThresholdState(node, reached, actionPending, false)
+	persistThresholdState(node, reached, actionPending, "")
 }
 
-func persistThresholdState(node *database.NodePool, reached, actionPending, persistLiveTotals bool) bool {
+func persistThresholdState(node *database.NodePool, reached, actionPending bool, source string) bool {
 	if node == nil {
 		return false
 	}
@@ -272,10 +272,20 @@ func persistThresholdState(node *database.NodePool, reached, actionPending, pers
 	if strings.TrimSpace(node.UUID) != "" && database.DB != nil {
 		q := database.DB.Model(&database.NodePool{}).Where("uuid = ?", node.UUID)
 		updates := map[string]interface{}{"traffic_threshold_reached": reached, "traffic_threshold_action_pending": actionPending}
-		if persistLiveTotals && node.TrafficUpdateAt != nil {
+		if source == "subscription" || source == "live-ws" {
+			q = q.Where("install_id = ? AND traffic_limit = ? AND traffic_limit_type = ? AND traffic_threshold_enabled = ? AND traffic_threshold_percent = ?",
+				node.InstallID, node.TrafficLimit, node.TrafficLimitType, true, node.TrafficThresholdPercent)
+		}
+		if source == "subscription" {
+			// A subscription can outlive a reset, a limit edit or another stop.
+			// Only the still-current, previously unclaimed snapshot may trigger work.
+			q = q.Where("traffic_up = ? AND traffic_down = ? AND traffic_threshold_reached = ? AND traffic_threshold_action_pending = ?",
+				node.TrafficUp, node.TrafficDown, false, false)
+		}
+		if source == "live-ws" && node.TrafficUpdateAt != nil {
 			// Do not wait for the periodic flush: a restart must see the same
 			// byte totals that caused this stop, even if the agent is offline.
-			q = q.Where("(traffic_update_at IS NULL OR traffic_update_at <= ?) AND traffic_limit = ? AND traffic_limit_type = ? AND traffic_threshold_enabled = ? AND traffic_threshold_percent = ?", *node.TrafficUpdateAt, node.TrafficLimit, node.TrafficLimitType, true, node.TrafficThresholdPercent)
+			q = q.Where("(traffic_update_at IS NULL OR traffic_update_at <= ?)", *node.TrafficUpdateAt)
 			updates["traffic_up"] = node.TrafficUp
 			updates["traffic_down"] = node.TrafficDown
 			updates["traffic_update_at"] = *node.TrafficUpdateAt
@@ -288,7 +298,7 @@ func persistThresholdState(node *database.NodePool, reached, actionPending, pers
 			DeleteNodeTrafficThresholdConfig(node.InstallID)
 			// A storage failure must not suppress a protective stop. Do not act
 			// on a zero-row conditional update (stale sample or changed limit).
-			if result.Error != nil && reached && actionPending {
+			if result.Error != nil && reached && actionPending && source != "subscription" {
 				TriggerWGPairQuotaBlock(node.UUID)
 				TriggerPortForwardQuotaStop(node.UUID)
 			}

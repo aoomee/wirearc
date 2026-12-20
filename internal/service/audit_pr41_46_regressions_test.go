@@ -63,7 +63,7 @@ func TestPersistThresholdStateRejectsChangedLimitType(t *testing.T) {
 	stale.TrafficUp = 95
 	stale.TrafficDown = 0
 	stale.TrafficUpdateAt = &now
-	if persistThresholdState(&stale, true, true, true) {
+	if persistThresholdState(&stale, true, true, "live-ws") {
 		t.Fatal("expected persistThresholdState to reject stale traffic_limit_type")
 	}
 	var got database.NodePool
