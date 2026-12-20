@@ -909,7 +909,6 @@ func OnNodeConnectionStatusChanged(installID string, online bool) {
 		return
 	}
 
-	StartOfflineNotifyLoop()
 	now := time.Now()
 	nodeNotifyCacheMu.RLock()
 	node, nodeFound := nodeNotifySnapshotLocked(installID)
