@@ -962,6 +962,11 @@ func forwardSubscriptions(vis SubscriptionVisibilityConfig) []forwardSubEntry {
 		}
 		link := forwardedLink(t, r)
 		if obs.matchesTarget(r, t) {
+			// Readiness checks may overlap a member edit or withdrawal.
+			var current database.PortForward
+			if db.Select("id").Where("id = ? AND revision = ? AND enabled = ? AND removing = ? AND (group_id = '' OR group_id IS NULL)", r.ID, r.Revision, true, false).Take(&current).Error != nil {
+				continue
+			}
 			out = append(out, forwardSubEntry{t.entry, t.peer, link})
 		}
 	}

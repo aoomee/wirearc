@@ -141,6 +141,7 @@ type agentSession struct {
 	authenticated, wg, wgV2, forwarding bool
 }
 type commandOwner struct {
+	stop      *trafficThresholdRuntimeConfig
 	installID string
 	conn      *websocket.Conn
 	wg        bool
@@ -466,6 +467,13 @@ func (r AgentCommandResult) retryableWGFailure(action string) bool {
 // A result belongs to the current connection and command owner, not merely to
 // an attacker-supplied command_id. WG final data is never copied into SSE logs.
 func (h *TrafficHub) acceptAgentResult(conn *websocket.Conn, installID string, result AgentCommandResult) bool {
+	// Finish the database write after releasing connection and identity locks.
+	var stop *trafficThresholdRuntimeConfig
+	defer func() {
+		if stop != nil {
+			stop.finishCommand(result)
+		}
+	}()
 	if result.Type != "result" && result.Type != "accepted" && result.Type != "progress" {
 		return false
 	}
@@ -496,6 +504,7 @@ func (h *TrafficHub) acceptAgentResult(conn *websocket.Conn, installID string, r
 		}
 	}
 	if result.Type == "result" {
+		stop = owner.stop
 		delete(h.cmdResults, result.CommandID)
 		delete(h.cmdOwners, result.CommandID)
 	}

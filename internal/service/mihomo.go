@@ -70,8 +70,8 @@ func InitMihomo() {
 func (s *MihomoService) IsCoreReady() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	_, err := os.Stat(s.binPath)
-	return err == nil
+	info, err := os.Stat(s.binPath)
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0
 }
 
 // GetLocalVersion 读取本地数据库记录的版本号
@@ -141,15 +141,18 @@ func (s *MihomoService) ForceUpdate() error {
 		return fmt.Errorf("获取远程版本失败: %w", err)
 	}
 
-	tempArchive := filepath.Join(s.dirPath, "temp_archive")
+	dir, err := os.MkdirTemp(s.dirPath, ".update-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	tempArchive := filepath.Join(dir, "download")
 
 	// 复用与 geo 一致的通用下载策略
 	if err := downloadFile(tempArchive, dlURL); err != nil {
 		return fmt.Errorf("文件下载失败: %w", err)
 	}
-	defer os.Remove(tempArchive)
-
-	tempBin := s.binPath + ".tmp"
+	tempBin := filepath.Join(dir, filepath.Base(s.binPath))
 	if isZip {
 		if err := s.extractZip(tempArchive, tempBin); err != nil {
 			return err
@@ -160,21 +163,9 @@ func (s *MihomoService) ForceUpdate() error {
 		}
 	}
 
-	// Linux/Mac 赋予执行权限
-	if runtime.GOOS != "windows" {
-		os.Chmod(tempBin, 0755)
+	if err := installComponent(tempBin, s.binPath, MihomoDBConfigKey, version); err != nil {
+		return err
 	}
-
-	os.Remove(s.binPath)
-	if err := os.Rename(tempBin, s.binPath); err != nil {
-		return fmt.Errorf("替换文件失败: %w", err)
-	}
-
-	// 写入数据库 (使用 FirstOrCreate 确保记录存在)
-	config := database.SysConfig{Key: MihomoDBConfigKey}
-	database.DB.Where(database.SysConfig{Key: MihomoDBConfigKey}).
-		Assign(database.SysConfig{Value: version, Description: "Mihomo 核心版本号"}).
-		FirstOrCreate(&config)
 
 	logger.Log.Info("Mihomo 核心更新成功", "version", version)
 	return nil
@@ -194,14 +185,7 @@ func (s *MihomoService) extractGz(gzFile, destFile string) error {
 	}
 	defer gr.Close()
 
-	out, err := os.Create(destFile)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-
-	_, err = io.Copy(out, gr)
-	return err
+	return writeComponentFile(destFile, gr)
 }
 
 // extractZip 解压 .zip (Windows)
@@ -213,22 +197,13 @@ func (s *MihomoService) extractZip(zipFile, destFile string) error {
 	defer r.Close()
 
 	for _, f := range r.File {
-		if strings.Contains(f.Name, "mihomo") {
+		if f.Mode().IsRegular() && strings.Contains(filepath.Base(f.Name), "mihomo") && strings.HasSuffix(f.Name, ".exe") {
 			rc, err := f.Open()
 			if err != nil {
 				return err
 			}
-			out, err := os.Create(destFile)
-			if err != nil {
-				rc.Close()
-				return err
-			}
-			_, err = io.Copy(out, rc)
-			out.Close()
-			rc.Close()
-			if err == nil {
-				return nil
-			}
+			defer rc.Close()
+			return writeComponentFile(destFile, rc)
 		}
 	}
 	return errors.New("zip 压缩包中未找到核心文件")

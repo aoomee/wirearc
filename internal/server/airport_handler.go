@@ -633,12 +633,16 @@ func runAirportSpeedTestJob(ctx context.Context, job *airportSpeedJob, history d
 	airportSpeedJobsMu.Lock()
 	if job, ok := airportSpeedJobsByID[history.ID]; ok {
 		delete(airportSpeedJobsByID, history.ID)
-		if job.SubID != "" {
+		if job.SubID != "" && airportSpeedJobsBySub[job.SubID] == job {
 			delete(airportSpeedJobsBySub, job.SubID)
 		}
 	}
 	airportSpeedJobsMu.Unlock()
 }
+
+// Reserve a subscription before creating its history, without holding the
+// job registry lock across database I/O.
+var startingSpeedTests = make(map[string]bool)
 
 // apiStartAirportSpeedTest 启动后台测速任务并保存历史记录
 func apiStartAirportSpeedTest(w http.ResponseWriter, r *http.Request) {
@@ -702,6 +706,12 @@ func apiStartAirportSpeedTest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if startingSpeedTests[req.SubID] {
+		airportSpeedJobsMu.Unlock()
+		sendJSON(w, "error", "该订阅的测速任务正在启动，请稍后重试")
+		return
+	}
+	startingSpeedTests[req.SubID] = true
 	airportSpeedJobsMu.Unlock()
 
 	history := database.AirportSpeedTestHistory{
@@ -712,6 +722,9 @@ func apiStartAirportSpeedTest(w http.ResponseWriter, r *http.Request) {
 		StartedAt:  time.Now(),
 	}
 	if err := database.DB.Create(&history).Error; err != nil {
+		airportSpeedJobsMu.Lock()
+		delete(startingSpeedTests, req.SubID)
+		airportSpeedJobsMu.Unlock()
 		sendJSON(w, "error", "保存测速记录失败")
 		return
 	}
@@ -720,6 +733,7 @@ func apiStartAirportSpeedTest(w http.ResponseWriter, r *http.Request) {
 	job := &airportSpeedJob{HistoryID: history.ID, TaskKey: history.TaskKey, SubID: req.SubID, Mode: req.Mode, Cancel: cancel, Total: len(nodes), Results: make(map[string]map[string]service.SpeedTestResult)}
 
 	airportSpeedJobsMu.Lock()
+	delete(startingSpeedTests, req.SubID)
 	airportSpeedJobsByID[history.ID] = job
 	if req.SubID != "" {
 		airportSpeedJobsBySub[req.SubID] = job

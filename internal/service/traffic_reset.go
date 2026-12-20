@@ -357,6 +357,8 @@ func resetNodeTrafficCycle(node *database.NodePool, mode string, resetDay int, i
 			"traffic_update_at":                now,
 			"traffic_threshold_reached":        false,
 			"traffic_threshold_action_pending": false,
+			"threshold_command_id":             "",
+			"threshold_retry_at":               0,
 			"traffic_reset_at":                 now,
 		})
 		reset = result.RowsAffected == 1

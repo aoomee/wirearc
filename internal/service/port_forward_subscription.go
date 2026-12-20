@@ -161,6 +161,9 @@ func managedGroupSubscriptionLinks(vis SubscriptionVisibilityConfig, g database.
 	// DDNS has confirmed syncing the current domain/provider/TTL/credentials/active IP
 	// AND the synced active route+IP is verified healthy in the current candidate set.
 	if g.DDNSEnabled {
+		if checkForwardDomainConflict(db, extractDomainHost(g.DDNSDomain), g.ID) != nil {
+			return nil
+		}
 		activeHealthy := false
 		for _, c := range sorted {
 			if c.RouteID == g.ActiveRouteID && strings.TrimSpace(c.EntryIP) == strings.TrimSpace(g.ActiveIP) && strings.TrimSpace(g.ActiveIP) != "" {

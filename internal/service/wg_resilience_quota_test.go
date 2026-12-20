@@ -516,7 +516,7 @@ func TestTrafficThresholdOrdinaryNodeStillUsesResetLinks(t *testing.T) {
 
 	var persisted database.NodePool
 	c.db.First(&persisted, "uuid = ?", ordinary.UUID)
-	if !persisted.TrafficThresholdReached || persisted.TrafficThresholdActionPending {
-		t.Fatalf("expected reached=true pending=false after reset-links sent, got reached=%v pending=%v", persisted.TrafficThresholdReached, persisted.TrafficThresholdActionPending)
+	if !persisted.TrafficThresholdReached || !persisted.TrafficThresholdActionPending || persisted.ThresholdCommandID == "" {
+		t.Fatalf("expected reached=true pending=true until reset-links succeeds, got reached=%v pending=%v", persisted.TrafficThresholdReached, persisted.TrafficThresholdActionPending)
 	}
 }

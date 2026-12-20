@@ -162,14 +162,49 @@ func extractDomainHost(raw string) string {
 // ReserveTunnelDomain checks every protocol hostname before creating a tunnel.
 // The reservation spans the external call and the local update without holding
 // a transaction or a global mutex during network I/O.
-func ReserveTunnelDomain(domain string) (func(), error) {
+func ReserveTunnelDomain(domain, nodeUUID string) (func(), error) {
 	domainAssignmentMu.Lock()
 	defer domainAssignmentMu.Unlock()
+	hosts := nodeTunnelHosts(domain)
+	return reserveHosts(hosts, nodeUUID)
+}
+
+func nodeTunnelHosts(domain string) map[string]bool {
 	node := database.NodePool{TunnelEnabled: true, TunnelDomain: extractDomainHost(domain)}
 	hosts := map[string]bool{node.TunnelDomain: true}
 	for _, proto := range database.SupportedProtocols {
 		if host := resolveNodeAccelerateHost(node, proto, ""); host != "" {
 			hosts[host] = true
+		}
+	}
+	return hosts
+}
+
+// Caller holds domainAssignmentMu until the reservation is published.
+func reserveHosts(hosts map[string]bool, nodeUUID string) (func(), error) {
+	if hosts[""] {
+		return nil, errors.New("Tunnel 域名不能为空")
+	}
+	if nodeUUID != "" {
+		var cfgs []database.SysConfig
+		if err := database.DB.Where("key IN ?", []string{"cf_tunnel_subdomain", "panel_url"}).Find(&cfgs).Error; err != nil {
+			return nil, err
+		}
+		for _, cfg := range cfgs {
+			if hosts[extractDomainHost(cfg.Value)] {
+				return nil, errors.New("Tunnel 域名与面板域名冲突")
+			}
+		}
+	}
+	var nodes []database.NodePool
+	if err := database.DB.Select("tunnel_domain").Where("uuid <> ? AND tunnel_domain <> ?", nodeUUID, "").Find(&nodes).Error; err != nil {
+		return nil, err
+	}
+	for _, n := range nodes {
+		for h := range nodeTunnelHosts(n.TunnelDomain) {
+			if hosts[h] {
+				return nil, errors.New("Tunnel 域名已被其他节点占用")
+			}
 		}
 	}
 	for host := range hosts {
@@ -250,6 +285,8 @@ func checkForwardDomainConflict(tx *gorm.DB, domain, excludeGroupID string) erro
 }
 
 func CreateForwardGroup(req ForwardGroupRequest) (database.ForwardGroup, error) {
+	unlock := WGAcquireNodeLocks(req.PeerUUID)
+	defer unlock()
 	domainAssignmentMu.Lock()
 	defer domainAssignmentMu.Unlock()
 	req.ID = "" // A new group cannot exclude an existing domain owner.
@@ -308,6 +345,8 @@ func UpdateForwardGroup(req ForwardGroupRequest) (database.ForwardGroup, error) 
 	if id == "" {
 		return database.ForwardGroup{}, errors.New("缺少中转组 ID")
 	}
+	unlock := WGAcquireNodeLocks(req.PeerUUID)
+	defer unlock()
 	domainAssignmentMu.Lock()
 	defer domainAssignmentMu.Unlock()
 	var updated database.ForwardGroup

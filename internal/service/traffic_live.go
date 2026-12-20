@@ -1427,6 +1427,10 @@ func CleanupNodeState(installID string, nodeUUID string) {
 
 // FireCommandToNode 异步下发命令，立即返回 commandID（不等待结果）
 func FireCommandToNode(installID string, action string, payload interface{}) (string, error) {
+	return fireCommand(installID, action, payload, nil)
+}
+
+func fireCommand(installID string, action string, payload interface{}, stop *trafficThresholdRuntimeConfig) (string, error) {
 	// All normal control paths, including Telegram/automatic operations, must
 	// respect relay dependencies. Allow check-agent-update so outdated agents can
 	// self-upgrade and unblock pending WG operations or cleanup.
@@ -1454,11 +1458,16 @@ func FireCommandToNode(installID string, action string, payload interface{}) (st
 		Payload:   payload,
 	}
 
+	if stop != nil {
+		if err := stop.reserveCommand(commandID); err != nil {
+			return "", err
+		}
+	}
 	hub.cmdMu.Lock()
 	if hub.cmdOwners == nil {
 		hub.cmdOwners = make(map[string]commandOwner)
 	}
-	hub.cmdOwners[commandID] = commandOwner{installID: installID, conn: conn}
+	hub.cmdOwners[commandID] = commandOwner{installID: installID, conn: conn, stop: stop}
 	hub.cmdMu.Unlock()
 	sent := false
 	defer func() {
