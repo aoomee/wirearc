@@ -181,6 +181,16 @@ func SaveCFTunnelSettings(data map[string]string) error {
 		"cf_tunnel_origin_url": true, "cf_tunnel_bind_main_process": true, "cf_tunnel_enabled": true,
 	}
 
+	if domain := extractDomainHost(data["cf_tunnel_subdomain"]); domain != "" {
+		domainAssignmentMu.Lock()
+		release, err := reserveHosts(map[string]bool{domain: true}, "")
+		domainAssignmentMu.Unlock()
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	values := make(map[string]string)
 	for key, value := range data {
 		if !validKeys[key] {
 			continue
@@ -190,12 +200,9 @@ func SaveCFTunnelSettings(data map[string]string) error {
 		if key == "cf_api_key" && (trimmed == "" || (strings.Trim(trimmed, "*") == "" && len(trimmed) > 0)) {
 			continue
 		}
-		if err := database.DB.Model(&database.SysConfig{}).Where("key = ?", key).
-			Update("value", value).Error; err != nil {
-			return fmt.Errorf("保存配置 %s 失败: %w", key, err)
-		}
+		values[key] = value
 	}
-	return nil
+	return saveConfigValues(values)
 }
 
 // getCFConfig 内部读取原始配置值（不脱敏）
@@ -253,7 +260,7 @@ func cfAPIRequest(method, url string, body interface{}) (map[string]interface{},
 		return nil, fmt.Errorf("解析响应失败: %w, body: %s", err, string(respBody))
 	}
 
-	if success, ok := result["success"].(bool); ok && !success {
+	if success, ok := result["success"].(bool); !ok || !success || resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		errMsg := string(respBody)
 		if errors, ok := result["errors"].([]interface{}); ok && len(errors) > 0 {
 			if errObj, ok := errors[0].(map[string]interface{}); ok {
@@ -429,7 +436,12 @@ func DownloadCloudflared(progressFn func(downloaded, total int64, percent int)) 
 	}
 
 	destPath := cfTunnelBinaryPath()
-	tmpPath := destPath + ".tmp"
+	dir, err := os.MkdirTemp(cfTunnelBinDir, ".update-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	tmpPath := filepath.Join(dir, "download")
 	outFile, err := os.Create(tmpPath)
 	if err != nil {
 		return fmt.Errorf("创建临时文件失败: %w", err)
@@ -469,23 +481,26 @@ func DownloadCloudflared(progressFn func(downloaded, total int64, percent int)) 
 			return fmt.Errorf("读取下载流失败: %w", readErr)
 		}
 	}
-	outFile.Close()
+	if err = outFile.Close(); err != nil {
+		return err
+	}
+	if total >= 0 && downloaded != total {
+		return io.ErrUnexpectedEOF
+	}
 
 	// 最终进度
 	if progressFn != nil {
 		progressFn(downloaded, total, 100)
 	}
 
-	// 重命名临时文件
-	if err := os.Rename(tmpPath, destPath); err != nil {
-		return fmt.Errorf("重命名文件失败: %w", err)
-	}
-
-	// [FIX-12] Linux/macOS 设置可执行权限
-	if runtime.GOOS != "windows" {
-		if err := os.Chmod(destPath, 0755); err != nil {
-			return fmt.Errorf("设置可执行权限失败: %w", err)
+	if strings.HasSuffix(downloadURL, ".tgz") {
+		if err := stageArchive(tmpPath, dir, false, map[string]bool{"cloudflared": true}); err != nil {
+			return err
 		}
+		tmpPath = filepath.Join(dir, "cloudflared")
+	}
+	if err := installComponent(tmpPath, destPath, "", ""); err != nil {
+		return err
 	}
 
 	logger.Log.Info("cloudflared 下载完成", "path", destPath, "size", downloaded)
@@ -825,6 +840,22 @@ func ListCFTunnelsByPrefix(prefix string) ([]CFTunnelListItem, error) {
 	return items, nil
 }
 
+// Panel-wide deletion must not bypass the node unbind reference check.
+func checkTunnelUnbound(id string) error {
+	var refs int64
+	if err := database.DB.Model(&database.NodePool{}).Where("LOWER(TRIM(tunnel_id)) = ?", strings.ToLower(id)).Count(&refs).Error; err != nil {
+		return fmt.Errorf("无法确认 Tunnel 引用: %w", err)
+	}
+	if refs != 0 {
+		return fmt.Errorf("该 Tunnel 仍被节点使用，请先解绑节点")
+	}
+	return nil
+}
+
+func clearPanelTunnel() error {
+	return saveConfigValues(map[string]string{"cf_tunnel_id": "", "cf_tunnel_token": "", "cf_tunnel_subdomain": "", "cf_tunnel_enabled": "false"})
+}
+
 // DeleteCFTunnelByID 删除指定 Tunnel（仅删除远端；若为当前 Tunnel 则同步清理本地状态）
 func DeleteCFTunnelByID(tunnelID string) error {
 	tunnelID = strings.TrimSpace(tunnelID)
@@ -832,6 +863,9 @@ func DeleteCFTunnelByID(tunnelID string) error {
 		return fmt.Errorf("Tunnel ID 不能为空")
 	}
 
+	if err := checkTunnelUnbound(tunnelID); err != nil {
+		return err
+	}
 	accountID := getCFConfig("cf_account_id")
 	if accountID == "" {
 		return fmt.Errorf("CF Account ID 未配置")
@@ -852,10 +886,9 @@ func DeleteCFTunnelByID(tunnelID string) error {
 		os.Remove(cfTunnelConfigYml)
 		os.Remove(cfTunnelPIDFile)
 
-		setCFConfig("cf_tunnel_id", "")
-		setCFConfig("cf_tunnel_token", "")
-		setCFConfig("cf_tunnel_subdomain", "")
-		setCFConfig("cf_tunnel_enabled", "false")
+		if err := clearPanelTunnel(); err != nil {
+			return fmt.Errorf("远端已删除，本地配置清理失败: %w", err)
+		}
 	}
 
 	logger.Log.Info("指定 Tunnel 已删除", "id", tunnelID)
@@ -871,6 +904,9 @@ func DeleteCFTunnel() error {
 		return fmt.Errorf("Account ID 或 Tunnel ID 未配置")
 	}
 
+	if err := checkTunnelUnbound(tunnelID); err != nil {
+		return err
+	}
 	// 先停止运行中的 Tunnel
 	StopCFTunnel()
 
@@ -900,10 +936,9 @@ func DeleteCFTunnel() error {
 	os.Remove(cfTunnelPIDFile)
 
 	// 清空配置
-	setCFConfig("cf_tunnel_id", "")
-	setCFConfig("cf_tunnel_token", "")
-	setCFConfig("cf_tunnel_subdomain", "")
-	setCFConfig("cf_tunnel_enabled", "false")
+	if err := clearPanelTunnel(); err != nil {
+		return fmt.Errorf("远端已删除，本地配置清理失败: %w", err)
+	}
 
 	logger.Log.Info("Tunnel 已删除", "id", tunnelID)
 	return nil
@@ -2242,8 +2277,8 @@ func OneClickSetupCFTunnel(token, subdomain, domain, tunnelName string, progress
 		configMap["cf_email"] = discovered.Email
 	}
 
-	for key, value := range configMap {
-		setCFConfig(key, value)
+	if err := SaveCFTunnelSettings(configMap); err != nil {
+		return err
 	}
 
 	report(2, "save", "✅ 配置已保存")

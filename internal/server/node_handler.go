@@ -470,7 +470,8 @@ func apiUpdateNode(w http.ResponseWriter, r *http.Request) {
 	if targetNode.TrafficLimit == 0 && (req.TrafficLimit != nil || strings.TrimSpace(req.TrafficLimitRaw) != "") {
 		targetNode.TrafficThresholdReached = false
 		targetNode.TrafficThresholdActionPending = false
-		fields = append(fields, "TrafficThresholdReached", "TrafficThresholdActionPending")
+		targetNode.ThresholdCommandID, targetNode.ThresholdRetryAt = "", 0
+		fields = append(fields, "TrafficThresholdReached", "TrafficThresholdActionPending", "ThresholdCommandID", "ThresholdRetryAt")
 	}
 	result := database.DB.Model(&database.NodePool{}).Where("uuid = ?", targetNode.UUID).Select(fields).Updates(&targetNode)
 	if result.Error != nil || result.RowsAffected != 1 {
@@ -983,6 +984,7 @@ func apiUpdateOfflineNotifySetting(w http.ResponseWriter, r *http.Request) {
 		if v <= 0 {
 			updates["traffic_threshold_reached"] = false
 			updates["traffic_threshold_action_pending"] = false
+			updates["threshold_command_id"], updates["threshold_retry_at"] = "", 0
 		}
 	}
 
@@ -1090,6 +1092,8 @@ func apiUpdateTunnelNodeSetting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	nodeTunnelMu.Lock()
+	defer nodeTunnelMu.Unlock()
 	var node database.NodePool
 	if err := database.DB.Select("uuid", "name", "install_id", "links", "disabled_links", "tunnel_enabled", "tunnel_id", "tunnel_token", "tunnel_name", "tunnel_domain").Where("uuid = ?", req.UUID).First(&node).Error; err != nil {
 		sendJSON(w, "error", "节点不存在")
@@ -1123,7 +1127,7 @@ func apiUpdateTunnelNodeSetting(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if domain != "" {
-		release, err := service.ReserveTunnelDomain(domain)
+		release, err := service.ReserveTunnelDomain(domain, node.UUID)
 		if err != nil {
 			sendJSON(w, "error", err.Error())
 			return
@@ -1316,6 +1320,8 @@ func apiDeleteTunnelNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	nodeTunnelMu.Lock()
+	defer nodeTunnelMu.Unlock()
 	var node database.NodePool
 	if err := database.DB.Select("uuid", "install_id", "links", "disabled_links", "tunnel_enabled", "tunnel_id", "tunnel_domain").Where("uuid = ?", req.UUID).First(&node).Error; err != nil {
 		sendJSON(w, "error", "节点不存在")
@@ -1331,6 +1337,8 @@ func apiDeleteTunnelNode(w http.ResponseWriter, r *http.Request) {
 	updates := map[string]interface{}{
 		"tunnel_enabled": false,
 		"tunnel_id":      "",
+		"tunnel_token":   "",
+		"tunnel_name":    "",
 		"tunnel_domain":  "",
 	}
 	if err := database.DB.Model(&database.NodePool{}).Where("uuid = ?", node.UUID).Updates(updates).Error; err != nil {
@@ -1661,8 +1669,25 @@ type nodeTunnelCleanupResult struct {
 	StopCommandID   string
 }
 
+// Serialize binding edits and cleanup through the final local write.
+var nodeTunnelMu sync.Mutex
+
 func cleanupNodeTunnelResources(node database.NodePool) (nodeTunnelCleanupResult, error) {
 	result := nodeTunnelCleanupResult{}
+	tunnelID := strings.TrimSpace(node.TunnelID)
+	shared, err := isTunnelUsedByOtherNodes(node.UUID, tunnelID)
+	if err != nil {
+		return result, fmt.Errorf("无法确认 Tunnel 引用，已取消清理: %w", err)
+	}
+	result.SharedTunnel = shared
+	if len(getAllTunnelCompatibleHostsForNode(node)) > 0 {
+		// A pre-existing collision must not delete someone else's DNS records.
+		release, err := service.ReserveTunnelDomain(node.TunnelDomain, node.UUID)
+		if err != nil {
+			return result, fmt.Errorf("无法确认 DNS 归属，已取消清理: %w", err)
+		}
+		defer release()
+	}
 	if service.IsNodeOnline(node.InstallID) && (node.TunnelEnabled || strings.TrimSpace(node.TunnelID) != "" || strings.TrimSpace(node.TunnelDomain) != "") {
 		if commandID, err := service.FireCommandToNode(node.InstallID, "tunnel-stop", map[string]interface{}{}); err == nil {
 			result.StopCommandID = commandID
@@ -1676,37 +1701,35 @@ func cleanupNodeTunnelResources(node database.NodePool) (nodeTunnelCleanupResult
 		return result, err
 	}
 	result.RemovedDNSCount = removedDNSCount
-
-	tunnelID := strings.TrimSpace(node.TunnelID)
-	if tunnelID == "" {
-		return result, nil
-	}
-
-	result.SharedTunnel = isTunnelUsedByOtherNodes(node.UUID, tunnelID)
-	if result.SharedTunnel {
+	if tunnelID == "" || result.SharedTunnel {
 		return result, nil
 	}
 
 	// 使用节点专属 Tunnel 删除函数（不影响面板全局配置）
 	if err := service.DeleteNodeDedicatedTunnel(tunnelID); err != nil {
 		logger.Log.Warn("删除节点专属 Tunnel 失败", "tunnel_id", tunnelID, "error", err)
-		// 不阻塞节点删除流程
+		return result, fmt.Errorf("远端 Tunnel 删除失败，本地绑定已保留，请检查后重试: %w", err)
 	} else {
 		result.DeletedTunnel = true
 	}
 	return result, nil
 }
 
-func isTunnelUsedByOtherNodes(currentUUID, tunnelID string) bool {
+func isTunnelUsedByOtherNodes(currentUUID, tunnelID string) (bool, error) {
 	tunnelID = strings.TrimSpace(tunnelID)
 	if tunnelID == "" {
-		return false
+		return false, nil
 	}
-	var usedByOthers int64
-	database.DB.Model(&database.NodePool{}).
-		Where("uuid <> ? AND tunnel_id = ?", currentUUID, tunnelID).
-		Count(&usedByOthers)
-	return usedByOthers > 0
+	var count int64
+	if err := database.DB.Model(&database.NodePool{}).Where("uuid <> ? AND LOWER(TRIM(tunnel_id)) = ?", currentUUID, strings.ToLower(tunnelID)).Count(&count).Error; err != nil {
+		return false, err
+	}
+	if count > 0 {
+		return true, nil
+	}
+	// Legacy nodes may also share the panel's Tunnel.
+	err := database.DB.Model(&database.SysConfig{}).Where("key = ? AND LOWER(TRIM(value)) = ?", "cf_tunnel_id", strings.ToLower(tunnelID)).Count(&count).Error
+	return count > 0, err
 }
 
 func sliceContains(items []string, target string) bool {
@@ -1904,6 +1927,8 @@ func apiDeleteNode(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	// 先查询目标节点，便于后续日志记录 name
+	nodeTunnelMu.Lock()
+	defer nodeTunnelMu.Unlock()
 	var targetNode database.NodePool
 	if err := database.DB.Where("uuid = ?", req.UUID).First(&targetNode).Error; err != nil {
 		logger.Log.Warn("删除拦截: 节点不存在", "uuid", req.UUID, "ip", clientIP, "path", reqPath)

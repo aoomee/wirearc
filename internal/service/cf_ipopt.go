@@ -3,10 +3,8 @@
 package service
 
 import (
-	"archive/tar"
-	"archive/zip"
 	"bufio"
-	"compress/gzip"
+
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -297,10 +295,9 @@ func DownloadCFIPOptBinary() (<-chan map[string]interface{}, error) {
 				"attempt": attempt,
 			}
 
-			err := downloadAndExtract(downloadURL, progressChan)
+			err := downloadAndExtract(downloadURL, cfIPOptDefaultVersion, progressChan)
 			if err == nil {
-				// 下载成功，保存版本号
-				setCFIPOptConfig("cf_ipopt_bin_version", cfIPOptDefaultVersion)
+
 				progressChan <- map[string]interface{}{
 					"status":  "completed",
 					"message": "CloudflareST 下载完成",
@@ -323,11 +320,7 @@ func DownloadCFIPOptBinary() (<-chan map[string]interface{}, error) {
 }
 
 // downloadAndExtract 下载并解压
-func downloadAndExtract(url string, progressChan chan<- map[string]interface{}) error {
-	// 创建临时文件
-	tmpFile := filepath.Join(cfIPOptTmpDir, "download.tmp")
-	defer os.Remove(tmpFile)
-
+func downloadAndExtract(url, version string, progressChan chan<- map[string]interface{}) error {
 	// 发送 HTTP 请求
 	resp, err := http.Get(url)
 	if err != nil {
@@ -343,11 +336,13 @@ func downloadAndExtract(url string, progressChan chan<- map[string]interface{}) 
 	totalSize := resp.ContentLength
 
 	// 创建目标文件
-	out, err := os.Create(tmpFile)
+	out, err := os.CreateTemp(cfIPOptTmpDir, "download-*")
 	if err != nil {
 		return fmt.Errorf("创建临时文件失败: %v", err)
 	}
 
+	tmpFile := out.Name()
+	defer os.Remove(tmpFile)
 	// 带进度的下载
 	progressReader := &progressReader{
 		reader: resp.Body,
@@ -365,8 +360,13 @@ func downloadAndExtract(url string, progressChan chan<- map[string]interface{}) 
 		},
 	}
 
-	_, err = io.Copy(out, progressReader)
-	out.Close()
+	n, err := io.Copy(out, progressReader)
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil && totalSize >= 0 && n != totalSize {
+		return io.ErrUnexpectedEOF
+	}
 	if err != nil {
 		return fmt.Errorf("下载失败: %v", err)
 	}
@@ -377,11 +377,7 @@ func downloadAndExtract(url string, progressChan chan<- map[string]interface{}) 
 		"progress": 100,
 	}
 
-	// 解压文件
-	if strings.HasSuffix(url, ".zip") {
-		return extractZip(tmpFile, progressChan)
-	}
-	return extractTarGz(tmpFile, progressChan)
+	return installCFSTArchive(tmpFile, strings.HasSuffix(url, ".zip"), version)
 }
 
 // progressReader 带进度回调的 Reader
@@ -401,141 +397,28 @@ func (r *progressReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// extractTarGz 解压 tar.gz 文件到 bin 目录（保留所有文件）
-func extractTarGz(src string, progressChan chan<- map[string]interface{}) error {
-	file, err := os.Open(src)
+func installCFSTArchive(src string, zipped bool, version string) error {
+	dir, err := os.MkdirTemp(cfIPOptBinDir, ".update-")
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-
-	gzr, err := gzip.NewReader(file)
-	if err != nil {
+	defer os.RemoveAll(dir)
+	name := cfIPOptBinaryName()
+	if err := stageArchive(src, dir, zipped, map[string]bool{name: true, "ip.txt": true, "ipv6.txt": true}); err != nil {
 		return err
 	}
-	defer gzr.Close()
-
-	tr := tar.NewReader(gzr)
-	binaryFound := false
-
-	for {
-		header, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return err
-		}
-
-		// 跳过目录
-		if header.Typeflag == tar.TypeDir {
-			continue
-		}
-
-		// 提取文件名（可能包含子目录）
-		name := filepath.Base(header.Name)
-		if name == "." || name == ".." {
-			continue
-		}
-
-		// 构建目标路径（直接放在 bin 目录）
-		targetPath := filepath.Join(cfIPOptBinDir, name)
-
-		// 创建目标文件
-		out, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(header.Mode))
-		if err != nil {
-			return err
-		}
-
-		if _, err := io.Copy(out, tr); err != nil {
-			out.Close()
-			return err
-		}
-		out.Close()
-
-		// 检查是否找到二进制文件
-		if name == "cfst" || name == "cfst.exe" {
-			binaryFound = true
-			// Linux 下设置可执行权限
-			if runtime.GOOS != "windows" {
-				os.Chmod(targetPath, 0755)
-			}
-		}
-
-		logger.Log.Debug("解压文件", "file", name, "target", targetPath)
-	}
-
-	if !binaryFound {
-		return fmt.Errorf("压缩包中未找到 CloudflareST 二进制文件")
-	}
-
-	logger.Log.Info("CloudflareST 解压完成", "dir", cfIPOptBinDir)
-	return nil
-}
-
-// extractZip 解压 zip 文件到 bin 目录（保留所有文件）
-func extractZip(src string, progressChan chan<- map[string]interface{}) error {
-	r, err := zip.OpenReader(src)
-	if err != nil {
+	staged := filepath.Join(dir, name)
+	if err := validateComponent(staged); err != nil {
 		return err
 	}
-	defer r.Close()
-
-	binaryFound := false
-
-	for _, f := range r.File {
-		// 跳过目录
-		if f.FileInfo().IsDir() {
-			continue
-		}
-
-		// 提取文件名
-		name := filepath.Base(f.Name)
-		if name == "." || name == ".." {
-			continue
-		}
-
-		// 构建目标路径（直接放在 bin 目录）
-		targetPath := filepath.Join(cfIPOptBinDir, name)
-
-		// 创建目标文件
-		out, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, f.Mode())
-		if err != nil {
+	// Seed bundled address lists on first install without replacing customized lists.
+	for _, list := range []string{"ip.txt", "ipv6.txt"} {
+		err := os.Link(filepath.Join(dir, list), filepath.Join(cfIPOptBinDir, list))
+		if err != nil && !os.IsExist(err) && !os.IsNotExist(err) {
 			return err
 		}
-
-		rc, err := f.Open()
-		if err != nil {
-			out.Close()
-			return err
-		}
-
-		_, err = io.Copy(out, rc)
-		rc.Close()
-		out.Close()
-
-		if err != nil {
-			return err
-		}
-
-		// 检查是否找到二进制文件
-		if name == "cfst" || name == "cfst.exe" {
-			binaryFound = true
-			// Linux 下设置可执行权限
-			if runtime.GOOS != "windows" {
-				os.Chmod(targetPath, 0755)
-			}
-		}
-
-		logger.Log.Debug("解压文件", "file", name, "target", targetPath)
 	}
-
-	if !binaryFound {
-		return fmt.Errorf("压缩包中未找到 CloudflareST 二进制文件")
-	}
-
-	logger.Log.Info("CloudflareST 解压完成", "dir", cfIPOptBinDir)
-	return nil
+	return installComponent(staged, cfIPOptBinaryPath(), "cf_ipopt_bin_version", version)
 }
 
 // ===================== 任务控制 =====================
@@ -687,7 +570,17 @@ func runCFIPOptTask(taskID string, isScheduled bool) {
 	}
 
 	// 构建命令参数
-	absResultCSV, _ := filepath.Abs(cfIPOptResultCSVFile)
+	resultDir, err := os.MkdirTemp(cfIPOptTmpDir, "result-")
+	if err != nil {
+		setTaskFailed(err.Error())
+		return
+	}
+	defer os.RemoveAll(resultDir)
+	absResultCSV, err := filepath.Abs(filepath.Join(resultDir, "result.csv"))
+	if err != nil {
+		setTaskFailed(err.Error())
+		return
+	}
 	args := []string{
 		"-o", absResultCSV, // 指定输出文件路径到 tmp 目录
 		"-p", "0", // 禁用结果打印（Windows 上 -p 非0 会在末尾调用 fmt.Scanln 等待回车，导致 pipe 模式永远阻塞）
@@ -916,7 +809,7 @@ func runCFIPOptTask(taskID string, isScheduled bool) {
 		return
 	}
 	duration := time.Since(startTime)
-	if err := parseAndSaveResult(duration); err != nil {
+	if err := parseAndSaveResult(absResultCSV, duration); err != nil {
 		cfIPOptState.Status = "failed"
 		cfIPOptState.Error = fmt.Sprintf("解析结果失败: %v", err)
 		return
@@ -1057,20 +950,7 @@ func setTaskFailed(errMsg string) {
 }
 
 // parseAndSaveResult 解析并保存结果
-func parseAndSaveResult(duration time.Duration) error {
-	// 通过 -o 参数指定了 CSV 输出路径
-	csvPath := cfIPOptResultCSVFile
-
-	// 也检查 bin 目录下的 result.csv（兼容旧版本或未使用 -o 的情况）
-	if _, err := os.Stat(csvPath); os.IsNotExist(err) {
-		altPath := filepath.Join(cfIPOptBinDir, "result.csv")
-		if _, err2 := os.Stat(altPath); err2 == nil {
-			csvPath = altPath
-		} else {
-			return fmt.Errorf("结果文件不存在: %s", csvPath)
-		}
-	}
-
+func parseAndSaveResult(csvPath string, duration time.Duration) error {
 	// 读取 CSV 文件
 	file, err := os.Open(csvPath)
 	if err != nil {
@@ -1123,6 +1003,9 @@ func parseAndSaveResult(duration time.Duration) error {
 			IP: strings.TrimSpace(record[colIP]),
 		}
 
+		if net.ParseIP(entry.IP) == nil {
+			continue
+		}
 		// 解析数值字段
 		if colLatency >= 0 && colLatency < len(record) {
 			if val, err := strconv.ParseFloat(strings.TrimSpace(record[colLatency]), 64); err == nil {
@@ -1162,7 +1045,19 @@ func parseAndSaveResult(duration time.Duration) error {
 		return fmt.Errorf("序列化结果失败: %v", err)
 	}
 
-	if err := os.WriteFile(cfIPOptResultFile, resultJSON, 0644); err != nil {
+	temp, err := os.CreateTemp(filepath.Dir(cfIPOptResultFile), ".result-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	if _, err = temp.Write(resultJSON); err != nil {
+		temp.Close()
+		return err
+	}
+	if err = temp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(temp.Name(), cfIPOptResultFile); err != nil {
 		return fmt.Errorf("保存结果文件失败: %v", err)
 	}
 
@@ -2003,15 +1898,13 @@ func ForceUpdateCFIPOpt() error {
 		}
 	}()
 
-	err = downloadAndExtract(downloadURL, progressChan)
+	err = downloadAndExtract(downloadURL, cleanVer, progressChan)
 	close(progressChan)
 
 	if err != nil {
 		return fmt.Errorf("下载 CloudflareST 失败: %w", err)
 	}
 
-	// 保存版本号
-	setCFIPOptConfig("cf_ipopt_bin_version", cleanVer)
 	logger.Log.Info("CloudflareST 更新完成", "version", cleanVer)
 	return nil
 }

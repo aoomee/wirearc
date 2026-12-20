@@ -575,14 +575,10 @@ func apiSaveCustomRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := service.SaveCustomDirectRules(req.DirectRules); err != nil {
-		logger.Log.Error("保存自定义直连规则失败", "error", err, "ip", clientIP, "path", reqPath)
-	}
-	if err := service.SaveCustomDirectIcon(req.DirectIcon); err != nil {
-		logger.Log.Error("保存自定义直连图标失败", "error", err, "ip", clientIP, "path", reqPath)
-	}
-	if err := service.SaveCustomProxyRules(req.ProxyRules); err != nil {
+	if err := service.SaveCustomRules(req.DirectRules, req.DirectIcon, req.ProxyRules); err != nil {
 		logger.Log.Error("保存自定义分流规则失败", "error", err, "ip", clientIP, "path", reqPath)
+		sendJSON(w, "error", "保存自定义规则失败，原配置已保留")
+		return
 	}
 
 	changedDetails := make([]string, 0)

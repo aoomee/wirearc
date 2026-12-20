@@ -369,24 +369,18 @@ func GetCustomProxyRulesForClash() []CustomProxyRule {
 	return rules
 }
 
-func SaveCustomProxyRules(rules []CustomProxyRule) error {
-	data, _ := json.Marshal(rules)
-	return database.DB.Where(database.SysConfig{Key: "clash_custom_proxy_rules"}).
-		Assign(database.SysConfig{Value: string(data)}).
-		FirstOrCreate(&database.SysConfig{}).Error
+func SaveCustomRules(direct, icon string, rules []CustomProxyRule) error {
+	data, err := json.Marshal(rules)
+	if err != nil {
+		return err
+	}
+	return saveConfigValues(map[string]string{"clash_custom_proxy_rules": string(data), "clash_custom_direct_raw": direct, "clash_custom_direct_icon": icon})
 }
 
 func GetCustomDirectRules() string {
 	var conf database.SysConfig
 	database.DB.Where("key = ?", "clash_custom_direct_raw").Limit(1).Find(&conf)
 	return conf.Value
-}
-
-func SaveCustomDirectRules(content string) error {
-	// 使用 .Update("value", content) 强制指定更新字段，绕过空字符串忽略机制
-	return database.DB.Model(&database.SysConfig{}).
-		Where("key = ?", "clash_custom_direct_raw").
-		Update("value", content).Error
 }
 
 func GetCustomDirectIcon() string {
@@ -396,10 +390,4 @@ func GetCustomDirectIcon() string {
 		return "🌐"
 	}
 	return conf.Value
-}
-
-func SaveCustomDirectIcon(icon string) error {
-	return database.DB.Where(database.SysConfig{Key: "clash_custom_direct_icon"}).
-		Assign(database.SysConfig{Value: icon}).
-		FirstOrCreate(&database.SysConfig{}).Error
 }

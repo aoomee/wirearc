@@ -1,9 +1,12 @@
 package service
 
 import (
+	"errors"
 	"strings"
 	"sync"
 	"time"
+
+	"gorm.io/gorm"
 
 	"wirearc/internal/database"
 	"wirearc/internal/logger"
@@ -221,14 +224,52 @@ func CheckAndHandleNodeTrafficThreshold(node *database.NodePool, usedBytes int64
 		"traffic_used_bytes":        usedBytes,
 		"traffic_limit_bytes":       node.TrafficLimit,
 	}
-	if _, err := FireCommandToNode(node.InstallID, "reset-links", payload); err != nil {
+	if _, err := fireCommand(node.InstallID, "reset-links", payload, buildTrafficThresholdConfig(*node)); err != nil {
+		if errors.Is(err, errStopReserved) {
+			return true
+		}
 		logger.Log.Warn("阈值停机触发重置链接失败（已持久化超限事实，待重试）", "uuid", node.UUID, "install_id", node.InstallID, "error", err)
 	} else {
-		setNodeTrafficThresholdState(node, true, false)
 		logger.Log.Info("节点达到阈值，已触发重置链接", "uuid", node.UUID, "source", source, "percent", node.TrafficThresholdPercent, "used", usedBytes, "threshold", thresholdBytes, "limit", node.TrafficLimit)
 	}
 
 	return true
+}
+
+var errStopReserved = errors.New("quota stop already reserved or no longer pending")
+
+func (cfg *trafficThresholdRuntimeConfig) pendingStop() *gorm.DB {
+	return database.DB.Model(&database.NodePool{}).Where(
+		"uuid = ? AND install_id = ? AND traffic_limit = ? AND traffic_limit_type = ? AND traffic_threshold_percent = ? AND traffic_threshold_enabled = ? AND traffic_threshold_reached = ? AND traffic_threshold_action_pending = ?",
+		cfg.UUID, cfg.InstallID, cfg.Limit, cfg.LimitType, cfg.Percent, true, true, true)
+}
+
+// Reserve before writing the websocket so a fast reply cannot outrun the claim.
+// A lost reply, disconnect or restart leaves the pending stop retryable.
+func (cfg *trafficThresholdRuntimeConfig) reserveCommand(id string) error {
+	now := time.Now()
+	res := cfg.pendingStop().Where("(threshold_retry_at <= ? OR threshold_retry_at IS NULL)", now.Unix()).
+		Updates(map[string]any{"threshold_command_id": id, "threshold_retry_at": now.Add(2 * time.Minute).Unix()})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected != 1 {
+		return errStopReserved
+	}
+	return nil
+}
+
+func (cfg *trafficThresholdRuntimeConfig) finishCommand(result AgentCommandResult) {
+	changes := map[string]any{"threshold_command_id": "", "threshold_retry_at": time.Now().Add(30 * time.Second).Unix()}
+	if result.Status == "ok" {
+		changes["traffic_threshold_action_pending"] = false
+		changes["threshold_retry_at"] = 0
+	}
+	res := cfg.pendingStop().Where("threshold_command_id = ?", result.CommandID).Updates(changes)
+	if res.Error != nil {
+		logger.Log.Warn("保存阈值停机回执失败", "uuid", cfg.UUID, "error", res.Error)
+	}
+	DeleteNodeTrafficThresholdConfig(cfg.InstallID)
 }
 
 func buildTrafficThresholdConfig(node database.NodePool) *trafficThresholdRuntimeConfig {
@@ -295,7 +336,8 @@ func persistThresholdState(node *database.NodePool, reached, actionPending bool,
 	}
 	if strings.TrimSpace(node.UUID) != "" && database.DB != nil {
 		q := database.DB.Model(&database.NodePool{}).Where("uuid = ?", node.UUID)
-		updates := map[string]interface{}{"traffic_threshold_reached": reached, "traffic_threshold_action_pending": actionPending}
+		updates := map[string]interface{}{"threshold_command_id": "",
+			"threshold_retry_at": 0, "traffic_threshold_reached": reached, "traffic_threshold_action_pending": actionPending}
 		snapshot := source == "subscription" || source == "config"
 		ack := reached && !actionPending
 		if ack {
@@ -374,16 +416,21 @@ func ReconcileNodeTrafficThresholdAfterConfigChange(nodeUUID string) {
 		hub.mu.RLock()
 		st := hub.nodes[node.InstallID]
 		var live NodeLiveState
-		if st != nil && st.Dirty && st.NodeUUID == node.UUID {
+		// Dirty is cleared before the batch commits. Totals are monotonic
+		// within the cycle protected by trafficCycleMu, including during a flush.
+		if st != nil && st.NodeUUID == node.UUID {
 			live = *st
 		}
 		hub.mu.RUnlock()
 		if !live.LastLiveAt.IsZero() && live.TotalTXBytes >= node.TrafficUp && live.TotalRXBytes >= node.TrafficDown &&
 			(live.TotalTXBytes > node.TrafficUp || live.TotalRXBytes > node.TrafficDown) {
-			if ok, err := SaveNodeTrafficTotalOnly(node.InstallID, live.TotalRXBytes, live.TotalTXBytes, live.LastLiveAt); err != nil || !ok {
+			if ok, err := SaveNodeTrafficTotalOnly(node.InstallID, live.TotalRXBytes, live.TotalTXBytes, live.LastLiveAt); err != nil {
+				return
+			} else if ok {
+				node.TrafficUp, node.TrafficDown = live.TotalTXBytes, live.TotalRXBytes
+			} else if database.DB.Where("uuid = ?", node.UUID).First(&node).Error != nil {
 				return
 			}
-			node.TrafficUp, node.TrafficDown = live.TotalTXBytes, live.TotalRXBytes
 		}
 	}
 	limitType := NormalizeTrafficLimitType(node.TrafficLimitType)
@@ -405,6 +452,8 @@ func ReconcileNodeTrafficThresholdAfterConfigChange(nodeUUID string) {
 	).Updates(map[string]interface{}{
 		"traffic_threshold_reached":        false,
 		"traffic_threshold_action_pending": false,
+		"threshold_command_id":             "",
+		"threshold_retry_at":               0,
 	})
 	if res.Error == nil && res.RowsAffected == 1 {
 		DeleteNodeTrafficThresholdConfig(node.InstallID)

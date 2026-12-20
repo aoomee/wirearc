@@ -192,6 +192,15 @@ func handleOfflineNotifyTick(now time.Time) {
 	}
 }
 
+// Caller holds nodeNotifyCacheMu while taking the snapshot and applying
+// the transition under offlineNotifyMu. No cache pointer escapes.
+func nodeNotifySnapshotLocked(installID string) (NodeNotifyConfig, bool) {
+	if n := nodeNotifyCache[installID]; n != nil {
+		return *n, true
+	}
+	return NodeNotifyConfig{}, false
+}
+
 func notifyOfflineIfDue(installID string, now time.Time) {
 	if IsNodeOnlineForStatus(installID) {
 		offlineNotifyMu.Lock()
@@ -214,7 +223,7 @@ func notifyOfflineIfDue(installID string, now time.Time) {
 	}
 
 	nodeNotifyCacheMu.RLock()
-	node, ok := nodeNotifyCache[installID]
+	node, ok := nodeNotifySnapshotLocked(installID)
 	nodeNotifyCacheMu.RUnlock()
 
 	if !ok || !node.OfflineNotifyEnabled {
@@ -227,9 +236,12 @@ func notifyOfflineIfDue(installID string, now time.Time) {
 	// 使用实际断线时间而非当前轮询时间
 	offlineNotifyMu.Lock()
 	var eventTime time.Time
-	if st := offlineNotifyState[installID]; st != nil && !st.disconnectedAt.IsZero() {
-		eventTime = st.disconnectedAt
+	st := offlineNotifyState[installID]
+	if st == nil || st.online || st.pendingOfflineAt.IsZero() || now.Before(st.pendingOfflineAt) || st.lastNotified == "offline" {
+		offlineNotifyMu.Unlock()
+		return
 	}
+	eventTime = st.disconnectedAt
 	offlineNotifyMu.Unlock()
 	if eventTime.IsZero() {
 		eventTime = now
@@ -246,10 +258,9 @@ func notifyOfflineIfDue(installID string, now time.Time) {
 	}
 
 	offlineNotifyMu.Lock()
-	st := offlineNotifyState[installID]
-	if st == nil {
-		st = &offlineNotifyRuntime{}
-		offlineNotifyState[installID] = st
+	if offlineNotifyState[installID] != st || st.online {
+		offlineNotifyMu.Unlock()
+		return
 	}
 	if sent {
 		st.lastNotified = "offline"
@@ -266,9 +277,21 @@ func UpdateNodeNotifyConfigFromDB(installID string, enabled bool, graceSec int, 
 	nodeNotifyCacheMu.Lock()
 	defer nodeNotifyCacheMu.Unlock()
 
+	graceSec = NormalizeNodeOfflineGraceSec(graceSec)
 	if node, exists := nodeNotifyCache[installID]; exists {
+		if node.OfflineNotifyEnabled != enabled || node.OfflineNotifyGraceSec != graceSec {
+			// Preserve the actual disconnect time and any already sent alert.
+			offlineNotifyMu.Lock()
+			if st := offlineNotifyState[installID]; st != nil && st.initialized && !st.online && st.lastNotified != "offline" {
+				st.pendingOfflineAt = time.Time{}
+				if enabled && graceSec > 0 {
+					st.pendingOfflineAt = st.disconnectedAt.Add(time.Duration(graceSec) * time.Second)
+				}
+			}
+			offlineNotifyMu.Unlock()
+		}
 		node.OfflineNotifyEnabled = enabled
-		node.OfflineNotifyGraceSec = NormalizeNodeOfflineGraceSec(graceSec)
+		node.OfflineNotifyGraceSec = graceSec
 		if strings.TrimSpace(name) != "" {
 			node.Name = name
 		}
@@ -280,7 +303,7 @@ func UpdateNodeNotifyConfigFromDB(installID string, enabled bool, graceSec int, 
 				UUID:                  dbNode.UUID,
 				Name:                  dbNode.Name,
 				OfflineNotifyEnabled:  enabled,
-				OfflineNotifyGraceSec: NormalizeNodeOfflineGraceSec(graceSec),
+				OfflineNotifyGraceSec: graceSec,
 			}
 		}
 	}
@@ -888,6 +911,8 @@ func OnNodeConnectionStatusChanged(installID string, online bool) {
 
 	StartOfflineNotifyLoop()
 	now := time.Now()
+	nodeNotifyCacheMu.RLock()
+	node, nodeFound := nodeNotifySnapshotLocked(installID)
 
 	offlineNotifyMu.Lock()
 	st := offlineNotifyState[installID]
@@ -900,14 +925,6 @@ func OnNodeConnectionStatusChanged(installID string, online bool) {
 	prevLastNotified := st.lastNotified
 
 	isNewDisconnect := (!wasInitialized || prevOnline) && !online
-	offlineNotifyMu.Unlock()
-
-	nodeNotifyCacheMu.RLock()
-	node, nodeFound := nodeNotifyCache[installID]
-	nodeNotifyCacheMu.RUnlock()
-
-	offlineNotifyMu.Lock()
-	// 获取锁更新最新状态
 	st.initialized = true
 	st.online = online
 
@@ -927,6 +944,7 @@ func OnNodeConnectionStatusChanged(installID string, online bool) {
 		}
 	}
 	offlineNotifyMu.Unlock()
+	nodeNotifyCacheMu.RUnlock()
 
 	if online {
 		if nodeFound && node.OfflineNotifyEnabled {
@@ -948,7 +966,9 @@ func OnNodeConnectionStatusChanged(installID string, online bool) {
 
 		// 节点已恢复健康并闭环，从内存中剔除清空，避免脏数据内存泄漏
 		offlineNotifyMu.Lock()
-		delete(offlineNotifyState, installID)
+		if offlineNotifyState[installID] == st && st.online {
+			delete(offlineNotifyState, installID)
+		}
 		offlineNotifyMu.Unlock()
 	}
 }

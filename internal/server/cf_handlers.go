@@ -527,6 +527,8 @@ func apiCFTunnelDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	nodeTunnelMu.Lock()
+	defer nodeTunnelMu.Unlock()
 	if err := service.DeleteCFTunnel(); err != nil {
 		logger.Log.Error("删除 Tunnel 失败", "error", err, "ip", getClientIP(r))
 		sendJSON(w, "error", err.Error())
@@ -654,6 +656,8 @@ func apiCFTunnelDeleteByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	nodeTunnelMu.Lock()
+	defer nodeTunnelMu.Unlock()
 	if err := service.DeleteCFTunnelByID(req.TunnelID); err != nil {
 		logger.Log.Warn("删除指定 Tunnel 失败", "error", err, "tunnel_id", req.TunnelID, "ip", getClientIP(r))
 		sendJSON(w, "error", err.Error())
