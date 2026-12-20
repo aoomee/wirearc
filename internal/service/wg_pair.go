@@ -133,7 +133,7 @@ func wgNodeEligible(n database.NodePool, role string) bool {
 	if role == "landing" {
 		route = 2
 	}
-	return n.RoutingType == route && !n.IsBlocked && !n.TrafficThresholdReached && !n.TunnelEnabled && n.TunnelID == "" && wgIPv4(n.IPV4)
+	return n.RoutingType == route && !n.IsBlocked && !nodeQuotaBlocked(n) && !n.TunnelEnabled && n.TunnelID == "" && wgIPv4(n.IPV4)
 }
 func wgReality(n database.NodePool) (string, int, error) {
 	link := strings.TrimSpace(n.Links["reality"])
@@ -1213,9 +1213,7 @@ func (c *wgPairCoordinator) step(parent context.Context, id string) error {
 			// Quota-triggered cleanup has completed remote blocking on Entry A; clear
 			// the pending enforcement marker on any quota-exceeded endpoints while
 			// preserving TrafficThresholdReached = true.
-			res := tx.Model(&database.NodePool{}).
-				Where("uuid IN ? AND traffic_threshold_reached = ? AND traffic_threshold_action_pending = ?", []string{next.EntryUUID, next.PeerUUID}, true, true).
-				Update("traffic_threshold_action_pending", false)
+			res := acknowledgeWGQuotaBlock(tx, next)
 			clearedThresholdAction = res.RowsAffected > 0
 			return res.Error
 		}
@@ -1228,13 +1226,7 @@ func (c *wgPairCoordinator) step(parent context.Context, id string) error {
 	if clearedThresholdAction {
 		// Only publish the acknowledgement after the pair transaction commits
 		// and actually cleared a pending threshold enforcement row.
-		trafficThresholdMu.Lock()
-		for _, cfg := range trafficThresholdCache {
-			if cfg != nil && cfg.Reached && (cfg.UUID == next.EntryUUID || cfg.UUID == next.PeerUUID) {
-				cfg.ActionPending = false
-			}
-		}
-		trafficThresholdMu.Unlock()
+		cacheWGQuotaBlock(next)
 	}
 	if next.Status == "active" && next.RetryCount == 0 {
 		if c.confirmed == nil {
@@ -1486,6 +1478,22 @@ func TriggerWGPairQuotaBlock(nodeUUID string) bool {
 	return wgDefault.triggerQuotaBlock(nodeUUID)
 }
 
+func acknowledgeWGQuotaBlock(tx *gorm.DB, p database.WGPair) *gorm.DB {
+	return tx.Model(&database.NodePool{}).
+		Where("uuid IN ? AND traffic_threshold_reached = ? AND traffic_threshold_action_pending = ?", []string{p.EntryUUID, p.PeerUUID}, true, true).
+		Update("traffic_threshold_action_pending", false)
+}
+
+func cacheWGQuotaBlock(p database.WGPair) {
+	trafficThresholdMu.Lock()
+	for _, cfg := range trafficThresholdCache {
+		if cfg != nil && cfg.Reached && (cfg.UUID == p.EntryUUID || cfg.UUID == p.PeerUUID) {
+			cfg.ActionPending = false
+		}
+	}
+	trafficThresholdMu.Unlock()
+}
+
 func (c *wgPairCoordinator) triggerQuotaBlock(nodeUUID string) bool {
 	nodeUUID = strings.TrimSpace(nodeUUID)
 	if nodeUUID == "" || c.database() == nil {
@@ -1509,11 +1517,24 @@ func (c *wgPairCoordinator) triggerQuotaBlock(nodeUUID string) bool {
 			cancel()
 		}
 		if p.Status == "disabled" && p.Phase == "blocked" {
-			if p.AutoRecover {
-				p.AutoRecover = false
-				p.NextRetryAt = time.Time{}
-				p.Error = "节点已触发流量阈值停机，REALITY 已阻断"
-				_ = c.database().Save(&p).Error
+			// No worker will run for an already blocked pair. A later breach
+			// on the other endpoint is covered by the same confirmed block.
+			cleared := false
+			err := c.database().Transaction(func(tx *gorm.DB) error {
+				if p.AutoRecover {
+					p.AutoRecover = false
+					p.NextRetryAt = time.Time{}
+					p.Error = "节点已触发流量阈值停机，REALITY 已阻断"
+					if err := tx.Save(&p).Error; err != nil {
+						return err
+					}
+				}
+				res := acknowledgeWGQuotaBlock(tx, p)
+				cleared = res.RowsAffected > 0
+				return res.Error
+			})
+			if err == nil && cleared {
+				cacheWGQuotaBlock(p)
 			}
 			continue
 		}

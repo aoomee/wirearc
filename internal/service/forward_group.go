@@ -164,7 +164,9 @@ func checkForwardDomainConflict(tx *gorm.DB, domain, excludeGroupID string) erro
 	// 1. Protect panel & CF tunnel domains.
 	var cfgs []database.SysConfig
 	if tx.Migrator().HasTable(&database.SysConfig{}) {
-		_ = tx.Where("key IN ?", []string{"panel_url", "cf_tunnel_subdomain"}).Find(&cfgs).Error
+		if err := tx.Where("key IN ?", []string{"panel_url", "cf_tunnel_subdomain"}).Find(&cfgs).Error; err != nil {
+			return err
+		}
 		for _, c := range cfgs {
 			if host := extractDomainHost(c.Value); host != "" && host == domain {
 				return errors.New("入口域名不能与面板或 Tunnel 域名冲突")
@@ -172,9 +174,22 @@ func checkForwardDomainConflict(tx *gorm.DB, domain, excludeGroupID string) erro
 		}
 	}
 	// 2. Protect managed node tunnel domains.
-	var nodeMatch database.NodePool
-	if err := tx.Where("LOWER(tunnel_domain) = ?", domain).First(&nodeMatch).Error; err == nil {
-		return fmt.Errorf("入口域名与节点「%s」域名冲突", nodeMatch.Name)
+	var nodes []database.NodePool
+	if err := tx.Select("name", "tunnel_domain").Where("tunnel_domain <> ?", "").Find(&nodes).Error; err != nil {
+		return err
+	}
+	for _, node := range nodes {
+		node.TunnelDomain = extractDomainHost(node.TunnelDomain)
+		if node.TunnelDomain == domain {
+			return fmt.Errorf("入口域名与节点「%s」域名冲突", node.Name)
+		}
+		// Reserve protocol hostnames even while the tunnel is disabled.
+		node.TunnelEnabled = true
+		for _, proto := range database.SupportedProtocols {
+			if resolveNodeAccelerateHost(node, proto, "") == domain {
+				return fmt.Errorf("入口域名与节点「%s」Tunnel 协议域名冲突", node.Name)
+			}
+		}
 	}
 	// 3. Protect other ForwardGroup entry domains.
 	q := tx.Model(&database.ForwardGroup{}).Where("ddns_enabled = ? AND LOWER(ddns_domain) = ?", true, domain)
@@ -184,11 +199,14 @@ func checkForwardDomainConflict(tx *gorm.DB, domain, excludeGroupID string) erro
 	var other database.ForwardGroup
 	if err := q.First(&other).Error; err == nil {
 		return fmt.Errorf("入口域名已被调度组「%s」占用", other.Name)
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
 	}
 	return nil
 }
 
 func CreateForwardGroup(req ForwardGroupRequest) (database.ForwardGroup, error) {
+	req.ID = "" // A new group cannot exclude an existing domain owner.
 	var created database.ForwardGroup
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
 		if err := validateForwardGroupReq(tx, &req); err != nil {
@@ -532,6 +550,9 @@ func publishForwardSelection(ctx context.Context, g database.ForwardGroup, r dat
 				return errors.New("前置地址已变化，请重新确认")
 			}
 			if pending {
+				if err := checkForwardDomainConflict(tx, latest.DDNSDomain, latest.ID); err != nil {
+					return err
+				}
 				// A timeout may occur after the provider has already changed DNS.
 				// Withdraw the old confirmation before starting this request.
 				return tx.Model(&latest).UpdateColumn("ddns_synced_spec", "").Error

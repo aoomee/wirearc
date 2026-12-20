@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"wirearc/internal/agent/wgrelay"
 	"wirearc/internal/database"
 )
@@ -110,7 +111,7 @@ func forwardNodes(db *gorm.DB, r database.PortForward) (t forwardTarget, err err
 	if r.EntryUUID == r.PeerUUID || db.First(&t.entry, "uuid = ?", r.EntryUUID).Error != nil || db.First(&t.peer, "uuid = ?", r.PeerUUID).Error != nil {
 		return t, errors.New("请选择不同的前置和落地节点")
 	}
-	if !wgNodeEligible(t.entry, "entry") || t.peer.RoutingType != 2 || t.peer.IsBlocked || t.peer.TrafficThresholdReached || t.peer.TunnelEnabled || t.peer.TunnelID != "" {
+	if !wgNodeEligible(t.entry, "entry") || t.peer.RoutingType != 2 || t.peer.IsBlocked || nodeQuotaBlocked(t.peer) || t.peer.TunnelEnabled || t.peer.TunnelID != "" {
 		return t, errors.New("节点类型、流量限制或地址不满足条件")
 	}
 	if r.Mode == "public" {
@@ -562,22 +563,41 @@ func TriggerPortForwardQuotaStop(nodeUUID string) {
 		return
 	}
 	var rows []database.PortForward
-	if err := database.DB.Where("entry_uuid = ? OR peer_uuid = ?", nodeUUID, nodeUUID).Find(&rows).Error; err != nil {
+	if err := database.DB.Where("(entry_uuid = ? OR peer_uuid = ?) AND enabled = ? AND removing = ?", nodeUUID, nodeUUID, true, false).Find(&rows).Error; err != nil {
 		return
 	}
 	for _, r := range rows {
+		rev := forwardRevision(r)
+		stop := r.Mode == "public" && !r.EntryRemoved
+		if r.Mode == "public" {
+			// Reserve N+1 for the stop and N+2 for recovery. A late stop must
+			// neither remove a recovered listener nor fence its next renewal.
+			var current database.PortForward
+			res := database.DB.Model(&current).
+				Clauses(clause.Returning{Columns: []clause.Column{{Name: "entry_removed"}}}).
+				Where("id = ? AND revision = ? AND enabled = ? AND removing = ?", r.ID, r.Revision, true, false).
+				Update("revision", rev+2)
+			if res.Error == nil && res.RowsAffected == 0 {
+				continue
+			}
+			if res.Error == nil {
+				// The first setup may have marked the entry touched after our read.
+				stop = !current.EntryRemoved
+				rev += 2
+			}
+		}
 		forwardHealth.Store(r.ID, forwardObservation{
-			activeRev: forwardRevision(r),
+			activeRev: rev,
 			at:        time.Now(),
 			message:   "节点已触发流量阈值停机，已暂停转发",
 		})
-		if r.Mode == "public" && !r.EntryRemoved && forwardReadyCheckFn(r.EntryInstallID, r.EntryIdentity) {
-			route := r
+		if stop && forwardReadyCheckFn(r.EntryInstallID, r.EntryIdentity) {
+			send := forwardSendFn
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 				defer cancel()
-				ref := wgrelay.Payload{PairID: route.ID, Revision: forwardRevision(route) + 1}
-				_, _ = forwardCommand(ctx, forwardSendFn, route.EntryInstallID, route.EntryIdentity, "stop", ref)
+				ref := wgrelay.Payload{PairID: r.ID, Revision: forwardRevision(r) + 1}
+				_, _ = forwardCommand(ctx, send, r.EntryInstallID, r.EntryIdentity, "stop", ref)
 			}()
 		}
 	}
