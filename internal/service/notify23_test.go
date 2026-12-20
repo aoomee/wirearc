@@ -9,7 +9,6 @@ import (
 
 func TestNotifyCacheConcurrency23(t *testing.T) {
 	setupQuotaTestEnv(t)
-	offlineNotifyLoopOnce.Do(func() {})
 	id := "test-notify"
 	defer DeleteNodeNotifyConfig(id)
 	AddNodeToNotifyCache(&database.NodePool{UUID: "u", InstallID: id, OfflineNotifyEnabled: false})

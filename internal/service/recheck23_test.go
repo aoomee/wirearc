@@ -127,7 +127,6 @@ func TestRecheckCFAtomic(t *testing.T) {
 
 func TestRecheckGraceChange(t *testing.T) {
 	setupQuotaTestEnv(t)
-	offlineNotifyLoopOnce.Do(func() {})
 	id := "audit-offline"
 	defer DeleteNodeNotifyConfig(id)
 	AddNodeToNotifyCache(&database.NodePool{UUID: "u", InstallID: id, OfflineNotifyEnabled: false, OfflineNotifyGraceSec: 0})

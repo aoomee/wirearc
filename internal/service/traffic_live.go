@@ -186,6 +186,7 @@ type TrafficHub struct {
 var globalHub *TrafficHub
 var globalHubPtr atomic.Pointer[TrafficHub]
 var hubOnce sync.Once
+var trafficPersistenceOnce sync.Once
 
 // GetTrafficHub 返回全局 TrafficHub 单例
 func GetTrafficHub() *TrafficHub {
@@ -202,10 +203,18 @@ func GetTrafficHub() *TrafficHub {
 			pointPersistWakeCh: make(chan struct{}, 1),
 		}
 		globalHubPtr.Store(globalHub)
-		go globalHub.runTotalPersistLoop()
-		go globalHub.runPointPersistLoop()
 	})
 	return globalHub
+}
+
+// StartTrafficPersistence belongs to the panel lifecycle. A status lookup or
+// handler invocation alone must not start workers that outlive its database.
+func StartTrafficPersistence() {
+	trafficPersistenceOnce.Do(func() {
+		h := GetTrafficHub()
+		go h.runTotalPersistLoop()
+		go h.runPointPersistLoop()
+	})
 }
 
 func normalizeTrafficPersistIntervalSec(v int) int {
