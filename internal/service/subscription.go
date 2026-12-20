@@ -615,6 +615,12 @@ func shouldExcludeNodeByTrafficThreshold(node *database.NodePool) bool {
 	if used < quotaThresholdBytes(node.TrafficLimit, node.TrafficThresholdPercent) {
 		return false
 	}
+	// Keep the conditional stop and its remote action on the same side of
+	// a cycle reset, even when the subscription loaded the node much earlier.
+	trafficTransitionMu.RLock()
+	defer trafficTransitionMu.RUnlock()
+	trafficCycleMu.RLock()
+	defer trafficCycleMu.RUnlock()
 	return CheckAndHandleNodeTrafficThreshold(node, used, "subscription")
 }
 

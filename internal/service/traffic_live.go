@@ -248,16 +248,16 @@ func loadTrafficPointPersistIntervalSec() int {
 	return normalizeTrafficPersistIntervalSec(parsed)
 }
 
-func loadNodeTrafficBase(installID string) (rxBase, txBase int64) {
+func loadNodeTrafficBase(installID string) (rxBase, txBase int64, err error) {
 	db := database.DB
 	if db == nil {
-		return 0, 0
+		return 0, 0, errors.New("traffic database unavailable")
 	}
 	var node database.NodePool
 	if err := db.Select("traffic_down", "traffic_up").Where("install_id = ?", installID).First(&node).Error; err != nil {
-		return 0, 0
+		return 0, 0, err
 	}
-	return node.TrafficDown, node.TrafficUp
+	return node.TrafficDown, node.TrafficUp, nil
 }
 
 func (h *TrafficHub) runTotalPersistLoop() {
@@ -525,7 +525,15 @@ func (h *TrafficHub) ensureNodeLiveState(installID string) {
 
 	trafficCycleMu.RLock()
 	defer trafficCycleMu.RUnlock()
-	baseRX, baseTX := loadNodeTrafficBase(installID)
+	baseRX, baseTX, err := loadNodeTrafficBase(installID)
+	if err != nil {
+		// An absent state retries on the next report. A zero state would
+		// overwrite the previously persisted billing cycle on the next flush.
+		if logger.Log != nil {
+			logger.Log.Warn("读取累计流量失败，等待下次上报重试", "install_id", installID, "error", err)
+		}
+		return
+	}
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -784,13 +792,13 @@ func HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 		trafficTransitionMu.RLock()
 		trafficCycleMu.RLock()
 		hub.mu.Lock()
-		state, exists := hub.nodes[installID]
-		if !exists || state == nil {
-			state = &NodeLiveState{
-				InstallID: installID,
-				NodeUUID:  nodeUUID,
-			}
-			hub.nodes[installID] = state
+		state := hub.nodes[installID]
+		if state == nil {
+			// Initial read failed or the node was removed during the lookup.
+			hub.mu.Unlock()
+			trafficCycleMu.RUnlock()
+			trafficTransitionMu.RUnlock()
+			continue
 		}
 		state.RXRateBps = msg.RXRateBps
 		state.TXRateBps = msg.TXRateBps
