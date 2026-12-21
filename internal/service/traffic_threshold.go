@@ -259,6 +259,20 @@ func (cfg *trafficThresholdRuntimeConfig) reserveCommand(id string) error {
 	return nil
 }
 
+func (cfg *trafficThresholdRuntimeConfig) releaseCommand(commandID string) {
+	if cfg == nil || strings.TrimSpace(commandID) == "" {
+		return
+	}
+	res := cfg.pendingStop().Where("threshold_command_id = ?", commandID).Updates(map[string]any{
+		"threshold_command_id": "",
+		"threshold_retry_at":   0,
+	})
+	if res.Error != nil {
+		logger.Log.Warn("释放阈值停机发送占位失败", "uuid", cfg.UUID, "error", res.Error)
+	}
+	DeleteNodeTrafficThresholdConfig(cfg.InstallID)
+}
+
 func (cfg *trafficThresholdRuntimeConfig) finishCommand(result AgentCommandResult) {
 	changes := map[string]any{"threshold_command_id": "", "threshold_retry_at": time.Now().Add(30 * time.Second).Unix()}
 	if result.Status == "ok" {

@@ -62,6 +62,29 @@ func (d *httpWarnDedup) ShouldLog(key string, now time.Time) (shouldLog bool, su
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
+	const maxRecords = 2048
+	if len(d.records) >= maxRecords {
+		for k, st := range d.records {
+			if st == nil || now.Sub(st.lastLogged) >= d.window*4 {
+				delete(d.records, k)
+			}
+		}
+		if len(d.records) >= maxRecords {
+			// Evict oldest entry to guarantee strict memory cap under scan traffic.
+			var oldestKey string
+			var oldestAt time.Time
+			for k, st := range d.records {
+				if oldestKey == "" || st.lastLogged.Before(oldestAt) {
+					oldestKey = k
+					oldestAt = st.lastLogged
+				}
+			}
+			if oldestKey != "" {
+				delete(d.records, oldestKey)
+			}
+		}
+	}
+
 	rec, ok := d.records[key]
 	if !ok {
 		d.records[key] = &httpWarnDedupState{lastLogged: now}
@@ -454,10 +477,19 @@ func Start(tmplFS embed.FS) {
 		// 实例化当前 Server，动态读取监听端口（Docker 环境始终为 8080）
 		webPort := database.GetWebPort()
 		listenAddr := fmt.Sprintf(":%d", webPort)
+		bodyLimitedHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Body != nil && r.Method != http.MethodGet && r.Method != http.MethodHead {
+				r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
+			}
+			mux.ServeHTTP(w, r)
+		})
 		activeServer := &http.Server{
-			Addr:     listenAddr,
-			Handler:  middleware.Gzip(mux),
-			ErrorLog: log.New(&serverLogWriter{}, "", 0),
+			Addr:              listenAddr,
+			Handler:           middleware.Gzip(bodyLimitedHandler),
+			ErrorLog:          log.New(&serverLogWriter{}, "", 0),
+			ReadHeaderTimeout: 15 * time.Second,
+			IdleTimeout:       120 * time.Second,
+			MaxHeaderBytes:    1 << 20,
 		}
 
 		// 若证书就绪，则挂载 TLS 动态获取配置

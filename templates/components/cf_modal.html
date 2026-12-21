@@ -3156,10 +3156,11 @@
                                         completedSteps[stepKey],
                                     );
                                 }
-                                completedSteps[stepKey].innerHTML =
-                                    '<span style="color:#007aff">' +
-                                    prettyMsg +
-                                    "</span>";
+                                completedSteps[stepKey].textContent = "";
+                                const stepSpan = document.createElement("span");
+                                stepSpan.style.color = "#007aff";
+                                stepSpan.textContent = String(prettyMsg || "");
+                                completedSteps[stepKey].appendChild(stepSpan);
                             } else if (eventType === "done") {
                                 fillDiv.style.width = "100%";
                                 doneDiv.style.display = "block";
@@ -3177,10 +3178,10 @@
                                     data.message || "证书申请失败",
                                 );
                                 const errDiv = document.createElement("div");
-                                errDiv.innerHTML =
-                                    '<span style="color:#ff3b30">❌ ' +
-                                    (data.message || "失败") +
-                                    "</span>";
+                                const errSpan = document.createElement("span");
+                                errSpan.style.color = "#ff3b30";
+                                errSpan.textContent = "❌ " + String(data.message || "失败");
+                                errDiv.appendChild(errSpan);
                                 stepsDiv.appendChild(errDiv);
                             }
                         } catch (e) {}
@@ -4472,10 +4473,19 @@
                     "cft-access-url-display",
                 );
                 if (accessUrlRow && accessUrlDisplay) {
-                    const url = d.access_url || "";
-                    if (url) {
+                    const url = String(d.access_url || "").trim();
+                    accessUrlDisplay.textContent = "";
+                    if (url && /^https?:\/\//i.test(url)) {
                         accessUrlRow.style.display = "flex";
-                        accessUrlDisplay.innerHTML = `<a href="${url}" target="_blank" style="color:#007aff; text-decoration:none; font-weight:600;">${url} ↗</a>`;
+                        const link = document.createElement("a");
+                        link.href = url;
+                        link.target = "_blank";
+                        link.rel = "noopener noreferrer";
+                        link.style.color = "#007aff";
+                        link.style.textDecoration = "none";
+                        link.style.fontWeight = "600";
+                        link.textContent = url + " ↗";
+                        accessUrlDisplay.appendChild(link);
                     } else {
                         accessUrlRow.style.display = "none";
                     }
@@ -4550,7 +4560,10 @@
                         : zoneList[0];
                 certSelect.value = target;
             } else if (selected) {
-                certSelect.innerHTML = `<option value="${selected}">${selected}</option>`;
+                const opt = document.createElement("option");
+                opt.value = selected;
+                opt.textContent = selected;
+                certSelect.appendChild(opt);
                 certSelect.value = selected;
             } else {
                 certSelect.innerHTML =
@@ -5549,14 +5562,12 @@
                                         completedSteps[stepKey],
                                     );
                                 }
-                                completedSteps[stepKey].innerHTML =
-                                    '<span style="color:' +
-                                    (data.message.startsWith("✅")
-                                        ? "#34c759"
-                                        : "#007aff") +
-                                    '">' +
-                                    data.message +
-                                    "</span>";
+                                completedSteps[stepKey].textContent = "";
+                                const stepSpan = document.createElement("span");
+                                const msgText = String(data.message || "");
+                                stepSpan.style.color = msgText.startsWith("✅") ? "#34c759" : "#007aff";
+                                stepSpan.textContent = msgText;
+                                completedSteps[stepKey].appendChild(stepSpan);
                             } else if (eventType === "done") {
                                 fillDiv.style.width = "100%";
                                 doneDiv.style.display = "block";
@@ -5565,7 +5576,7 @@
                                     "https://" + data.subdomain;
                                 const urlLink =
                                     document.getElementById("cft-oneclick-url");
-                                urlLink.href = url;
+                                urlLink.href = /^https?:\/\//i.test(String(url)) ? url : "#";
                                 urlLink.textContent = url + " →";
                                 cftShowMsg(
                                     "cft-quick-msg",
@@ -5581,10 +5592,10 @@
                                     data.message || "部署失败",
                                 );
                                 const errDiv = document.createElement("div");
-                                errDiv.innerHTML =
-                                    '<span style="color:#ff3b30">❌ ' +
-                                    (data.message || "失败") +
-                                    "</span>";
+                                const errSpan = document.createElement("span");
+                                errSpan.style.color = "#ff3b30";
+                                errSpan.textContent = "❌ " + String(data.message || "失败");
+                                errDiv.appendChild(errSpan);
                                 stepsDiv.appendChild(errDiv);
                             }
                         } catch (e) {}

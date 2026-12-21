@@ -815,6 +815,9 @@ func (c *wgPairCoordinator) advanceCleanup(ctx context.Context, p *database.WGPa
 		entry = false
 	case "direct_a":
 		if p.TopologyVersion != 2 || !p.RestoreDirect {
+			if p.TopologyVersion == 2 {
+				p.DesiredRevision++
+			}
 			failWG(p)
 			return
 		}
@@ -1579,8 +1582,17 @@ func (c *wgPairCoordinator) triggerQuotaBlock(nodeUUID string) bool {
 			p.Error = "节点触发流量阈值停机，正在阻断并清理 WG 配对"
 			_ = c.database().Save(&p).Error
 		} else if p.AutoRecover || p.RestoreDirect {
+			wasDirect := p.RestoreDirect || p.Phase == "direct_a"
 			p.AutoRecover = false
 			p.RestoreDirect = false
+			if wasDirect && p.TopologyVersion == 2 {
+				// Bump revision and return to block_a so any in-flight wg-v2-direct
+				// tombstone at the old revision is fenced by a newer blocked revision.
+				p.DesiredRevision++
+				p.Phase = "block_a"
+				p.NextRetryAt = time.Time{}
+				p.RetryCount = 0
+			}
 			p.Error = "节点触发流量阈值停机，正在阻断并清理 WG 配对"
 			_ = c.database().Save(&p).Error
 		}

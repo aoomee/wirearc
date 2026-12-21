@@ -190,7 +190,9 @@ func (m *Manager) startProcess(ctx context.Context) error {
 	// 🆕 启动 stderr 读取协程：将 sing-box 的错误输出写入 singbox 专用日志文件
 	// 注意：不再写入 Agent 主日志（log.Printf），因为 sing-box 在高流量时会产生
 	// 大量连接日志（inbound/outbound connection），会导致 agent 日志文件快速膨胀
+	stderrDone := make(chan struct{})
 	go func() {
+		defer close(stderrDone)
 		scanner := bufio.NewScanner(stderrPipe)
 		scanner.Buffer(make([]byte, 64*1024), 256*1024)
 		for scanner.Scan() {
@@ -215,7 +217,7 @@ func (m *Manager) startProcess(ctx context.Context) error {
 
 	// 启动监控协程
 	m.processDone = make(chan struct{})
-	go m.watchProcess(procCtx, cmd, logWriter, m.processDone)
+	go m.watchProcess(procCtx, cmd, logWriter, stderrDone, m.processDone)
 
 	return nil
 }
@@ -337,7 +339,9 @@ func (m *Manager) IsRunning() bool {
 // --- 内部方法 ---
 
 // watchProcess 监控 sing-box 子进程，异常退出时自动重启
-func (m *Manager) watchProcess(ctx context.Context, cmd *exec.Cmd, logWriter io.Writer, done chan struct{}) {
+func (m *Manager) watchProcess(ctx context.Context, cmd *exec.Cmd, logWriter io.Writer, stderrDone <-chan struct{}, done chan struct{}) {
+	// Wait for stderr reader to finish before closing logWriter to avoid write/close races.
+	<-stderrDone
 	// This is the only Wait call; Stop waits on done without racing Wait.
 	err := cmd.Wait()
 	close(done)
@@ -458,6 +462,12 @@ func (m *Manager) ForceKill() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	// 无论当前是否处于 running 状态，必须取消 context，防止 watchProcess 在崩溃退避窗口内复活并触发并发 map 读写
+	if m.cancel != nil {
+		m.cancel()
+		m.cancel = nil
+	}
+
 	// 重置崩溃计数器，避免 watchProcess 触发自动重启
 	m.restartCounter = m.maxRestarts + 1
 
@@ -465,11 +475,6 @@ func (m *Manager) ForceKill() {
 	if m.running && m.cmd != nil && m.cmd.Process != nil {
 		pid := m.pid
 		log.Printf("[SingBox] ForceKill: 正在强制终止 sing-box (PID=%d)...", pid)
-
-		// 取消 context，防止 watchProcess 尝试自动重启
-		if m.cancel != nil {
-			m.cancel()
-		}
 
 		// 直接 SIGKILL，不等待优雅退出
 		m.cmd.Process.Kill()
@@ -486,6 +491,8 @@ func (m *Manager) ForceKill() {
 		m.cmd = nil
 		m.removePID()
 		log.Printf("[SingBox] ForceKill: sing-box (PID=%d) 已被强制终止", pid)
+	} else {
+		m.cmd = nil
 	}
 
 	// 2. 扫描 agent 子进程树，确保没有残留的 sing-box 进程
@@ -848,6 +855,7 @@ func (m *Manager) StartAndVerify(ctx context.Context, healthCheckDuration time.D
 	m.mu.RUnlock()
 
 	if !running {
+		_ = m.Stop()
 		errMsg := "sing-box 启动后立即退出"
 		if lastErr != "" {
 			errMsg = fmt.Sprintf("sing-box 启动后立即退出: %s", lastErr)

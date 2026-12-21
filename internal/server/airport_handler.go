@@ -90,6 +90,9 @@ func apiAirportAdd(w http.ResponseWriter, r *http.Request) {
 			req.Name = "未命名订阅 " + time.Now().Format("01-02 15:04")
 		}
 	}
+	if runes := []rune(strings.TrimSpace(req.Name)); len(runes) > 64 {
+		req.Name = string(runes[:64])
+	}
 
 	sub := database.AirportSub{
 		Name: req.Name,
@@ -341,7 +344,11 @@ func apiAirportEdit(w http.ResponseWriter, r *http.Request) {
 	// 准备更新的数据
 	updates := make(map[string]interface{})
 	if req.Name != "" {
-		updates["name"] = req.Name
+		trimmedName := strings.TrimSpace(req.Name)
+		if runes := []rune(trimmedName); len(runes) > 64 {
+			trimmedName = string(runes[:64])
+		}
+		updates["name"] = trimmedName
 	}
 	if req.URL != "" {
 		updates["url"] = req.URL
@@ -629,6 +636,9 @@ func runAirportSpeedTestJob(ctx context.Context, job *airportSpeedJob, history d
 	if finalStatus == "completed" {
 		go service.SendBatchSpeedTestNotification(history.SubName, history.TaskKey, finalStatus, len(nodes), resultCount, errorCount, history.StartedAt, now)
 	}
+
+	// 仅保留最新 200 条测速历史，避免 airport_speed_test_results 无限增长
+	go pruneOldAirportSpeedTestHistories(200)
 
 	airportSpeedJobsMu.Lock()
 	if job, ok := airportSpeedJobsByID[history.ID]; ok {
@@ -954,4 +964,26 @@ func apiAirportSpeedHistoryDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sendJSON(w, "success", "已删除")
+}
+
+// pruneOldAirportSpeedTestHistories retains only the newest maxKeep finished speed-test
+// histories and cascades their results so the tables cannot grow without bound.
+func pruneOldAirportSpeedTestHistories(maxKeep int) {
+	if maxKeep <= 0 || database.DB == nil {
+		return
+	}
+	var staleIDs []string
+	if err := database.DB.Model(&database.AirportSpeedTestHistory{}).
+		Where("status <> ?", "running").
+		Order("started_at DESC").
+		Offset(maxKeep).
+		Pluck("id", &staleIDs).Error; err != nil || len(staleIDs) == 0 {
+		return
+	}
+	_ = database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("history_id IN ?", staleIDs).Delete(&database.AirportSpeedTestResult{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("id IN ?", staleIDs).Delete(&database.AirportSpeedTestHistory{}).Error
+	})
 }

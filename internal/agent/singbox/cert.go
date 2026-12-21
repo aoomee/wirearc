@@ -94,14 +94,33 @@ func GenerateSelfSignedCert(certPath, keyPath, commonName string) error {
 		return fmt.Errorf("序列化私钥失败: %w", err)
 	}
 
-	keyOut, err := os.OpenFile(keyPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	keyTmp, err := os.CreateTemp(filepath.Dir(keyPath), ".singbox-key-*.tmp")
 	if err != nil {
-		return fmt.Errorf("创建私钥文件失败: %w", err)
+		return fmt.Errorf("创建临时私钥文件失败: %w", err)
 	}
-	defer keyOut.Close()
-
-	if err := pem.Encode(keyOut, &pem.Block{Type: "EC PRIVATE KEY", Bytes: keyBytes}); err != nil {
+	keyTmpPath := keyTmp.Name()
+	if err := keyTmp.Chmod(0600); err != nil {
+		_ = keyTmp.Close()
+		_ = os.Remove(keyTmpPath)
+		return fmt.Errorf("设置私钥权限失败: %w", err)
+	}
+	if err := pem.Encode(keyTmp, &pem.Block{Type: "EC PRIVATE KEY", Bytes: keyBytes}); err != nil {
+		_ = keyTmp.Close()
+		_ = os.Remove(keyTmpPath)
 		return fmt.Errorf("写入私钥 PEM 失败: %w", err)
+	}
+	if err := keyTmp.Sync(); err != nil {
+		_ = keyTmp.Close()
+		_ = os.Remove(keyTmpPath)
+		return fmt.Errorf("刷盘私钥文件失败: %w", err)
+	}
+	if err := keyTmp.Close(); err != nil {
+		_ = os.Remove(keyTmpPath)
+		return fmt.Errorf("关闭私钥文件失败: %w", err)
+	}
+	if err := os.Rename(keyTmpPath, keyPath); err != nil {
+		_ = os.Remove(keyTmpPath)
+		return fmt.Errorf("原子替换私钥文件失败: %w", err)
 	}
 
 	return nil

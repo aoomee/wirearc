@@ -136,8 +136,14 @@ func ResolveTrafficResetAtOnRuleChange(mode string, resetDay int, now time.Time)
 	now = now.In(time.Local)
 
 	switch NormalizeTrafficResetMode(mode, resetDay) {
-	case TrafficResetModeIntervalDays, TrafficResetModeOff:
+	case TrafficResetModeOff:
 		return nil
+	case TrafficResetModeIntervalDays:
+		// Anchor to today's start so switching an existing node (or setting a
+		// past billing anchor) to interval_days never wipes current-cycle traffic
+		// immediately on the next tick, while still resetting at the next cycle boundary.
+		resetAt := dayStartLocal(now)
+		return &resetAt
 	case TrafficResetModeCalendarMonth:
 		resetAt := dayStartLocal(now)
 		return &resetAt

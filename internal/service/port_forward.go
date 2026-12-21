@@ -520,16 +520,19 @@ func RequestForwardRemoval(id string) error {
 
 func removeForward(ctx context.Context, r database.PortForward) {
 	ref := wgrelay.Payload{PairID: r.ID, Revision: forwardRevision(r) + 1}
-	remove := func(id, action, field string) bool {
-		s, err := forwardCommand(ctx, sendBoundCommand, id, "", action, ref)
+	remove := func(id, identity, action, field string) bool {
+		if strings.TrimSpace(id) == "" {
+			return false
+		}
+		s, err := forwardCommand(ctx, forwardSendFn, id, identity, action, ref)
 		return err == nil && s.Phase == "removed" && database.DB.Model(&r).Update(field, true).Error == nil
 	}
 	action := "stop"
 	if r.Mode == "wireguard" {
 		action = "remove"
 	}
-	entryDone := r.EntryRemoved || remove(r.EntryInstallID, action, "entry_removed")
-	peerDone := r.Mode == "public" || r.PeerRemoved || remove(r.PeerInstallID, "remove", "peer_removed")
+	entryDone := r.EntryRemoved || remove(r.EntryInstallID, r.EntryIdentity, action, "entry_removed")
+	peerDone := r.Mode == "public" || r.PeerRemoved || remove(r.PeerInstallID, r.PeerIdentity, "remove", "peer_removed")
 	if entryDone && peerDone {
 		database.DB.Delete(&r)
 	}

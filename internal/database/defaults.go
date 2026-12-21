@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"wirearc/internal/logger"
 )
 
@@ -30,7 +31,9 @@ func initNonAuthConfigs(db *gorm.DB) error {
 func initBasicSettingsWithDB(db *gorm.DB) error {
 	// 生成一个随机的 32 位 Hex 字符串作为默认的订阅 Token
 	secureBytes := make([]byte, 16)
-	rand.Read(secureBytes)
+	if _, err := rand.Read(secureBytes); err != nil {
+		return fmt.Errorf("生成默认订阅 Token 失败: %w", err)
+	}
 	defaultToken := hex.EncodeToString(secureBytes)
 
 	defaultConfigs := []SysConfig{
@@ -176,7 +179,10 @@ func initProxySettingsWithDB(db *gorm.DB) error {
 
 func ensureDefaults(db *gorm.DB, defaults []SysConfig) error {
 	for _, config := range defaults {
-		if err := db.Where(SysConfig{Key: config.Key}).FirstOrCreate(&config).Error; err != nil {
+		if err := db.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "key"}},
+			DoNothing: true,
+		}).Create(&config).Error; err != nil {
 			return fmt.Errorf("初始化配置项 %s 失败: %w", config.Key, err)
 		}
 	}

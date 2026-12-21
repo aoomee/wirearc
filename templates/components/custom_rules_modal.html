@@ -952,6 +952,12 @@
             document.getElementById('cr-tab-proxy').appendChild(editor);
         }
 
+        const crEscapeHtml = (val) => String(val ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
         const proxyIcons = ['🎯', '🤖', '🍎', '📺', '🎮', '✈️', '🌍', '🏠', '💬', '🎬', '📚', '💼', '🛒', '💳', '🔒', '☁️', '⚡', '🔥', '🚀', '🐱', '🐶', '🐼', '🌐'];
 
         const directIconOptions = proxyIcons.map(ic => `<div class="cr-emoji-item" onclick="updateGroupIcon(event, 'direct', '${ic}')">${ic}</div>`).join('');
@@ -960,7 +966,7 @@
                 <div class="cr-rule-item-header" onclick="selectProxyGroup('direct')">
                     <div class="cr-group-name" id="name_disp_direct">
                         <div class="cr-group-icon-picker" id="picker_direct" onclick="toggleEmojiPicker(event, 'direct')">
-                            <span id="icon_disp_direct" style="pointer-events:none;">${directIcon}</span>
+                            <span id="icon_disp_direct" style="pointer-events:none;">${crEscapeHtml(directIcon)}</span>
                             <div class="cr-emoji-popover" id="emoji_popover_direct" onclick="event.stopPropagation()">
                                 ${directIconOptions}
                             </div>
@@ -973,29 +979,31 @@
 
         const listDiv = document.getElementById('proxyGroupList');
         listDiv.innerHTML = directHtml + proxyRules.map(rule => {
-            const currentIcon = rule.icon || '🎯';
-            const iconOptions = proxyIcons.map(ic => `<div class="cr-emoji-item" onclick="updateGroupIcon(event, '${rule.id}', '${ic}')">${ic}</div>`).join('');
+            const safeRuleId = crEscapeHtml(rule.id || '');
+            const safeRuleName = crEscapeHtml(rule.name || '');
+            const safeIcon = crEscapeHtml(rule.icon || '🎯');
+            const iconOptions = proxyIcons.map(ic => `<div class="cr-emoji-item" data-rule-id="${safeRuleId}" onclick="updateGroupIcon(event, this.dataset.ruleId, '${ic}')">${ic}</div>`).join('');
 
             return `
-            <div class="cr-rule-item ${rule.id === currentProxyId ? 'active' : ''}" id="rule_item_${rule.id}">
-                <div class="cr-rule-item-header" onclick="selectProxyGroup('${rule.id}')">
-                    <div class="cr-group-name" id="name_disp_${rule.id}">
-                        <div class="cr-group-icon-picker" onclick="toggleEmojiPicker(event, '${rule.id}')">
-                            <span id="icon_disp_${rule.id}" style="pointer-events:none;">${currentIcon}</span>
-                            <div class="cr-emoji-popover" id="emoji_popover_${rule.id}" onclick="event.stopPropagation()">
+            <div class="cr-rule-item ${rule.id === currentProxyId ? 'active' : ''}" id="rule_item_${safeRuleId}">
+                <div class="cr-rule-item-header" data-rule-id="${safeRuleId}" onclick="selectProxyGroup(this.dataset.ruleId)">
+                    <div class="cr-group-name" id="name_disp_${safeRuleId}">
+                        <div class="cr-group-icon-picker" data-rule-id="${safeRuleId}" onclick="toggleEmojiPicker(event, this.dataset.ruleId)">
+                            <span id="icon_disp_${safeRuleId}" style="pointer-events:none;">${safeIcon}</span>
+                            <div class="cr-emoji-popover" id="emoji_popover_${safeRuleId}" onclick="event.stopPropagation()">
                                 ${iconOptions}
                             </div>
                         </div>
-                        <span class="cr-group-name-text">${rule.name || '未命名'}</span>
+                        <span class="cr-group-name-text">${safeRuleName || '未命名'}</span>
                     </div>
                     
-                    <input type="text" class="cr-group-input" id="name_input_${rule.id}" value="${rule.name || ''}" 
+                    <input type="text" class="cr-group-input" id="name_input_${safeRuleId}" value="${safeRuleName}"
                            style="display:none;" onclick="event.stopPropagation()"
-                           onblur="finishRename('${rule.id}')" onkeydown="if(event.key==='Enter') this.blur()">
+                           data-rule-id="${safeRuleId}" onblur="finishRename(this.dataset.ruleId)" onkeydown="if(event.key==='Enter') this.blur()">
                     
-                    <div class="cr-item-actions" id="actions_${rule.id}">
-                        <span class="cr-rule-edit" onclick="startRename(event, '${rule.id}')" title="重命名">${editSvg}</span>
-                        <span class="cr-rule-delete" onclick="deleteProxyGroup(event, '${rule.id}')" id="del_btn_${rule.id}" title="删除">${trashSvg}</span>
+                    <div class="cr-item-actions" id="actions_${safeRuleId}">
+                        <span class="cr-rule-edit" data-rule-id="${safeRuleId}" onclick="startRename(event, this.dataset.ruleId)" title="重命名">${editSvg}</span>
+                        <span class="cr-rule-delete" data-rule-id="${safeRuleId}" onclick="deleteProxyGroup(event, this.dataset.ruleId)" id="del_btn_${safeRuleId}" title="删除">${trashSvg}</span>
                     </div>
                 </div>
             </div>
@@ -1177,10 +1185,16 @@
     function renderProxyItems() {
         const container = document.getElementById('proxyItemsContainer');
         if (!container) return;
+        const escAttr = (val) => String(val ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
         container.innerHTML = currentProxyItems.map((item, index) => `
             <div class="cr-item-row">
-                <input type="text" class="cr-item-remark" placeholder="备注" value="${item.remark}" oninput="currentProxyItems[${index}].remark = this.value; triggerAutoSave();">
-                <input type="text" class="cr-item-rule" value="${item.rule}" oninput="currentProxyItems[${index}].rule = this.value; triggerAutoSave();">
+                <input type="text" class="cr-item-remark" placeholder="备注" value="${escAttr(item.remark)}" oninput="currentProxyItems[${index}].remark = this.value; triggerAutoSave();">
+                <input type="text" class="cr-item-rule" value="${escAttr(item.rule)}" oninput="currentProxyItems[${index}].rule = this.value; triggerAutoSave();">
                 <div class="cr-item-del" onclick="deleteProxyItem(${index})" title="删除">${trashSvg}</div>
             </div>
         `).join('');

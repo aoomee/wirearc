@@ -220,7 +220,6 @@ func collectWireArcProcessStats() monitorProcessTreeStats {
 			"ppid":           ppid,
 			"name":           name,
 			"exe":            exe,
-			"cmdline":        cmdline,
 			"threads":        threads,
 			"cpu_percent":    cpuPercent,
 			"rss":            rss,

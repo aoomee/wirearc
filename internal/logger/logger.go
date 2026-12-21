@@ -89,6 +89,11 @@ func LoadPersistedLogLevel() string {
 	if err != nil {
 		return defaultLevel
 	}
+	defer func() {
+		if sqlDB, dbErr := db.DB(); dbErr == nil {
+			_ = sqlDB.Close()
+		}
+	}()
 
 	var cfg struct {
 		Value string `gorm:"column:value"`
@@ -144,7 +149,10 @@ func Init(initialLevel string) {
 	}
 	levelVar.Set(parsedLevel)
 
-	// 1. 配置文件切割
+	// 1. 配置文件切割（先以 0700 创建数据与日志目录，防止默认权限过宽）
+	_ = os.MkdirAll("data", 0700)
+	_ = os.Chmod("data", 0700)
+	_ = os.MkdirAll(filepath.Join("data", "logs"), 0700)
 	logFile := &lumberjack.Logger{
 		Filename:   filepath.Join("data", "logs", "wirearc.log"), // 日志文件的绝对或相对路径
 		MaxSize:    2,                                            // 每个日志文件保存的最大尺寸 (单位: MB)，超过该大小会自动切割
@@ -198,10 +206,10 @@ func ClearLogFiles() error {
 	}
 
 	logDir := filepath.Dir(logPath)
-	if err := os.MkdirAll(logDir, 0755); err != nil {
+	if err := os.MkdirAll(logDir, 0700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(logPath, nil, 0644); err != nil {
+	if err := os.WriteFile(logPath, nil, 0600); err != nil {
 		return err
 	}
 

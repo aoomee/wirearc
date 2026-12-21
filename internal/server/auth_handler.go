@@ -36,18 +36,20 @@ func loginHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method == http.MethodPost {
+		r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
 		username := strings.TrimSpace(r.FormValue("username"))
-		allowed, _, retryAfter := middleware.CheckLoginAttemptAllowed(clientIP)
+		allowed, _, retryAfter, releaseSlot := middleware.AcquireLoginAttemptSlot(clientIP)
 		if !allowed {
 			logger.Log.Warn("登录拦截: IP短期限流生效",
 				"ip", clientIP,
 				"path", reqPath,
 				"retry_after_sec", int(retryAfter.Seconds()),
 			)
-			go service.SendAdminLoginNotification(username, clientIP, time.Now(), false, "登录尝试次数过多（限流）")
+			// 已封禁状态下不再每次触发外网 Telegram 通知，防止被洪泛放大
 			tmpl.ExecuteTemplate(w, "login.html", map[string]string{"Error": "登录尝试次数过多，请稍后再试"})
 			return
 		}
+		defer releaseSlot()
 
 		password := r.FormValue("password")
 
@@ -60,6 +62,8 @@ func loginHandler(w http.ResponseWriter, r *http.Request) {
 			tmpl.ExecuteTemplate(w, "login.html", map[string]string{"Error": "登录暂不可用，请稍后重试或检查服务器日志"})
 			return
 		}
+		// 无论用户名是否匹配都执行一次 bcrypt 校验，消除用户名枚举时序侧信道
+		passErr := bcrypt.CompareHashAndPassword([]byte(credentials.PasswordHash), []byte(password))
 		if credentials.Username != username {
 			blocked, remaining, blockAfter := middleware.RecordLoginFailure(clientIP)
 			if blocked {
@@ -79,7 +83,7 @@ func loginHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		err = bcrypt.CompareHashAndPassword([]byte(credentials.PasswordHash), []byte(password))
+		err = passErr
 		if err != nil {
 			blocked, remaining, blockAfter := middleware.RecordLoginFailure(clientIP)
 			if blocked {
@@ -313,11 +317,21 @@ func logoutHandler(w http.ResponseWriter, r *http.Request) {
 	clientIP := r.RemoteAddr
 	reqPath := r.URL.Path
 
+	if !middleware.IsSameOriginRequest(r) {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+	if c, err := r.Cookie("wirearc_token"); err == nil && c.Value != "" {
+		middleware.RevokeToken(c.Value)
+	}
+
 	http.SetCookie(w, &http.Cookie{
 		Name:     "wirearc_token",
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   requestmeta.IsSecure(r),
+		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 		Expires:  time.Now().Add(-1 * time.Hour),
 	})
@@ -492,6 +506,8 @@ func apiChangePassword(w http.ResponseWriter, r *http.Request) {
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   requestmeta.IsSecure(r),
+		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})
 
@@ -537,6 +553,8 @@ func apiResetJWT(w http.ResponseWriter, r *http.Request) {
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   requestmeta.IsSecure(r),
+		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})
 

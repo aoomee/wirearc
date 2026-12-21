@@ -57,7 +57,7 @@ func (f *PublicForwards) Apply(ctx context.Context, raw []byte, remove bool) (St
 	}
 
 	ip, err := netip.ParseAddr(p.PeerEndpoint)
-	if err != nil || !ip.Is4() || !ip.IsGlobalUnicast() || ip.IsPrivate() || p.TargetPort < 1 || p.TargetPort > 65535 || p.EntryPort < 1 || p.EntryPort > 65535 {
+	if err != nil || !isPublicIPv4(ip) || p.TargetPort < 1 || p.TargetPort > 65535 || p.EntryPort < 1 || p.EntryPort > 65535 {
 		return Status{}, errors.New("invalid public TCP forwarding destination or port")
 	}
 	if exists && p.Revision == route.config.Revision && route.config != p {
@@ -115,4 +115,20 @@ func (f *PublicForwards) Close() {
 		_ = r.proxy.close()
 		delete(f.routes, id)
 	}
+}
+
+var (
+	cgnatPrefix     = netip.MustParsePrefix("100.64.0.0/10")
+	benchmarkPrefix = netip.MustParsePrefix("198.18.0.0/15")
+	reservedPrefix  = netip.MustParsePrefix("240.0.0.0/4")
+)
+
+func isPublicIPv4(ip netip.Addr) bool {
+	if !ip.Is4() || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		return false
+	}
+	if cgnatPrefix.Contains(ip) || benchmarkPrefix.Contains(ip) || reservedPrefix.Contains(ip) {
+		return false
+	}
+	return true
 }

@@ -726,31 +726,33 @@
             const blockClass = node.routing_type === 0 ? 'active-block' : '';
 
             const linkInfo = cnExtractLinkInfo(node.link);
-            const badgeHtml = linkInfo.proto ? `<span class="cn-proto-badge">${linkInfo.proto}</span>` : '';
+            const badgeHtml = linkInfo.proto ? `<span class="cn-proto-badge">${cnEscapeHtml(linkInfo.proto)}</span>` : '';
             const displayName = cnEscapeHtml(linkInfo.name);
+            const safeNodeId = cnEscapeHtml(node.id || '');
+            const safeTitle = cnEscapeHtml((node.name || '') + ' [' + (node.protocol || '') + ']');
 
             return `
-                <div class="cn-node-card" id="cn_row_${node.id}">
+                <div class="cn-node-card" id="cn_row_${safeNodeId}">
                     <div class="cn-node-header" onclick="cnToggleCard(this)">
                         ${cnChevronSvg}
-                        <div class="cn-link-name" id="cn_name_${node.id}" title="${(node.name || '') + ' [' + (node.protocol || '') + ']'}">
+                        <div class="cn-link-name" id="cn_name_${safeNodeId}" title="${safeTitle}">
                             ${badgeHtml}${displayName}
                         </div>
                         <div class="cn-routing-group" onclick="event.stopPropagation()">
-                            <button class="cn-routing-btn ${directClass}" id="cn_rt_direct_${node.id}"
-                                    onclick="cnSetRouting('${node.id}', 1, event)">直连</button>
-                            <button class="cn-routing-btn ${landingClass}" id="cn_rt_landing_${node.id}"
-                                    onclick="cnSetRouting('${node.id}', 2, event)">落地</button>
-                            <button class="cn-routing-btn ${blockClass}" id="cn_rt_block_${node.id}"
-                                    onclick="cnSetRouting('${node.id}', 0, event)">屏蔽</button>
+                            <button class="cn-routing-btn ${directClass}" id="cn_rt_direct_${safeNodeId}"
+                                    data-node-id="${safeNodeId}" onclick="cnSetRouting(this.dataset.nodeId, 1, event)">直连</button>
+                            <button class="cn-routing-btn ${landingClass}" id="cn_rt_landing_${safeNodeId}"
+                                    data-node-id="${safeNodeId}" onclick="cnSetRouting(this.dataset.nodeId, 2, event)">落地</button>
+                            <button class="cn-routing-btn ${blockClass}" id="cn_rt_block_${safeNodeId}"
+                                    data-node-id="${safeNodeId}" onclick="cnSetRouting(this.dataset.nodeId, 0, event)">屏蔽</button>
                         </div>
-                        <div class="cn-item-del" onclick="event.stopPropagation(); cnDeleteNode('${node.id}')" title="删除">${cnTrashSvg}</div>
+                        <div class="cn-item-del" data-node-id="${safeNodeId}" onclick="event.stopPropagation(); cnDeleteNode(this.dataset.nodeId)" title="删除">${cnTrashSvg}</div>
                     </div>
                     <div class="cn-node-body">
                         <div class="cn-body-label">协议链接</div>
-                        <textarea class="cn-link-textarea" id="cn_link_${node.id}"
-                                  oninput="cnAutoResizeTextarea(this); cnTriggerAutoSave('${node.id}')"
-                                  onclick="event.stopPropagation()">${(node.link || '').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</textarea>
+                        <textarea class="cn-link-textarea" id="cn_link_${safeNodeId}"
+                                  data-node-id="${safeNodeId}" oninput="cnAutoResizeTextarea(this); cnTriggerAutoSave(this.dataset.nodeId)"
+                                  onclick="event.stopPropagation()">${cnEscapeHtml(node.link || '')}</textarea>
                     </div>
                 </div>
             `;
@@ -762,10 +764,11 @@
     // --- 保存指示器 ---
     function cnShowIndicator(text, isError) {
         const indicator = document.getElementById('cnSaveIndicator');
+        const safeText = cnEscapeHtml(text || '');
         if (isError) {
-            indicator.innerHTML = `<span style="color:#ff3b30;">❌ ${text}</span>`;
+            indicator.innerHTML = `<span style="color:#ff3b30;">❌ ${safeText}</span>`;
         } else {
-            indicator.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"></path></svg> ${text}`;
+            indicator.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"></path></svg> ${safeText}`;
         }
         indicator.style.opacity = '1';
         setTimeout(() => { indicator.style.opacity = '0'; }, 2000);

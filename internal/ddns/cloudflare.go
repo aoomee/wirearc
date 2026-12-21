@@ -110,7 +110,8 @@ func (p *cloudflareProvider) UpsertRecord(ctx context.Context, rec RecordConfig,
 		TTL     int    `json:"ttl"`
 		Proxied bool   `json:"proxied"`
 	}
-	listURL := fmt.Sprintf("%s/zones/%s/dns_records?type=%s&name=%s", p.baseURL(), zoneID, rec.Type, url.QueryEscape(rec.Domain))
+	escapedZoneID := url.PathEscape(zoneID)
+	listURL := fmt.Sprintf("%s/zones/%s/dns_records?type=%s&name=%s", p.baseURL(), escapedZoneID, url.QueryEscape(rec.Type), url.QueryEscape(rec.Domain))
 	if err := p.doJSON(ctx, http.MethodGet, listURL, nil, &existing); err != nil {
 		return err
 	}
@@ -124,13 +125,13 @@ func (p *cloudflareProvider) UpsertRecord(ctx context.Context, rec RecordConfig,
 	}
 
 	if len(existing) == 0 {
-		createURL := fmt.Sprintf("%s/zones/%s/dns_records", p.baseURL(), zoneID)
+		createURL := fmt.Sprintf("%s/zones/%s/dns_records", p.baseURL(), escapedZoneID)
 		return p.doJSON(ctx, http.MethodPost, createURL, payload, nil)
 	}
 
 	primary := existing[0]
 	if primary.Content != ip || primary.TTL != rec.TTL || primary.Proxied {
-		updateURL := fmt.Sprintf("%s/zones/%s/dns_records/%s", p.baseURL(), zoneID, primary.ID)
+		updateURL := fmt.Sprintf("%s/zones/%s/dns_records/%s", p.baseURL(), escapedZoneID, url.PathEscape(primary.ID))
 		if err := p.doJSON(ctx, http.MethodPut, updateURL, payload, nil); err != nil {
 			return err
 		}
@@ -140,7 +141,7 @@ func (p *cloudflareProvider) UpsertRecord(ctx context.Context, rec RecordConfig,
 		if existing[i].ID == "" {
 			continue
 		}
-		delURL := fmt.Sprintf("%s/zones/%s/dns_records/%s", p.baseURL(), zoneID, existing[i].ID)
+		delURL := fmt.Sprintf("%s/zones/%s/dns_records/%s", p.baseURL(), escapedZoneID, url.PathEscape(existing[i].ID))
 		if err := p.doJSON(ctx, http.MethodDelete, delURL, nil, nil); err != nil {
 			return errors.Join(errors.New("清理多余旧 DNS 记录失败"), err)
 		}

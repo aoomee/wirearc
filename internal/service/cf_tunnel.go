@@ -357,14 +357,14 @@ func TestCFCredentials() (string, error) {
 
 	// 2. 验证 Account ID
 	_, err = cfAPIRequest("GET",
-		fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s", accountID), nil)
+		fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s", url.PathEscape(accountID)), nil)
 	if err != nil {
 		return "", fmt.Errorf("Account ID 验证失败: %w", err)
 	}
 
 	// 3. 验证 Zone
 	zoneResult, err := cfAPIRequest("GET",
-		fmt.Sprintf("https://api.cloudflare.com/client/v4/zones?name=%s", domain), nil)
+		fmt.Sprintf("https://api.cloudflare.com/client/v4/zones?name=%s", url.QueryEscape(domain)), nil)
 	if err != nil {
 		return "", fmt.Errorf("Zone 验证失败: %w", err)
 	}
@@ -476,7 +476,20 @@ func DownloadCloudflared(progressFn func(downloaded, total int64, percent int)) 
 
 	logger.Log.Info("开始下载 cloudflared", "url", downloadURL)
 
-	resp, err := http.Get(downloadURL)
+	const maxCloudflaredBytes = 128 << 20
+	client := &http.Client{
+		Timeout: 3 * time.Minute,
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("重定向次数过多")
+			}
+			if len(via) > 0 && via[0].URL.Scheme == "https" && next.URL.Scheme != "https" {
+				return fmt.Errorf("拒绝 HTTPS 降级重定向")
+			}
+			return nil
+		},
+	}
+	resp, err := client.Get(downloadURL)
 	if err != nil {
 		return fmt.Errorf("下载请求失败: %w", err)
 	}
@@ -484,6 +497,9 @@ func DownloadCloudflared(progressFn func(downloaded, total int64, percent int)) 
 
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("下载失败，HTTP 状态码: %d", resp.StatusCode)
+	}
+	if resp.ContentLength > maxCloudflaredBytes {
+		return fmt.Errorf("下载文件体积超过限制 (%d bytes)", maxCloudflaredBytes)
 	}
 
 	destPath := cfTunnelBinaryPath()
@@ -503,15 +519,21 @@ func DownloadCloudflared(progressFn func(downloaded, total int64, percent int)) 
 	buf := make([]byte, 32*1024)
 	lastReportTime := time.Now()
 
+	limitedBody := io.LimitReader(resp.Body, maxCloudflaredBytes+1)
 	for {
-		n, readErr := resp.Body.Read(buf)
+		n, readErr := limitedBody.Read(buf)
 		if n > 0 {
+			downloaded += int64(n)
+			if downloaded > maxCloudflaredBytes {
+				outFile.Close()
+				os.Remove(tmpPath)
+				return fmt.Errorf("下载文件体积超过限制 (%d bytes)", maxCloudflaredBytes)
+			}
 			if _, writeErr := outFile.Write(buf[:n]); writeErr != nil {
 				outFile.Close()
 				os.Remove(tmpPath)
 				return fmt.Errorf("写入文件失败: %w", writeErr)
 			}
-			downloaded += int64(n)
 
 			// 限制回调频率（最多每 200ms 一次）
 			if progressFn != nil && time.Since(lastReportTime) > 200*time.Millisecond {
@@ -581,7 +603,7 @@ func CreateCFTunnel() (string, error) {
 	}
 	// [FIX-03] 先查询是否已存在同名 Tunnel
 	listURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel?name=%s&is_deleted=false",
-		accountID, url.QueryEscape(tunnelName))
+		url.PathEscape(accountID), url.QueryEscape(tunnelName))
 	listResult, err := cfAPIRequest("GET", listURL, nil)
 	if err != nil {
 		return "", fmt.Errorf("查询已有 Tunnel 失败: %w", err)
@@ -617,7 +639,7 @@ func CreateCFTunnel() (string, error) {
 		if boundID != "" {
 			return "", fmt.Errorf("无法确认原面板 Tunnel，已取消重复创建")
 		}
-		endpoint := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel", accountID)
+		endpoint := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel", url.PathEscape(accountID))
 		result, err := cfAPIRequest("POST", endpoint, map[string]interface{}{"name": tunnelName, "config_src": "cloudflare", "tunnel_secret": generateTunnelSecret()})
 		if err != nil {
 			return "", fmt.Errorf("创建 Tunnel 失败: %w", err)
@@ -735,7 +757,7 @@ func sanitizeNodeTunnelName(name string) string {
 // fetchTunnelTokenString 从 CF API 获取指定 Tunnel 的运行 Token（不保存到全局配置）
 func fetchTunnelTokenString(accountID, tunnelID string) (string, error) {
 	tokenURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel/%s/token",
-		accountID, tunnelID)
+		url.PathEscape(accountID), url.PathEscape(tunnelID))
 	tokenResult, err := cfAPIRequest("GET", tokenURL, nil)
 	if err != nil {
 		return "", fmt.Errorf("请求 Tunnel Token 失败: %w", err)
@@ -761,7 +783,7 @@ func CreateNodeDedicatedTunnel(nodeName string) (tunnelID, token, tunnelName str
 	tunnelName = sanitizeNodeTunnelName(nodeName)
 
 	// 创建新 Tunnel
-	createURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel", accountID)
+	createURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel", url.PathEscape(accountID))
 	createBody := map[string]interface{}{
 		"name":          tunnelName,
 		"config_src":    "cloudflare",
@@ -786,9 +808,9 @@ func CreateNodeDedicatedTunnel(nodeName string) (tunnelID, token, tunnelName str
 	token, err = fetchTunnelTokenString(accountID, tunnelID)
 	if err != nil {
 		// 创建成功但获取 Token 失败，清理已创建的 Tunnel
-		cleanURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel/%s/connections", accountID, tunnelID)
+		cleanURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel/%s/connections", url.PathEscape(accountID), url.PathEscape(tunnelID))
 		_, _ = cfAPIRequest("DELETE", cleanURL, nil)
-		delURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel/%s", accountID, tunnelID)
+		delURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel/%s", url.PathEscape(accountID), url.PathEscape(tunnelID))
 		_, _ = cfAPIRequest("DELETE", delURL, nil)
 		return "", "", "", fmt.Errorf("获取节点 Tunnel Token 失败: %w", err)
 	}
@@ -1269,10 +1291,10 @@ func StartCFTunnel() error {
 		if err := ConfigureTunnelRemoteIngress(); err != nil {
 			logger.Log.Warn("配置远程 Ingress 规则失败（将尝试继续启动）", "error", err)
 		}
-		// Token 模式: cloudflared tunnel run --token <TOKEN>
+		// Token 模式: 通过环境变量 TUNNEL_TOKEN 传入，避免 secret 暴露于进程 cmdline 及 /api/system-monitor
 		logger.Log.Info("使用 Token 模式启动 cloudflared")
-		cmd = exec.Command(binPath, "tunnel", "--no-autoupdate", "--loglevel", "info",
-			"run", "--token", tunnelToken)
+		cmd = exec.Command(binPath, "tunnel", "--no-autoupdate", "--loglevel", "info", "run")
+		cmd.Env = append(os.Environ(), "TUNNEL_TOKEN="+tunnelToken)
 	} else {
 		// 回退: Config 文件模式
 		configPath := cfTunnelConfigYml
@@ -1374,8 +1396,8 @@ func StartCFTunnel() error {
 				}
 
 				if tunnelToken != "" {
-					cmd = exec.Command(binPath, "tunnel", "--no-autoupdate", "--loglevel", "info",
-						"run", "--token", tunnelToken)
+					cmd = exec.Command(binPath, "tunnel", "--no-autoupdate", "--loglevel", "info", "run")
+					cmd.Env = append(os.Environ(), "TUNNEL_TOKEN="+tunnelToken)
 				} else {
 					cmd = exec.Command(binPath, "tunnel", "--config", cfTunnelConfigYml, "--loglevel", "info", "run")
 				}

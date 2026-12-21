@@ -257,6 +257,8 @@ func normalizeSettingValue(key, value string) (string, error) {
 		return strconv.Itoa(n), nil
 	}
 	switch key {
+	case "panel_url":
+		return validateSafePanelURL(value)
 	case "sys_log_level":
 		v := strings.ToLower(strings.TrimSpace(value))
 		if v == "" {

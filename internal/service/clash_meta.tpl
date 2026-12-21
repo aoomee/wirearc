@@ -28,8 +28,8 @@ proxy-providers:
 {{range .ForwardGroups}}
   forward-{{.Key}}:
     type: http
-    url: "{{$.BaseURL}}/sub/forwards?group={{.Key}}&token={{$.Token}}"
-    path: ./proxy_providers/forward-{{.Key}}.yaml
+    url: {{yamlq (printf "%s/sub/forwards?group=%s&token=%s" $.BaseURL .Key $.Token)}}
+    path: ./proxy_providers/forward-{{safePath .Key}}.yaml
     interval: 60
     health-check:
       enable: true
@@ -40,7 +40,7 @@ proxy-providers:
   中转机场:
     type: http
     interval: {{.ProxiesInterval}}
-    url: "{{.RelaySubURL}}"
+    url: {{yamlq .RelaySubURL}}
     path: ./proxy_providers/clash-node.yaml
     health-check:
       enable: true
@@ -49,7 +49,7 @@ proxy-providers:
   落地机场:
     type: http
     interval: {{.ProxiesInterval}}
-    url: "{{.ExitSubURL}}"
+    url: {{yamlq .ExitSubURL}}
     path: ./proxy_providers/exit.yaml
     health-check:
       enable: true
@@ -175,8 +175,8 @@ proxy-groups:
 
 {{range .ActiveModules}}
   {{if ne .Type "reject"}}
-  - name: {{.Name}}
-    {{if .Icon}}icon: "{{.Icon}}"{{end}}
+  - name: {{yamlq .Name}}
+    {{if .Icon}}icon: {{yamlq .Icon}}{{end}}
     <<: *proxy_groups
   {{end}}
 {{end}}
@@ -190,8 +190,8 @@ proxy-groups:
     <<: *proxy_groups
 
 {{range .CustomProxies}}
-  - name: {{.Name}}
-    icon: "{{if .Icon}}{{.Icon}}{{else}}https://cdn.jsdelivr.net/gh/GitMetaio/Surfing@rm/Home/icon/User.svg{{end}}"
+  - name: {{yamlq .Name}}
+    icon: {{if .Icon}}{{yamlq .Icon}}{{else}}"https://cdn.jsdelivr.net/gh/GitMetaio/Surfing@rm/Home/icon/User.svg"{{end}}
     <<: *proxy_groups
 {{end}}
 
@@ -211,15 +211,15 @@ rule-providers:
   我的直连规则:
     <<: *Classical
     interval: {{.RulesInterval}}
-    url: "{{.BaseURL}}/sub/rules/direct?token={{.Token}}"
+    url: {{yamlq (printf "%s/sub/rules/direct?token=%s" .BaseURL .Token)}}
     path: ./rules/direct.list
 
 {{range .CustomProxies}}
-  {{.Name}}_自定义分流:
+  {{yamlq (printf "%s_自定义分流" .Name)}}:
     <<: *Classical
     interval: {{$.RulesInterval}}
-    url: "{{$.BaseURL}}/sub/rules/proxy/{{.ID}}?token={{$.Token}}"
-    path: ./rules/{{.Name}}_Custom.list
+    url: {{yamlq (printf "%s/sub/rules/proxy/%s?token=%s" $.BaseURL .ID $.Token)}}
+    path: ./rules/{{safePath .Name}}_Custom.list
 {{end}}
 
   WebRTC_端/域:
@@ -247,23 +247,23 @@ rule-providers:
 
 {{range .ActiveModules}}
   {{if .DomainURL}}
-  {{.Name}}_域:
+  {{yamlq (printf "%s_域" .Name)}}:
     <<: *Domain
-    path: ./rules/{{.Name}}_Domain.mrs
-    url: "{{.DomainURL}}"
+    path: ./rules/{{safePath .Name}}_Domain.mrs
+    url: {{yamlq .DomainURL}}
   {{end}}
   {{if .IPURL}}
-  {{.Name}}_IP:
+  {{yamlq (printf "%s_IP" .Name)}}:
     <<: *IPCIDR
-    path: ./rules/{{.Name}}_IP.mrs
-    url: "{{.IPURL}}"
+    path: ./rules/{{safePath .Name}}_IP.mrs
+    url: {{yamlq .IPURL}}
   {{end}}
   {{if .URL}}
-  {{.Name}}_用户自定义:
+  {{yamlq (printf "%s_用户自定义" .Name)}}:
     <<: *Classical
     interval: {{$.RulesInterval}}
-    path: ./rules/{{.Name}}_User_Custom.yaml
-    url: "{{.URL}}"
+    path: ./rules/{{safePath .Name}}_User_Custom.yaml
+    url: {{yamlq .URL}}
   {{end}}
 {{end}}
 
@@ -275,39 +275,39 @@ rules:
   {{if eq .Type "reject"}}
   {{$target := "⛔️ 拒绝连接"}}
   {{range .ExtraRules}}
-  - {{.}},{{$target}}
+  - {{yamlq (printf "%s,%s" (cleanRule .) $target)}}
   {{end}}
   {{if .DomainURL}}
-  - RULE-SET,{{.Name}}_域,{{$target}}
+  - {{yamlq (printf "RULE-SET,%s_域,%s" (cleanRule .Name) $target)}}
   {{end}}
   {{if .IPURL}}
-  - RULE-SET,{{.Name}}_IP,{{$target}}
+  - {{yamlq (printf "RULE-SET,%s_IP,%s" (cleanRule .Name) $target)}}
   {{end}}
   {{if .URL}}
-  - RULE-SET,{{.Name}}_用户自定义,{{$target}}
+  - {{yamlq (printf "RULE-SET,%s_用户自定义,%s" (cleanRule .Name) $target)}}
   {{end}}
   {{end}}
 {{end}}
 {{range .CustomProxies}}
-  - RULE-SET,{{.Name}}_自定义分流,{{.Name}}
+  - {{yamlq (printf "RULE-SET,%s_自定义分流,%s" (cleanRule .Name) (cleanRule .Name))}}
 {{end}}
   - DST-PORT,53,🌐 DNS_Hijack
   - DST-PORT,853,DNS连接
 
 {{range .ActiveModules}}
   {{if ne .Type "reject"}}
-  {{$target := .Name}}
+  {{$target := cleanRule .Name}}
   {{range .ExtraRules}}
-  - {{.}},{{$target}}
+  - {{yamlq (printf "%s,%s" (cleanRule .) $target)}}
   {{end}}
   {{if .DomainURL}}
-  - RULE-SET,{{.Name}}_域,{{$target}}
+  - {{yamlq (printf "RULE-SET,%s_域,%s" $target $target)}}
   {{end}}
   {{if .IPURL}}
-  - RULE-SET,{{.Name}}_IP,{{$target}}
+  - {{yamlq (printf "RULE-SET,%s_IP,%s" $target $target)}}
   {{end}}
   {{if .URL}}
-  - RULE-SET,{{.Name}}_用户自定义,{{$target}}
+  - {{yamlq (printf "RULE-SET,%s_用户自定义,%s" $target $target)}}
   {{end}}
   {{end}}
 {{end}}

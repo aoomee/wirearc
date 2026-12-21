@@ -157,6 +157,11 @@ func DeleteNodeWithTrafficHistory(nodeUUID string) error {
 		if remaining != 0 {
 			return gorm.ErrInvalidData
 		}
+		if tx.Migrator().HasTable(&database.AgentIdentity{}) {
+			if err := tx.Where("node_uuid = ?", nodeUUID).Delete(&database.AgentIdentity{}).Error; err != nil {
+				return err
+			}
+		}
 		return requireSingleWrite(tx.Where("uuid = ?", nodeUUID).Delete(&database.NodePool{}))
 	})
 }

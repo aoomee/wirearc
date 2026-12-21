@@ -4758,7 +4758,7 @@
         } else if (historyCount === 0) {
             recordsBadgeHtml = `<span id="records_badge_${uuid}" class="sys-offline-records-badge zero" title="无历史流量记录">0</span>`;
         } else {
-            recordsBadgeHtml = `<span id="records_badge_${uuid}" class="sys-offline-records-badge" title="点击清除历史流量记录" onclick="confirmClearTrafficHistory('${uuid}', '${name}', ${historyCount})">${historyCount}</span>`;
+            recordsBadgeHtml = `<span id="records_badge_${uuid}" class="sys-offline-records-badge" title="点击清除历史流量记录" data-node-uuid="${uuid}" data-node-name="${name}" data-history-count="${historyCount}" onclick="confirmClearTrafficHistory(this.dataset.nodeUuid, this.dataset.nodeName, Number(this.dataset.historyCount))">${historyCount}</span>`;
         }
 
         return `

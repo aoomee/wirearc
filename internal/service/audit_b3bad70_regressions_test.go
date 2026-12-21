@@ -128,6 +128,9 @@ proxies:
 	}
 
 	// 1. Upstream HTTP 503 must fail and keep both old nodes intact.
+	prevBlock := airportBlockPrivateIPs
+	airportBlockPrivateIPs = false
+	t.Cleanup(func() { airportBlockPrivateIPs = prevBlock })
 	if err := SyncAirportSubscription(sub.ID); err == nil {
 		t.Fatal("expected HTTP 503 sync to return error")
 	}
@@ -325,6 +328,9 @@ func TestResolveTrafficResetAtOnRuleChange_MonthEndBoundaries(t *testing.T) {
 // Audit b3bad70 #4: Concurrent delete or URL edit during an in-flight subscription sync must
 // prevent stale writes and leave zero orphaned airport_nodes.
 func TestAirportSyncConcurrentDeleteAndURLEditLeaveNoOrphans(t *testing.T) {
+	prevBlock := airportBlockPrivateIPs
+	airportBlockPrivateIPs = false
+	t.Cleanup(func() { airportBlockPrivateIPs = prevBlock })
 	db := openAuditSQLite(t)
 
 	makeYAML := func(nodeName string) string {

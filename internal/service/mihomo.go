@@ -367,6 +367,15 @@ func switchBatchProxy(client *http.Client, apiPort int, proxyName string) error 
 	return nil
 }
 
+func sendSpeedResult(ctx context.Context, ch chan<- SpeedTestResult, res SpeedTestResult) bool {
+	select {
+	case ch <- res:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 // RunBatchTestWithMode 流水线逐个启动核心并进行测速 (支持按请求指定模式)
 func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []database.AirportNode, resultChan chan<- SpeedTestResult, mode string) {
 	defer close(resultChan) // 退出时自动关闭通道，前端 SSE 连接结束
@@ -389,7 +398,9 @@ func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []databa
 	yamlPath, apiPort, mixedPort, accepted, err := s.GenerateTestConfig(configNodes)
 	if err != nil {
 		for _, t := range batchTargets {
-			resultChan <- SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: "配置残缺"}
+			if !sendSpeedResult(ctx, resultChan, SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: "配置残缺"}) {
+				return
+			}
 		}
 		return
 	}
@@ -398,7 +409,9 @@ func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []databa
 	testable := make([]batchTestTarget, 0, len(batchTargets))
 	for _, t := range batchTargets {
 		if _, ok := accepted[t.ProxyName]; !ok {
-			resultChan <- SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: "配置残缺"}
+			if !sendSpeedResult(ctx, resultChan, SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: "配置残缺"}) {
+				return
+			}
 			continue
 		}
 		testable = append(testable, t)
@@ -414,23 +427,30 @@ func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []databa
 
 	if err := cmd.Start(); err != nil {
 		for _, t := range testable {
-			resultChan <- SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: "引擎拉起失败"}
+			if !sendSpeedResult(ctx, resultChan, SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: "引擎拉起失败"}) {
+				return
+			}
 		}
 		return
 	}
-	defer func() {
-		if cmd.Process != nil {
-			cmd.Process.Kill()
-		}
-	}()
-
 	processExit := make(chan error, 1)
 	go func() { processExit <- cmd.Wait() }()
+	defer func() {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		select {
+		case <-processExit:
+		case <-time.After(3 * time.Second):
+		}
+	}()
 
 	client := &http.Client{Timeout: 2 * time.Second}
 	ready := false
 	for i := 0; i < 75; i++ {
 		select {
+		case <-ctx.Done():
+			return
 		case <-processExit:
 			errMsg := "引擎异常"
 			if strings.Contains(outBuf.String(), "Parse config error") || strings.Contains(outBuf.String(), "unmarshal errors") {
@@ -438,7 +458,9 @@ func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []databa
 			}
 			logger.Log.Warn("批量引擎拦截", "error", outBuf.String())
 			for _, t := range testable {
-				resultChan <- SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: errMsg}
+				if !sendSpeedResult(ctx, resultChan, SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: errMsg}) {
+					return
+				}
 			}
 			return
 		default:
@@ -458,7 +480,9 @@ func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []databa
 
 	if !ready {
 		for _, t := range testable {
-			resultChan <- SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: "启动超时"}
+			if !sendSpeedResult(ctx, resultChan, SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: "启动超时"}) {
+				return
+			}
 		}
 		return
 	}
@@ -492,7 +516,9 @@ func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []databa
 		}
 
 		if err := switchBatchProxy(client, apiPort, t.ProxyName); err != nil {
-			resultChan <- SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: "切换失败"}
+			if !sendSpeedResult(ctx, resultChan, SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: "切换失败"}) {
+				return
+			}
 			continue
 		}
 
@@ -545,11 +571,17 @@ func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []databa
 
 		if pingSuccess > 0 {
 			avgPing := totalPing / pingSuccess
-			resultChan <- SpeedTestResult{NodeID: t.NodeID, Type: "ping", Text: fmt.Sprintf("%d ms", avgPing)}
+			if !sendSpeedResult(ctx, resultChan, SpeedTestResult{NodeID: t.NodeID, Type: "ping", Text: fmt.Sprintf("%d ms", avgPing)}) {
+				return
+			}
 		} else if tcpSuccess > 0 {
-			resultChan <- SpeedTestResult{NodeID: t.NodeID, Type: "ping", Text: fmt.Sprintf("TCP %dms", avgTCPDelay)}
+			if !sendSpeedResult(ctx, resultChan, SpeedTestResult{NodeID: t.NodeID, Type: "ping", Text: fmt.Sprintf("TCP %dms", avgTCPDelay)}) {
+				return
+			}
 		} else {
-			resultChan <- SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: "无效节点"}
+			if !sendSpeedResult(ctx, resultChan, SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: "无效节点"}) {
+				return
+			}
 			continue
 		}
 
@@ -559,9 +591,13 @@ func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []databa
 
 		if testMode == "all" {
 			if tcpSuccess > 0 {
-				resultChan <- SpeedTestResult{NodeID: t.NodeID, Type: "tcp", Text: fmt.Sprintf("%d ms", avgTCPDelay)}
+				if !sendSpeedResult(ctx, resultChan, SpeedTestResult{NodeID: t.NodeID, Type: "tcp", Text: fmt.Sprintf("%d ms", avgTCPDelay)}) {
+					return
+				}
 			} else {
-				resultChan <- SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: "TCP异常"}
+				if !sendSpeedResult(ctx, resultChan, SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: "TCP异常"}) {
+					return
+				}
 				continue
 			}
 		}
@@ -657,11 +693,17 @@ func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []databa
 
 		if speedSuccess {
 			finalSpeedMbps := finalSpeedMBps * 8
-			resultChan <- SpeedTestResult{NodeID: t.NodeID, Type: "speed", Text: fmt.Sprintf("%.2f MBps", finalSpeedMbps)}
+			if !sendSpeedResult(ctx, resultChan, SpeedTestResult{NodeID: t.NodeID, Type: "speed", Text: fmt.Sprintf("%.2f Mbps", finalSpeedMbps)}) {
+				return
+			}
 		} else if interceptCode > 0 {
-			resultChan <- SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: fmt.Sprintf("节点拦截(%d)", interceptCode)}
+			if !sendSpeedResult(ctx, resultChan, SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: fmt.Sprintf("节点拦截(%d)", interceptCode)}) {
+				return
+			}
 		} else {
-			resultChan <- SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: "测速超时"}
+			if !sendSpeedResult(ctx, resultChan, SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: "测速超时"}) {
+				return
+			}
 		}
 
 		time.Sleep(300 * time.Millisecond)

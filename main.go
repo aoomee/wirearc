@@ -35,6 +35,12 @@ func main() {
 	// 2.初始化数据库
 	database.InitDB()
 
+	// 数据库就绪后从当前数据库引擎（SQLite 或 PostgreSQL）同步持久化日志等级
+	var logLevelCfg database.SysConfig
+	if err := database.DB.Select("value").Where("key = ?", "sys_log_level").First(&logLevelCfg).Error; err == nil && logLevelCfg.Value != "" {
+		logger.SetLevel(logLevelCfg.Value)
+	}
+
 	wgCtx, stopWGPairs := context.WithCancel(context.Background())
 	wgDone := make(chan struct{})
 	go func() {
@@ -93,6 +99,11 @@ func main() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		server.GracefulShutdown(ctx)
+
+		// 步骤 4: 优雅关闭数据库连接（触发 SQLite WAL checkpoint）
+		if err := database.CloseDB(); err != nil {
+			logger.Log.Warn("关闭数据库连接失败", "error", err)
+		}
 
 		logger.Log.Info("WireArc Core 退出", "exit_code", exitCode)
 		os.Exit(exitCode)

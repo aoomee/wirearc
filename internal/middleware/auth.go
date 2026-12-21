@@ -1,8 +1,11 @@
 package middleware
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,10 +22,13 @@ const (
 	defaultLoginRetryWindowSec = 600
 	defaultMaxLoginRetries     = 5
 	defaultLoginBlockTTLSec    = 900
+	maxTrackedLoginIPs         = 4096
+	maxRevokedTokens           = 4096
 )
 
 type ipLoginAttemptState struct {
 	FailedCount  int
+	InFlight     int
 	WindowStart  time.Time
 	BlockedUntil time.Time
 	LastSeen     time.Time
@@ -34,7 +40,104 @@ var (
 	loginRetryWindow  = time.Duration(defaultLoginRetryWindowSec) * time.Second
 	maxLoginRetries   = defaultMaxLoginRetries
 	loginBlockTTL     = time.Duration(defaultLoginBlockTTLSec) * time.Second
+
+	revokedTokensMu sync.RWMutex
+	revokedTokens   = make(map[string]time.Time)
 )
+
+func tokenDigest(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// RevokeToken records a logged-out JWT digest so it cannot be reused server-side
+// (including when auth_cookie_ttl_mode is "never").
+func RevokeToken(token string) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return
+	}
+	now := time.Now()
+	digest := tokenDigest(token)
+	revokedTokensMu.Lock()
+	defer revokedTokensMu.Unlock()
+	if len(revokedTokens) >= maxRevokedTokens {
+		// Evict oldest revoked entry to bound memory.
+		var oldestKey string
+		var oldestAt time.Time
+		for k, ts := range revokedTokens {
+			if oldestKey == "" || ts.Before(oldestAt) {
+				oldestKey = k
+				oldestAt = ts
+			}
+		}
+		if oldestKey != "" {
+			delete(revokedTokens, oldestKey)
+		}
+	}
+	revokedTokens[digest] = now
+}
+
+// IsTokenRevoked reports whether a token has been revoked via logout.
+func IsTokenRevoked(token string) bool {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return false
+	}
+	digest := tokenDigest(token)
+	revokedTokensMu.RLock()
+	_, ok := revokedTokens[digest]
+	revokedTokensMu.RUnlock()
+	return ok
+}
+
+// AcquireLoginAttemptSlot atomically checks the rate limit and reserves an
+// in-flight slot for this IP before running bcrypt, preventing concurrent TOCTOU bypasses.
+func AcquireLoginAttemptSlot(ip string) (allowed bool, remaining int, retryAfter time.Duration, release func()) {
+	now := time.Now()
+	loginAttemptMu.Lock()
+	defer loginAttemptMu.Unlock()
+
+	cleanupExpiredLoginAttemptsLocked(now)
+
+	state, ok := ipLoginAttemptMap[ip]
+	if !ok {
+		evictOldestLoginAttemptLocked()
+		state = &ipLoginAttemptState{
+			WindowStart: now,
+			LastSeen:    now,
+		}
+		ipLoginAttemptMap[ip] = state
+	}
+	state.LastSeen = now
+
+	if state.BlockedUntil.After(now) {
+		return false, 0, state.BlockedUntil.Sub(now), func() {}
+	}
+	if now.Sub(state.WindowStart) >= loginRetryWindow {
+		state.FailedCount = 0
+		state.WindowStart = now
+	}
+	if state.FailedCount+state.InFlight >= maxLoginRetries {
+		return false, 0, loginRetryWindow, func() {}
+	}
+	state.InFlight++
+	remaining = maxLoginRetries - state.FailedCount - state.InFlight
+	if remaining < 0 {
+		remaining = 0
+	}
+	var once sync.Once
+	release = func() {
+		once.Do(func() {
+			loginAttemptMu.Lock()
+			if st, exists := ipLoginAttemptMap[ip]; exists && st.InFlight > 0 {
+				st.InFlight--
+			}
+			loginAttemptMu.Unlock()
+		})
+	}
+	return true, remaining, 0, release
+}
 
 func sanitizeLoginLimitConfig(retryWindowSec, maxRetries, blockTTLSec int) (int, int, int) {
 	if retryWindowSec < 30 {
@@ -168,6 +271,7 @@ func RecordLoginFailure(ip string) (bool, int, time.Duration) {
 
 	state, ok := ipLoginAttemptMap[ip]
 	if !ok {
+		evictOldestLoginAttemptLocked()
 		state = &ipLoginAttemptState{
 			WindowStart: now,
 			LastSeen:    now,
@@ -211,7 +315,7 @@ func cleanupExpiredLoginAttemptsLocked(now time.Time) {
 			continue
 		}
 
-		if state.BlockedUntil.After(now) {
+		if state.BlockedUntil.After(now) || state.InFlight > 0 {
 			continue
 		}
 
@@ -219,6 +323,52 @@ func cleanupExpiredLoginAttemptsLocked(now time.Time) {
 			delete(ipLoginAttemptMap, ip)
 		}
 	}
+}
+
+func evictOldestLoginAttemptLocked() {
+	if len(ipLoginAttemptMap) < maxTrackedLoginIPs {
+		return
+	}
+	var oldestIP string
+	var oldestSeen time.Time
+	for ip, st := range ipLoginAttemptMap {
+		if st == nil || st.InFlight > 0 {
+			continue
+		}
+		if oldestIP == "" || st.LastSeen.Before(oldestSeen) {
+			oldestIP = ip
+			oldestSeen = st.LastSeen
+		}
+	}
+	if oldestIP != "" {
+		delete(ipLoginAttemptMap, oldestIP)
+	}
+}
+
+// IsSameOriginRequest validates browser fetch metadata and Origin/Referer headers
+// to block cross-site and sibling-subdomain CSRF on authenticated endpoints.
+func IsSameOriginRequest(r *http.Request) bool {
+	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" {
+		if sfs != "same-origin" && sfs != "none" {
+			return false
+		}
+	}
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
+			return false
+		}
+		return true
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		if referer := strings.TrimSpace(r.Header.Get("Referer")); referer != "" {
+			u, err := url.Parse(referer)
+			if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func compactUserAgent(ua string) string {
@@ -279,8 +429,21 @@ func Auth(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
-		// 3. 解析并校验 JWT
+		// 3. 解析并校验 JWT（同时校验服务端登出吊销表）
 		tokenString := cookie.Value
+		if IsTokenRevoked(tokenString) {
+			http.SetCookie(w, &http.Cookie{
+				Name:     "wirearc_token",
+				Value:    "",
+				Path:     "/",
+				MaxAge:   -1,
+				HttpOnly: true,
+				Secure:   requestmeta.IsSecure(r),
+				SameSite: http.SameSiteLaxMode,
+			})
+			http.Redirect(w, r, "/login", http.StatusFound)
+			return
+		}
 		token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
 
 			if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
@@ -311,12 +474,29 @@ func Auth(next http.HandlerFunc) http.HandlerFunc {
 				Path:     "/",
 				MaxAge:   -1,
 				HttpOnly: true,
+				Secure:   requestmeta.IsSecure(r),
+				SameSite: http.SameSiteLaxMode,
 			})
 			http.Redirect(w, r, "/login", http.StatusFound)
 			return
 		}
 
-		// 4. Token 校验通过，放行请求。
+		// 4. CSRF 校验：对所有非 GET/HEAD 写请求及所有 /api/* 请求校验同源头，
+		// 阻断跨站与同根域名子域（SameSite=Lax）CSRF。
+		isMutation := r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions
+		if (isMutation || strings.HasPrefix(reqPath, "/api/")) && !IsSameOriginRequest(r) {
+			logger.Log.Warn("CSRF 同源校验拦截",
+				"ip", clientIP,
+				"path", reqPath,
+				"method", r.Method,
+				"origin", r.Header.Get("Origin"),
+				"sec_fetch_site", r.Header.Get("Sec-Fetch-Site"),
+			)
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+
+		// 5. Token 校验通过，放行请求。
 		next.ServeHTTP(w, r)
 	}
 }

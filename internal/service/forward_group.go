@@ -747,8 +747,8 @@ func ForceSwitchForwardGroup(ctx context.Context, groupID, routeID string) error
 	entry := target.entry
 	creds, _ := resolveGroupDDNSCreds(g)
 	return publishForwardSelection(ctx, g, r, entry.IPV4, creds, g.DDNSEnabled, map[string]any{
-		"active_route_id": r.ID, "active_ip": entry.IPV4, "active_entry_name": entry.Name,
-		"last_switch_at": time.Now(), "last_switch_reason": fmt.Sprintf("管理员手动切换至 %s (%s)", entry.Name, entry.IPV4),
+		"active_route_id": r.ID, "active_ip": entry.IPV4, "active_entry_name": truncateRunes(entry.Name, 128),
+		"last_switch_at": time.Now(), "last_switch_reason": truncateRunes(fmt.Sprintf("管理员手动切换至 %s (%s)", entry.Name, entry.IPV4), 255),
 		"all_down": false,
 	})
 }
@@ -781,10 +781,10 @@ func TestForwardGroupDDNS(ctx context.Context, groupID string) (string, error) {
 			continue
 		}
 		entry := target.entry
-		updates := map[string]any{"active_route_id": r.ID, "active_ip": entry.IPV4, "active_entry_name": entry.Name, "all_down": false}
+		updates := map[string]any{"active_route_id": r.ID, "active_ip": entry.IPV4, "active_entry_name": truncateRunes(entry.Name, 128), "all_down": false}
 		if r.ID != g.ActiveRouteID || entry.IPV4 != g.ActiveIP || g.AllDown {
 			updates["last_switch_at"] = time.Now()
-			updates["last_switch_reason"] = "手动同步 DDNS 至 " + entry.Name
+			updates["last_switch_reason"] = truncateRunes("手动同步 DDNS 至 "+entry.Name, 255)
 		}
 		creds, _ := resolveGroupDDNSCreds(g)
 		if err := publishForwardSelection(ctx, g, r, entry.IPV4, creds, true, updates); err != nil {
