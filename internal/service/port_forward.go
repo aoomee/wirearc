@@ -937,6 +937,22 @@ type forwardSubEntry struct {
 	link        string
 }
 
+// Complete all readiness checks before reading any endpoints. A slow
+// later member must not leave an earlier snapshot of a shared peer in use.
+// Re-read health after this pass so withdrawn observations are excluded.
+func readySubscriptionRoutes(rows []database.PortForward, vis SubscriptionVisibilityConfig) []database.PortForward {
+	ready := make([]database.PortForward, 0, len(rows))
+	for _, r := range rows {
+		if !vis.ShouldIncludeNodeInClashSub(r.EntryUUID) || !vis.ShouldIncludeNodeInClashSub(r.PeerUUID) {
+			continue
+		}
+		if v, ok := forwardHealth.Load(r.ID); ok && v.(forwardObservation).fresh(time.Now()) && forwardRouteAgentsReady(r) {
+			ready = append(ready, r)
+		}
+	}
+	return ready
+}
+
 func forwardSubscriptions(vis SubscriptionVisibilityConfig) []forwardSubEntry {
 	db := database.DB
 	if db == nil || !db.Migrator().HasTable(&database.PortForward{}) {
@@ -947,17 +963,13 @@ func forwardSubscriptions(vis SubscriptionVisibilityConfig) []forwardSubEntry {
 		return nil
 	}
 	var out []forwardSubEntry
-	for _, r := range rows {
+	for _, r := range readySubscriptionRoutes(rows, vis) {
 		v, ok := forwardHealth.Load(r.ID)
 		if !ok {
 			continue
 		}
 		obs := v.(forwardObservation)
-		if !obs.fresh(time.Now()) || !vis.ShouldIncludeNodeInClashSub(r.EntryUUID) || !vis.ShouldIncludeNodeInClashSub(r.PeerUUID) {
-			continue
-		}
-		// Read both nodes after readiness checks, which may overlap a block or quota change.
-		if !forwardRouteAgentsReady(r) {
+		if !obs.fresh(time.Now()) {
 			continue
 		}
 		t, err := forwardNodes(db, r)

@@ -43,7 +43,7 @@ func WGAcquireNodeLocks(uuids ...string) func() {
 		wgNodeMu.Lock()
 		var wait chan struct{}
 		for _, id := range uuids {
-			if wait = deletingNodes[id]; wait != nil {
+			if wait = deletingNodes[strings.TrimSpace(id)]; wait != nil {
 				break
 			}
 		}
@@ -58,6 +58,7 @@ func WGAcquireNodeLocks(uuids ...string) func() {
 // WGReserveNodeDeletion drains earlier mutations before reference checks.
 // All creators of pairs, routes and groups acquire their parent UUIDs.
 func WGReserveNodeDeletion(id string) func() {
+	id = strings.TrimSpace(id)
 	unlock := WGAcquireNodeLocks(id)
 	done := make(chan struct{})
 	deletingNodes[id] = done

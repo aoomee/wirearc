@@ -100,12 +100,13 @@ func managedGroupSubscriptionLinks(vis SubscriptionVisibilityConfig, g database.
 	if db.Where("group_id = ? AND removing = ? AND enabled = ?", g.ID, false, true).Find(&members).Error != nil {
 		return nil
 	}
+	ready := readySubscriptionRoutes(members, vis)
 	now := time.Now()
 	candidates := make([]ForwardCandidate, 0, len(members))
 	linkByRoute := map[string]string{}
 	revisions := map[string]uint64{}
-	for _, r := range members {
-		if !vis.ShouldIncludeNodeInClashSub(r.EntryUUID) {
+	for _, r := range ready {
+		if r.PeerUUID != g.PeerUUID {
 			continue
 		}
 		v, ok := forwardHealth.Load(r.ID)
@@ -114,10 +115,6 @@ func managedGroupSubscriptionLinks(vis SubscriptionVisibilityConfig, g database.
 		}
 		obs := v.(forwardObservation)
 		if !obs.fresh(now) {
-			continue
-		}
-		// Read both nodes after readiness checks, which may overlap a block or quota change.
-		if !forwardRouteAgentsReady(r) {
 			continue
 		}
 		t, err := forwardNodes(db, r)

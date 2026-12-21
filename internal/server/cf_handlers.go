@@ -215,37 +215,10 @@ func apiCFCertSettings(w http.ResponseWriter, r *http.Request) {
 
 		nodeTunnelMu.Lock()
 		defer nodeTunnelMu.Unlock()
-		validKeys := map[string]bool{
-			"cf_domain":       true,
-			"cf_auto_renew":   true,
-			"cf_cert_enabled": true,
+		if err := service.SaveCFCertSettings(req); err != nil {
+			sendJSON(w, "error", err.Error())
+			return
 		}
-
-		for k, v := range req {
-			if !validKeys[k] {
-				continue
-			}
-
-			if k == "cf_cert_enabled" {
-				v = strings.ToLower(strings.TrimSpace(v))
-				if v == "true" || v == "1" {
-					if !service.HasValidLocalCertificate() {
-						sendJSON(w, "error", "无有效证书，请先申请证书后再启用")
-						return
-					}
-					v = "true"
-				} else {
-					v = "false"
-				}
-			}
-
-			if err := database.DB.Model(&database.SysConfig{}).Where("key = ?", k).Update("value", v).Error; err != nil {
-				logger.Log.Error("保存 CF 安全配置失败", "key", k, "error", err, "ip", getClientIP(r))
-				sendJSON(w, "error", "保存配置失败: "+k)
-				return
-			}
-		}
-
 		sendJSON(w, "success", "配置保存成功")
 
 	default:

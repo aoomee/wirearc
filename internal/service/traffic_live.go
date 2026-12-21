@@ -1484,6 +1484,9 @@ func fireCommand(installID string, action string, payload interface{}, stop *tra
 			hub.cmdMu.Lock()
 			delete(hub.cmdOwners, commandID)
 			hub.cmdMu.Unlock()
+			hub.logMu.Lock()
+			delete(hub.cmdLogs, commandID)
+			hub.logMu.Unlock()
 		}
 	}()
 	// 预创建命令日志（SSE 订阅者可能在命令结果到来之前就连接）

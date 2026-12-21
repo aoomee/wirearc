@@ -67,6 +67,7 @@ func (rt *Runtime) scheduleLease(d time.Duration, fn func()) wgLeaseTimer {
 	return time.AfterFunc(d, fn)
 }
 
+// Lease fields and route commits are serialized by wgRouteMu, independent of commandMu.
 func (rt *Runtime) stopWGRouteLease() {
 	rt.wgLeaseDeadline = time.Time{}
 	rt.wgLeaseGeneration++
@@ -81,11 +82,12 @@ func (rt *Runtime) renewWGRouteLease() {
 	generation := rt.wgLeaseGeneration
 	rt.wgLeaseDeadline = rt.nowTime().Add(wgRouteLeaseDuration)
 	rt.wgRouteLease = rt.scheduleLease(wgRouteLeaseDuration, func() {
-		rt.commandMu.Lock()
-		defer rt.commandMu.Unlock()
+		rt.wgRouteMu.Lock()
+		defer rt.wgRouteMu.Unlock()
 		if generation != rt.wgLeaseGeneration {
 			return
 		}
+		rt.stopWGRouteLease() // invalidate verification that started before expiry
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if rt.singboxMgr != nil {
@@ -169,6 +171,8 @@ func (rt *Runtime) executeWGV2(ctx context.Context, cmd ServerCommand) (json.Raw
 			Digest   string `json:"digest"`
 		}{credentials.Method, credentials.Password, credentials.Port, digest})
 	case "wg-v2-guard", "wg-v2-block":
+		rt.wgRouteMu.Lock()
+		defer rt.wgRouteMu.Unlock()
 		route, e := cm.GetWGRoute()
 		if e != nil {
 			return nil, e
@@ -220,6 +224,8 @@ func (rt *Runtime) executeWGV2(ctx context.Context, cmd ServerCommand) (json.Raw
 		if json.Unmarshal(b, &s) != nil || s.Phase != "removed" || s.Revision != p.Revision {
 			return nil, errors.New("WG cleanup incomplete")
 		}
+		rt.wgRouteMu.Lock()
+		defer rt.wgRouteMu.Unlock()
 		// Idempotent repeat when already in direct mode at the same revision.
 		if route != nil && route.PairID == p.PairID && route.Revision == p.Revision && route.Mode == "direct" {
 			rt.stopWGRouteLease()
@@ -237,6 +243,8 @@ func (rt *Runtime) executeWGV2(ctx context.Context, cmd ServerCommand) (json.Raw
 		if err := rt.ensureWGManager(); err != nil {
 			return nil, err
 		}
+		rt.wgRouteMu.Lock()
+		defer rt.wgRouteMu.Unlock()
 		route, e := cm.GetWGRoute()
 		if e != nil {
 			return nil, e
@@ -261,9 +269,32 @@ func (rt *Runtime) executeWGV2(ctx context.Context, cmd ServerCommand) (json.Raw
 			}
 		}
 		if p.ExpectedRealityDigest != "" && cm.RealityConfigDigest() != p.ExpectedRealityDigest {
+			rt.stopWGRouteLease()
+			_ = rt.singboxMgr.FenceWGRoute(ctx)
 			return nil, errors.New("REALITY configuration changed")
 		}
-		if _, err = rt.wgManager.Execute(ctx, "wg-verify", raw); err != nil {
+		// A probe can outlive the remaining lease. Expiry may revoke the
+		// route while we wait. Never let the delayed result reauthorize it.
+		generation := rt.wgLeaseGeneration
+		var device, server string
+		var port int
+		func() {
+			rt.wgRouteMu.Unlock()
+			defer rt.wgRouteMu.Lock()
+			_, err = rt.wgManager.Execute(ctx, "wg-verify", raw)
+			if err == nil {
+				device, server, port, e = rt.wgManager.RouteTarget(p.PairID, p.Revision)
+			}
+		}()
+		if generation != rt.wgLeaseGeneration {
+			return nil, errors.New("WG lease changed during verification")
+		}
+		if route.Mode == "active" && !rt.nowTime().Before(rt.wgLeaseDeadline) {
+			rt.stopWGRouteLease()
+			_ = rt.singboxMgr.FenceWGRoute(ctx)
+			return nil, errors.New("WG lease expired during verification")
+		}
+		if err != nil {
 			// Periodic status probes may fail transiently; keep the current lease
 			// (which expires on its own) and let the panel decide after retries.
 			if cmd.Action == "wg-v2-route" || !errors.Is(err, wgrelay.ErrProbeTimeout) {
@@ -272,12 +303,15 @@ func (rt *Runtime) executeWGV2(ctx context.Context, cmd ServerCommand) (json.Raw
 			}
 			return nil, err
 		}
-		device, server, port, e := rt.wgManager.RouteTarget(p.PairID, p.Revision)
 		if e != nil {
+			rt.stopWGRouteLease()
+			_ = rt.singboxMgr.FenceWGRoute(ctx)
 			return nil, e
 		}
 		if cmd.Action == "wg-v2-route" {
 			if p.Port != port || p.SSDigest == "" || p.ExpectedRealityDigest == "" {
+				rt.stopWGRouteLease()
+				_ = rt.singboxMgr.FenceWGRoute(ctx)
 				return nil, errors.New("SS or REALITY dependency mismatch")
 			}
 			next := singbox.WGRoute{PairID: p.PairID, Revision: p.Revision, Mode: "active", Interface: device, Server: server, Port: port, Method: p.Method, Password: p.Password, SourceDigest: p.ExpectedRealityDigest}
