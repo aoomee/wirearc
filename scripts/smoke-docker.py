@@ -178,12 +178,24 @@ def main(image):
         run("docker", "exec", second, "test", "!", "-e", "/app/data/initial-admin-password")
         check_logs(second, secret_values + [env["WIREARC_INITIAL_ADMIN_PASSWORD"]])
         stop(second)
-        con = sqlite3.connect(f"file:{data / 'wirearc.db'}?mode=ro", uri=True)
+        db_mode = run("docker", "run", "--rm", "--pull", "never", "--entrypoint", "stat",
+                      "--mount", f"type=bind,src={data},dst=/smoke-data,readonly",
+                      image, "-c", "%a", "/smoke-data/wirearc.db").strip()
+        assert db_mode == "600", f"Unexpected SQLite DB mode: {db_mode}"
+        db_copy = work / "wirearc-check.db"
+        raw_db = subprocess.run(
+            ("docker", "run", "--rm", "--pull", "never", "--entrypoint", "cat",
+             "--mount", f"type=bind,src={data},dst=/smoke-data,readonly",
+             image, "/smoke-data/wirearc.db"),
+            capture_output=True, timeout=60, check=True,
+        ).stdout
+        db_copy.write_bytes(raw_db)
+        con = sqlite3.connect(f"file:{db_copy}?mode=ro", uri=True)
         try:
             assert con.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         finally:
             con.close()
-        print("PASS: recreated container retains password/settings, ignores bootstrap override and has intact SQLite data", flush=True)
+        print("PASS: recreated container retains password/settings, ignores bootstrap override and has intact private SQLite data", flush=True)
     finally:
         try:
             compose("down", "--volumes", "--remove-orphans")
