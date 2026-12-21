@@ -427,6 +427,11 @@ func (h *TrafficHub) flushNodeTrafficPoint() {
 		return
 	}
 
+	// Serialize the snapshot and its write together with history clears.
+	// A stale snapshot below the new baseline looks like a counter reset.
+	trafficHistoryCountMu.RLock()
+	defer trafficHistoryCountMu.RUnlock()
+
 	batch := make([]TrafficBatchItem, 0, len(onlineSet))
 	h.mu.RLock()
 	for iid := range onlineSet {
@@ -447,7 +452,7 @@ func (h *TrafficHub) flushNodeTrafficPoint() {
 	}
 
 	now := time.Now()
-	if err := SaveNodeTrafficPointsBatch(batch, now); err != nil {
+	if err := saveNodeTrafficPointsBatchLocked(batch, now); err != nil {
 		logger.Log.Error("批量实时流量点数据写库失败", "count", len(batch), "error", err)
 	}
 }

@@ -11,13 +11,13 @@ function source(file,name){
 const code=[
  ['system_settings_modal.html','triggerSysAutoSave'],['system_settings_modal.html','confirmTokenSave'],['system_settings_modal.html','loadAllSystemSettings'],
  ['global_settings_modal.html','triggerGsAutoSave'],['sub_links_modal.html','saveCustomSubNameDebounced'],
- ['cf_modal.html','cftShowSaveIndicator'],['cf_modal.html','cftTunnelAutoUpdateToggle'],['cf_modal.html','cftIPOptAutoUpdateToggle']
+ ['cf_modal.html','triggerCftAutoSave'],['cf_modal.html','cftShowSaveIndicator'],['cf_modal.html','cftTunnelAutoUpdateToggle'],['cf_modal.html','cftIPOptAutoUpdateToggle']
 ].map(([file,name])=>source(file,name)).join('\n');
 const ids=new Set([...code.matchAll(/getElementById\(\s*['"]([^'"]+)['"]/g)].map(m=>m[1]));
 ['sys_tg_bot_token','testTokenButton'].forEach(id=>ids.add(id));
 const markup=[...ids].map(id=>/Modal$|Indicator$/.test(id)?`<div id="${id}" class="active"></div>`:id==='testTokenButton'?`<button id="${id}">确认</button>`:`<input id="${id}" value="100">`).join('');
 const html=`<!doctype html><meta charset="utf-8">${markup}<script>
- let sysAutoSaveTimer=null,gsAutoSaveTimer=null,subNameSaveTimer=null,sysSettingsLoaded=true,gsSettingsLoaded=true,tgBotWhitelistItems=[],currentFormatKey=null;
+ let cftAutoSaveTimer=null,sysAutoSaveTimer=null,gsAutoSaveTimer=null,subNameSaveTimer=null,sysSettingsLoaded=true,gsSettingsLoaded=true,tgBotWhitelistItems=[],currentFormatKey=null;
  function collectSysDefaultInstallProtocols(){return 'reality'}
  function loadNodesList(){} function resetTokenConfirmBtn(){} function renderRightPanel(){} function resizeSubLinkTextarea(){}
  ${code}
@@ -31,7 +31,7 @@ const html=`<!doctype html><meta charset="utf-8">${markup}<script>
    const url=new URL(route.request().url());
    if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:html});
    if(url.pathname==='/api/get-settings')return route.fulfill({status:503,json:{status:'error',message:'设置读取失败'}});
-   if(url.pathname==='/api/update-settings'){requests.push(route.request().postDataJSON());return route.fulfill({status:httpStatus,json:{status,message:'保存失败 <img src=x onerror=alert(1)>'}});}
+   if(['/api/update-settings','/api/cf/tunnel/settings'].includes(url.pathname)){requests.push(route.request().postDataJSON());return route.fulfill({status:httpStatus,json:{status,message:'保存失败 <img src=x onerror=alert(1)>'}});}
    errors.push(url.pathname);return route.abort();
   });
   const cases=[['triggerSysAutoSave','sysSaveIndicator'],['triggerGsAutoSave','gsSaveIndicator'],['saveCustomSubNameDebounced','subSaveIndicator'],['cftTunnelAutoUpdateToggle','cftSaveIndicator'],['cftIPOptAutoUpdateToggle','cftSaveIndicator']];
@@ -46,6 +46,20 @@ const html=`<!doctype html><meta charset="utf-8">${markup}<script>
    }
    status='success';httpStatus=200;await page.evaluate(fn=>window[fn](),fn);
    await page.waitForFunction(id=>document.getElementById(id).textContent.includes('已保存'),indicator);
+  }
+  await page.goto('https://settings.test/');
+  const toggle=page.locator('#cft-enabled');
+  await toggle.evaluate(el=>{el.type='checkbox';el.onchange=triggerCftAutoSave});
+  for(const [http,reply,expected] of [[200,'error',false],[200,'success',true],[500,'success',true],[200,'error',true]]){
+   status=reply;httpStatus=http;
+   const before=requests.length,requested=!(await toggle.isChecked());
+   await toggle.click();
+   const message=http===200 && reply==='success'?'已保存':'保存失败';
+   await page.waitForFunction(msg=>document.getElementById('cftSaveIndicator').textContent.includes(msg),message);
+   assert.equal(requests.length,before+1);
+   assert.deepEqual(requests.at(-1),{cf_tunnel_enabled:String(requested)});
+   assert.equal(await toggle.isChecked(),expected);
+   assert.equal(await toggle.isEnabled(),true);
   }
   await page.goto('https://settings.test/');
   await page.locator('#sys_tg_bot_token').evaluate(e=>{e.value='new-token';e.dataset.original='old-token'});

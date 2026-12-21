@@ -258,6 +258,8 @@ type NodePool struct {
 	TrafficUpdateAt               *time.Time        `gorm:"column:traffic_update_at" json:"traffic_update_at"`                                  // 流量更新时间
 	AgentVersion                  string            `gorm:"column:agent_version;type:varchar(32);default:''" json:"agent_version"`              // Agent 版本号
 	TrafficHistoryCount           *int64            `gorm:"column:traffic_history_count" json:"traffic_history_count"`                          // 历史流量记录条数（写入计数，NULL表示未初始化需查库）
+	TrafficHistoryBaseUp          *int64            `gorm:"column:traffic_history_base_up" json:"-"`                                            // 最早保留样本之前的上传累计值
+	TrafficHistoryBaseDown        *int64            `gorm:"column:traffic_history_base_down" json:"-"`                                          // 最早保留样本之前的下载累计值
 	TunnelEnabled                 bool              `gorm:"column:tunnel_enabled;default:false" json:"tunnel_enabled"`                          // 是否启用 tunnel 加速
 	TunnelID                      string            `gorm:"column:tunnel_id;type:varchar(64);default:''" json:"tunnel_id"`                      // 节点绑定的 Tunnel ID
 	TunnelToken                   string            `gorm:"column:tunnel_token;type:text;default:''" json:"-"`                                  // 节点专属 Tunnel Token（仅服务端保留，严禁序列化下发）
@@ -1227,6 +1229,12 @@ func migrateTrafficStatsKeysetTx(srcTx, dstTx *gorm.DB, batchSize int) (int64, e
 // 避免在流量数据量巨大时一次性 DELETE 导致数据库锁表、WAL 膨胀或连接池耗尽。
 // 返回总删除条数和首次遇到的错误（如果有）。
 func DeleteNodeTrafficStatsBatched(nodeUUID string, batchSize int) (int64, error) {
+	return ClearTrafficStatsWithBaseline(nodeUUID, batchSize, 0, 0)
+}
+
+// ClearTrafficStatsWithBaseline includes pending samples not yet flushed to node_pool.
+// The caller serializes cycle resets and new history writes.
+func ClearTrafficStatsWithBaseline(nodeUUID string, batchSize int, up, down int64) (int64, error) {
 	if batchSize <= 0 {
 		batchSize = 1000
 	}
@@ -1247,7 +1255,28 @@ func DeleteNodeTrafficStatsBatched(nodeUUID string, batchSize int) (int64, error
 			if deleted == int64(batchSize) {
 				count = gorm.Expr("CASE WHEN traffic_history_count IS NULL THEN NULL WHEN traffic_history_count > ? THEN traffic_history_count - ? ELSE 0 END", deleted, deleted)
 			}
-			return tx.Model(&NodePool{}).Where("uuid = ?", nodeUUID).UpdateColumn("traffic_history_count", count).Error
+			values := map[string]any{"traffic_history_count": count}
+			if deleted < int64(batchSize) {
+				// The first post-clear increment starts at the persisted counters.
+				// No synthetic sample, no change to billing totals or timestamps.
+				var remaining int64
+				if err := tx.Model(&NodeTrafficStat{}).Where("node_uuid = ?", nodeUUID).Count(&remaining).Error; err != nil {
+					return err
+				}
+				if remaining != 0 {
+					return errors.New("traffic history deletion incomplete")
+				}
+				values["traffic_history_base_up"] = gorm.Expr("CASE WHEN traffic_up > ? THEN traffic_up ELSE ? END", up, up)
+				values["traffic_history_base_down"] = gorm.Expr("CASE WHEN traffic_down > ? THEN traffic_down ELSE ? END", down, down)
+			}
+			update := tx.Model(&NodePool{}).Where("uuid = ?", nodeUUID).UpdateColumns(values)
+			if update.Error != nil {
+				return update.Error
+			}
+			if update.RowsAffected != 1 {
+				return gorm.ErrRecordNotFound
+			}
+			return nil
 		})
 		if err != nil {
 			return totalDeleted, err

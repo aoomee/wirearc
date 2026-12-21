@@ -60,6 +60,8 @@ func TestAudit24ReuseFailure(t *testing.T) {
 }
 func TestAudit24NewTunnelToken(t *testing.T) {
 	initCF24(t)
+	// Only an unbound panel may allocate or adopt a different tunnel.
+	must24(t, database.DB.Model(&database.SysConfig{}).Where("key = ?", "cf_tunnel_id").Update("value", "").Error)
 	mockAPI24(t, func(r *http.Request) string {
 		if r.Method == "POST" {
 			return `{"success":true,"result":{"id":"new"}}`
@@ -70,7 +72,7 @@ func TestAudit24NewTunnelToken(t *testing.T) {
 		return `{"success":true,"result":[]}`
 	})
 	id, err := CreateCFTunnel()
-	if id != "" || err == nil || getCFConfig("cf_tunnel_id") != "previous" || getCFConfig("cf_tunnel_token") != "fake-previous" {
+	if id != "" || err == nil || getCFConfig("cf_tunnel_id") != "" || getCFConfig("cf_tunnel_token") != "fake-previous" {
 		t.Error("new panel ID committed with old run token, returned success")
 	}
 }
@@ -120,6 +122,8 @@ func TestAudit24DNSFailure(t *testing.T) {
 }
 func TestAudit24ConfigZeroRows(t *testing.T) {
 	initCF24(t)
+	// Only an unbound panel may allocate or adopt a different tunnel.
+	must24(t, database.DB.Model(&database.SysConfig{}).Where("key = ?", "cf_tunnel_id").Update("value", "").Error)
 	must24(t, database.DB.Exec("CREATE TRIGGER omit_key BEFORE UPDATE ON sys_config WHEN NEW.key='cf_tunnel_name' BEGIN SELECT RAISE(IGNORE); END").Error)
 	err := SaveCFTunnelSettings(map[string]string{"cf_domain": "new.example.org", "cf_tunnel_name": "new"})
 	if err == nil || getCFConfig("cf_domain") != "example.org" {
@@ -178,6 +182,8 @@ func must24(t *testing.T, err error) {
 
 func TestAudit24PanelBindingAtomic(t *testing.T) {
 	initCF24(t)
+	// Only an unbound panel may allocate or adopt a different tunnel.
+	must24(t, database.DB.Model(&database.SysConfig{}).Where("key = ?", "cf_tunnel_id").Update("value", "").Error)
 	failRead := true
 	mockAPI24(t, func(r *http.Request) string {
 		if r.Method != "GET" {
@@ -204,7 +210,7 @@ func TestAudit24PanelBindingAtomic(t *testing.T) {
 			if err != nil || id != "existing" || getCFConfig("cf_tunnel_id") != id || getCFConfig("cf_tunnel_token") != "new-token" {
 				t.Fatalf("binding did not commit: %v", err)
 			}
-		} else if err == nil || getCFConfig("cf_tunnel_id") != "previous" || getCFConfig("cf_tunnel_token") != "fake-previous" {
+		} else if err == nil || getCFConfig("cf_tunnel_id") != "" || getCFConfig("cf_tunnel_token") != "fake-previous" {
 			t.Fatalf("%s failure changed binding", phase)
 		}
 	}

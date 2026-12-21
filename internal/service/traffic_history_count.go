@@ -140,14 +140,59 @@ func DecrementTrafficHistoryCount(nodeUUID string, delta int64) {
 	_ = DecrementTrafficHistoryCountTx(database.DB, nodeUUID, delta)
 }
 
+// DeleteNodeWithTrafficHistory excludes sample writers until both deletes commit.
+// A failed parent delete must also roll back the history deletion.
+func DeleteNodeWithTrafficHistory(nodeUUID string) error {
+	trafficHistoryCountMu.Lock()
+	defer trafficHistoryCountMu.Unlock()
+
+	return database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("node_uuid = ?", nodeUUID).Delete(&database.NodeTrafficStat{}).Error; err != nil {
+			return err
+		}
+		var remaining int64
+		if err := tx.Model(&database.NodeTrafficStat{}).Where("node_uuid = ?", nodeUUID).Count(&remaining).Error; err != nil {
+			return err
+		}
+		if remaining != 0 {
+			return gorm.ErrInvalidData
+		}
+		return requireSingleWrite(tx.Where("uuid = ?", nodeUUID).Delete(&database.NodePool{}))
+	})
+}
+
 // ClearNodeTrafficHistory 清除指定节点的所有历史流量数据并重置计数。
 // 不影响 NodePool 中的累计流量（traffic_up / traffic_down）。
 // 返回删除的记录条数和可能的错误。
 func ClearNodeTrafficHistory(nodeUUID string) (int64, error) {
+	trafficCycleMu.RLock()
+	defer trafficCycleMu.RUnlock()
 	trafficHistoryCountMu.Lock()
 	defer trafficHistoryCountMu.Unlock()
 
-	deleted, err := database.DeleteNodeTrafficStatsBatched(nodeUUID, 1000)
+	// The sampler and the total-counter writer run independently. Include
+	// the most recent point and any pending live report from this cycle.
+	var node database.NodePool
+	if err := database.DB.Select("uuid", "install_id", "traffic_reset_at").Where("uuid = ?", nodeUUID).First(&node).Error; err != nil {
+		return 0, err
+	}
+	var last database.NodeTrafficStat
+	if err := database.DB.Where("node_uuid = ?", nodeUUID).Order(trafficSampleOrder(database.DB, true)).Limit(1).Find(&last).Error; err != nil {
+		return 0, err
+	}
+	var up, down int64
+	if node.TrafficResetAt == nil || last.ReportedAt.After(*node.TrafficResetAt) {
+		up, down = last.TXBytes, last.RXBytes
+	}
+	if hub := globalHubPtr.Load(); hub != nil {
+		hub.mu.RLock()
+		if live := hub.nodes[node.InstallID]; live != nil && live.NodeUUID == nodeUUID &&
+			(node.TrafficResetAt == nil || live.LastLiveAt.After(*node.TrafficResetAt)) {
+			up, down = max(up, live.TotalTXBytes), max(down, live.TotalRXBytes)
+		}
+		hub.mu.RUnlock()
+	}
+	deleted, err := database.ClearTrafficStatsWithBaseline(nodeUUID, 1000, up, down)
 	if err != nil {
 		return deleted, err
 	}

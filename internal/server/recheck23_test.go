@@ -131,7 +131,7 @@ func TestRecheckDuplicateTunnelDomain(t *testing.T) {
 	db := panelNode(t)
 	check23(t, db.AutoMigrate(&database.ForwardGroup{}))
 	for _, id := range []string{"first", "second"} {
-		n := database.NodePool{UUID: id, InstallID: id, RoutingType: 1, TunnelID: id, TunnelEnabled: true, TunnelDomain: id + ".example.org", Links: map[string]string{"vmess_wst": "fixture"}}
+		n := database.NodePool{UUID: id, InstallID: id, RoutingType: 1, TunnelID: id, TunnelEnabled: true, TunnelToken: "fixture", Links: map[string]string{"vmess_wst": "fixture"}}
 		check23(t, db.Create(&n).Error)
 		status := panelWrite(t, apiUpdateTunnelNodeSetting, `{"uuid":"`+id+`","tunnel_domain":"same.example.org"}`)
 		if (status == "success") != (id == "first") {
