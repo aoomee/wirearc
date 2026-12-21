@@ -159,6 +159,14 @@ func extractDomainHost(raw string) string {
 	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
 }
 
+// ReservePanelHost shares the same namespace with DDNS and node tunnel hosts.
+// The panel URL and its own Cloudflare hostname may intentionally coincide.
+func ReservePanelHost(raw string) (func(), error) {
+	domainAssignmentMu.Lock()
+	defer domainAssignmentMu.Unlock()
+	return reserveHosts(map[string]bool{extractDomainHost(raw): true}, "")
+}
+
 // ReserveTunnelDomain checks every protocol hostname before creating a tunnel.
 // The reservation spans the external call and the local update without holding
 // a transaction or a global mutex during network I/O.

@@ -956,8 +956,12 @@ func forwardSubscriptions(vis SubscriptionVisibilityConfig) []forwardSubEntry {
 		if !obs.fresh(time.Now()) || !vis.ShouldIncludeNodeInClashSub(r.EntryUUID) || !vis.ShouldIncludeNodeInClashSub(r.PeerUUID) {
 			continue
 		}
+		// Read both nodes after readiness checks, which may overlap a block or quota change.
+		if !forwardRouteAgentsReady(r) {
+			continue
+		}
 		t, err := forwardNodes(db, r)
-		if err != nil || !forwardRouteAgentsReady(r) {
+		if err != nil {
 			continue
 		}
 		link := forwardedLink(t, r)

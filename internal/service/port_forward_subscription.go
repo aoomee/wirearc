@@ -116,14 +116,19 @@ func managedGroupSubscriptionLinks(vis SubscriptionVisibilityConfig, g database.
 		if !obs.fresh(now) {
 			continue
 		}
+		// Read both nodes after readiness checks, which may overlap a block or quota change.
+		if !forwardRouteAgentsReady(r) {
+			continue
+		}
 		t, err := forwardNodes(db, r)
-		if err != nil || !forwardRouteAgentsReady(r) {
+		if err != nil {
 			continue
 		}
 		link := forwardedLink(t, r)
 		if !obs.matchesTarget(r, t) {
 			continue
 		}
+		peer = t.peer
 		candidates = append(candidates, buildForwardCandidate(r, t.entry, obs, now))
 		linkByRoute[r.ID] = link
 		revisions[r.ID] = r.Revision

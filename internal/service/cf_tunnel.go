@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -177,7 +178,7 @@ func GetCFTunnelSettings() CFTunnelSettings {
 func SaveCFTunnelSettings(data map[string]string) error {
 	validKeys := map[string]bool{
 		"cf_api_key": true, "cf_email": true, "cf_account_id": true, "cf_domain": true,
-		"cf_tunnel_name": true, "cf_tunnel_subdomain": true, "cf_tunnel_token": true,
+		"cf_tunnel_name": true, "cf_tunnel_subdomain": true,
 		"cf_tunnel_origin_url": true, "cf_tunnel_bind_main_process": true, "cf_tunnel_enabled": true,
 	}
 
@@ -202,7 +203,10 @@ func SaveCFTunnelSettings(data map[string]string) error {
 		}
 		values[key] = value
 	}
-	return saveConfigValues(values)
+	if err := saveConfigValues(values); err != nil {
+		return fmt.Errorf("保存 Tunnel 配置失败")
+	}
+	return nil
 }
 
 // getCFConfig 内部读取原始配置值（不脱敏）
@@ -523,150 +527,102 @@ func CreateCFTunnel() (string, error) {
 
 	// [FIX-03] 先查询是否已存在同名 Tunnel
 	listURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel?name=%s&is_deleted=false",
-		accountID, tunnelName)
+		accountID, url.QueryEscape(tunnelName))
 	listResult, err := cfAPIRequest("GET", listURL, nil)
 	if err != nil {
 		return "", fmt.Errorf("查询已有 Tunnel 失败: %w", err)
 	}
 
-	if tunnels, ok := listResult["result"].([]interface{}); ok && len(tunnels) > 0 {
-		// 已存在同名 Tunnel，复用
-		tunnel := tunnels[0].(map[string]interface{})
-		tunnelID := tunnel["id"].(string)
-		logger.Log.Info("发现已存在的同名 Tunnel，复用", "name", tunnelName, "id", tunnelID)
-
-		// 回填 tunnel_id
-		setCFConfig("cf_tunnel_id", tunnelID)
-
-		// 获取 Tunnel 运行 Token（用于 --token 模式）
-		if err := fetchAndSaveTunnelToken(accountID, tunnelID); err != nil {
-			logger.Log.Warn("获取 Tunnel Token 失败，尝试删除并重新创建", "error", err)
-			// 无法获取 Token，删除旧 Tunnel 重建
-			cleanURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel/%s/connections",
-				accountID, tunnelID)
-			_, _ = cfAPIRequest("DELETE", cleanURL, nil)
-			delURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel/%s",
-				accountID, tunnelID)
-			_, _ = cfAPIRequest("DELETE", delURL, nil)
-			// 清理后走下面的创建逻辑
-		} else {
-			return tunnelID, nil
+	tunnels, ok := listResult["result"].([]interface{})
+	if !ok || len(tunnels) > 1 {
+		return "", fmt.Errorf("无法唯一确认同名 Tunnel")
+	}
+	var id string
+	if len(tunnels) == 1 {
+		tunnel, _ := tunnels[0].(map[string]interface{})
+		id, _ = tunnel["id"].(string)
+		if id == "" || tunnel["name"] != tunnelName {
+			return "", fmt.Errorf("同名 Tunnel 返回结果不匹配")
+		}
+		if err := checkTunnelUnbound(id); err != nil {
+			return "", err
+		}
+	} else {
+		endpoint := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel", accountID)
+		result, err := cfAPIRequest("POST", endpoint, map[string]interface{}{"name": tunnelName, "config_src": "cloudflare", "tunnel_secret": generateTunnelSecret()})
+		if err != nil {
+			return "", fmt.Errorf("创建 Tunnel 失败: %w", err)
+		}
+		tunnel, _ := result["result"].(map[string]interface{})
+		id, _ = tunnel["id"].(string)
+		if id == "" {
+			return "", fmt.Errorf("创建 Tunnel 返回结果缺少 ID")
 		}
 	}
-
-	// 创建新 Tunnel
-	createURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel", accountID)
-	createBody := map[string]interface{}{
-		"name":          tunnelName,
-		"config_src":    "cloudflare",
-		"tunnel_secret": generateTunnelSecret(),
-	}
-
-	createResult, err := cfAPIRequest("POST", createURL, createBody)
+	// A read failure never authorizes deleting an existing tunnel. A newly
+	// created tunnel can be recovered by name on the next attempt.
+	token, err := fetchTunnelTokenString(accountID, id)
 	if err != nil {
-		return "", fmt.Errorf("创建 Tunnel 失败: %w", err)
+		return "", fmt.Errorf("获取 Tunnel %s 运行令牌失败，原绑定已保留: %w", id, err)
 	}
-
-	var tunnelID string
-	if r, ok := createResult["result"].(map[string]interface{}); ok {
-		if id, ok := r["id"].(string); ok {
-			tunnelID = id
-		}
-		// 保存凭据
-		if err := saveTunnelCredentials(tunnelID, createResult); err != nil {
-			logger.Log.Warn("保存 Tunnel 凭据失败", "error", err)
-		}
+	if err := saveConfigValues(map[string]string{"cf_tunnel_id": id, "cf_tunnel_token": token}); err != nil {
+		return "", fmt.Errorf("保存 Tunnel %s 绑定失败", id)
 	}
-
-	if tunnelID == "" {
-		return "", fmt.Errorf("创建 Tunnel 返回结果缺少 ID")
+	if err := decodeTunnelTokenToCredentials(id, token); err != nil {
+		logger.Log.Warn("保存备用 Tunnel 凭据失败", "tunnel_id", id, "error", err)
 	}
-
-	// 回填配置
-	setCFConfig("cf_tunnel_id", tunnelID)
-
-	// 获取 Tunnel 运行 Token
-	if err := fetchAndSaveTunnelToken(accountID, tunnelID); err != nil {
-		logger.Log.Warn("获取新建 Tunnel Token 失败（将使用凭据文件模式）", "error", err)
-	}
-
-	logger.Log.Info("Tunnel 创建成功", "name", tunnelName, "id", tunnelID)
-
-	return tunnelID, nil
+	return id, nil
 }
 
-// fetchAndSaveTunnelToken 从 API 获取 Tunnel 运行 Token 并保存到数据库
-func fetchAndSaveTunnelToken(accountID, tunnelID string) error {
-	tokenURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel/%s/token",
-		accountID, tunnelID)
-	tokenResult, err := cfAPIRequest("GET", tokenURL, nil)
-	if err != nil {
-		return fmt.Errorf("请求 Tunnel Token 失败: %w", err)
+// Known cloudflared tokens encode the account and tunnel in base64 JSON.
+// Preserve support for opaque tokens from the account-scoped token endpoint.
+type tunnelCredentials struct {
+	AccountTag   string
+	TunnelID     string
+	TunnelSecret string
+}
+
+func parseTunnelToken(token string) (tunnelCredentials, bool) {
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		raw, err := enc.DecodeString(token)
+		if err != nil {
+			continue
+		}
+		var data struct {
+			Account string `json:"a"`
+			ID      string `json:"t"`
+			Secret  string `json:"s"`
+		}
+		if json.Unmarshal(raw, &data) == nil {
+			return tunnelCredentials{data.Account, data.ID, data.Secret}, true
+		}
 	}
+	return tunnelCredentials{}, false
+}
 
-	// API 返回 {"result": "<token_string>"}
-	tokenStr, ok := tokenResult["result"].(string)
-	if !ok || tokenStr == "" {
-		return fmt.Errorf("API 返回的 Token 为空或格式异常")
+func validateTunnelToken(account, id, token string) error {
+	if strings.TrimSpace(token) == "" {
+		return fmt.Errorf("Tunnel Token 为空")
 	}
-
-	setCFConfig("cf_tunnel_token", tokenStr)
-	logger.Log.Info("Tunnel 运行 Token 已保存", "tunnel_id", tunnelID)
-
-	// 同时尝试从 Token 解码凭据并保存本地凭据文件（作为备用）
-	if err := decodeTunnelTokenToCredentials(tunnelID, tokenStr); err != nil {
-		logger.Log.Warn("从 Token 解码凭据失败（不影响 Token 模式运行）", "error", err)
+	if c, ok := parseTunnelToken(token); ok && (c.AccountTag != account || c.TunnelID != id || c.TunnelSecret == "") {
+		return fmt.Errorf("Tunnel 运行令牌与账户或 Tunnel ID 不匹配，请重新获取")
 	}
-
 	return nil
 }
 
-// decodeTunnelTokenToCredentials 将 JWT-like Token 解码为本地凭据文件
-// Token 格式: base64({"a":"<account_tag>","t":"<tunnel_id>","s":"<secret_base64>"})
-func decodeTunnelTokenToCredentials(tunnelID, tokenStr string) error {
+func decodeTunnelTokenToCredentials(tunnelID, token string) error {
+	creds, ok := parseTunnelToken(token)
+	if !ok || creds.TunnelID != tunnelID || creds.TunnelSecret == "" {
+		return fmt.Errorf("无法提取 Tunnel 备用凭据")
+	}
 	if err := os.MkdirAll(cfTunnelBaseDir, 0755); err != nil {
 		return err
 	}
-
-	// Token 可能有 padding 问题，尝试多种解码
-	var decoded []byte
-	var decodeErr error
-	for _, encoding := range []*base64.Encoding{
-		base64.StdEncoding,
-		base64.RawStdEncoding,
-		base64.URLEncoding,
-		base64.RawURLEncoding,
-	} {
-		decoded, decodeErr = encoding.DecodeString(tokenStr)
-		if decodeErr == nil {
-			break
-		}
-	}
-	if decodeErr != nil {
-		return fmt.Errorf("Token base64 解码失败: %w", decodeErr)
-	}
-
-	// 尝试解析 JSON
-	var tokenData map[string]interface{}
-	if err := json.Unmarshal(decoded, &tokenData); err != nil {
-		return fmt.Errorf("Token JSON 解析失败: %w", err)
-	}
-
-	// 提取字段: a=AccountTag, t=TunnelID, s=TunnelSecret
-	creds := map[string]interface{}{
-		"AccountTag":   tokenData["a"],
-		"TunnelID":     tokenData["t"],
-		"TunnelSecret": tokenData["s"],
-	}
-
-	credPath := cfTunnelCredentialsPath(tunnelID)
 	data, err := json.MarshalIndent(creds, "", "  ")
 	if err != nil {
 		return err
 	}
-
-	logger.Log.Info("从 Token 解码凭据成功", "path", credPath)
-	return os.WriteFile(credPath, data, 0600)
+	return os.WriteFile(cfTunnelCredentialsPath(tunnelID), data, 0600)
 }
 
 // generateTunnelSecret 生成 Tunnel Secret（32 bytes base64）
@@ -718,6 +674,9 @@ func fetchTunnelTokenString(accountID, tunnelID string) (string, error) {
 	tokenStr, ok := tokenResult["result"].(string)
 	if !ok || tokenStr == "" {
 		return "", fmt.Errorf("API 返回的 Token 为空或格式异常")
+	}
+	if err := validateTunnelToken(accountID, tunnelID, tokenStr); err != nil {
+		return "", err
 	}
 	return tokenStr, nil
 }
@@ -793,6 +752,35 @@ func DeleteNodeDedicatedTunnel(tunnelID string) error {
 
 	logger.Log.Info("节点专属 Tunnel 已删除", "id", tunnelID)
 	return nil
+}
+
+// DeleteBoundTunnel records an acknowledged remote deletion before clearing
+// local state. A failed local commit can resume even after a panel restart.
+// Never infer deletion from a 404 or a failed account lookup.
+func DeleteBoundTunnel(id string) (func(), error) {
+	account := getCFConfig("cf_account_id")
+	if account == "" || id == "" {
+		return nil, fmt.Errorf("Account ID 或 Tunnel ID 未配置")
+	}
+	key := "cf_deleted_" + wgHash(account + "\x00" + id)[:48]
+	finish := func() {
+		if err := database.DB.Where("key = ?", key).Delete(&database.SysConfig{}).Error; err != nil {
+			logger.Log.Warn("清除 Tunnel 删除回执失败", "tunnel_id", id)
+		}
+	}
+	var receipt database.SysConfig
+	if err := database.DB.Where("key = ?", key).Limit(1).Find(&receipt).Error; err != nil {
+		return nil, fmt.Errorf("读取删除回执失败")
+	}
+	if receipt.Value != "confirmed" {
+		if err := DeleteNodeDedicatedTunnel(id); err != nil {
+			return nil, err
+		}
+		if err := saveConfigValues(map[string]string{key: "confirmed"}); err != nil {
+			return nil, fmt.Errorf("远端 Tunnel %s 已删除，保存回执失败，请核对远端状态", id)
+		}
+	}
+	return finish, nil
 }
 
 // ListCFTunnelsByPrefix 列出指定前缀的 Cloudflare Tunnel（不含已删除）
@@ -871,26 +859,12 @@ func DeleteCFTunnelByID(tunnelID string) error {
 		return fmt.Errorf("CF Account ID 未配置")
 	}
 
-	cleanURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel/%s/connections", accountID, tunnelID)
-	_, _ = cfAPIRequest("DELETE", cleanURL, nil)
-
-	deleteURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel/%s", accountID, tunnelID)
-	if _, err := cfAPIRequest("DELETE", deleteURL, nil); err != nil {
-		return fmt.Errorf("删除 Tunnel 失败: %w", err)
+	if strings.EqualFold(getCFConfig("cf_tunnel_id"), tunnelID) {
+		return DeleteCFTunnel()
 	}
-
-	currentTunnelID := strings.TrimSpace(getCFConfig("cf_tunnel_id"))
-	if currentTunnelID == tunnelID {
-		StopCFTunnel()
-		os.Remove(cfTunnelCredentialsPath(tunnelID))
-		os.Remove(cfTunnelConfigYml)
-		os.Remove(cfTunnelPIDFile)
-
-		if err := clearPanelTunnel(); err != nil {
-			return fmt.Errorf("远端已删除，本地配置清理失败: %w", err)
-		}
+	if err := DeleteNodeDedicatedTunnel(tunnelID); err != nil {
+		return err
 	}
-
 	logger.Log.Info("指定 Tunnel 已删除", "id", tunnelID)
 	return nil
 }
@@ -907,26 +881,20 @@ func DeleteCFTunnel() error {
 	if err := checkTunnelUnbound(tunnelID); err != nil {
 		return err
 	}
-	// 先停止运行中的 Tunnel
-	StopCFTunnel()
-
-	// 清理 DNS CNAME（忽略错误）
-	subdomain := getCFConfig("cf_tunnel_subdomain")
-	domain := getCFConfig("cf_domain")
-	if subdomain != "" && domain != "" {
-		_ = deleteTunnelDNS(accountID, domain, subdomain)
+	// Confirm DNS cleanup before discarding the binding or stopping the process.
+	var subdomain database.SysConfig
+	if err := database.DB.Where("key = ?", "cf_tunnel_subdomain").Limit(1).Find(&subdomain).Error; err != nil {
+		return fmt.Errorf("无法确认面板 DNS 配置")
 	}
-
-	// 删除 Tunnel（需要先清理连接）
-	cleanURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel/%s/connections",
-		accountID, tunnelID)
-	_, _ = cfAPIRequest("DELETE", cleanURL, nil)
-
-	deleteURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel/%s",
-		accountID, tunnelID)
-	_, err := cfAPIRequest("DELETE", deleteURL, nil)
+	if host := strings.TrimSpace(subdomain.Value); host != "" {
+		if err := DeleteCFTunnelDNSHost(host, tunnelID); err != nil {
+			return fmt.Errorf("清理面板 DNS 失败: %w", err)
+		}
+	}
+	StopCFTunnel()
+	finish, err := DeleteBoundTunnel(tunnelID)
 	if err != nil {
-		return fmt.Errorf("删除 Tunnel 失败: %w", err)
+		return err
 	}
 
 	// 清理本地文件
@@ -940,6 +908,7 @@ func DeleteCFTunnel() error {
 		return fmt.Errorf("远端已删除，本地配置清理失败: %w", err)
 	}
 
+	finish()
 	logger.Log.Info("Tunnel 已删除", "id", tunnelID)
 	return nil
 }
@@ -1022,8 +991,8 @@ func getZoneID(domain string) (string, error) {
 	}
 
 	if zones, ok := result["result"].([]interface{}); ok && len(zones) > 0 {
-		zone := zones[0].(map[string]interface{})
-		if id, ok := zone["id"].(string); ok {
+		zone, _ := zones[0].(map[string]interface{})
+		if id, ok := zone["id"].(string); ok && id != "" {
 			return id, nil
 		}
 	}
@@ -1031,84 +1000,45 @@ func getZoneID(domain string) (string, error) {
 	return "", fmt.Errorf("未找到域名 %s 的 Zone", domain)
 }
 
-// deleteTunnelDNS 删除 Tunnel 对应的 DNS 记录
-func deleteTunnelDNS(accountID, domain, subdomain string) error {
-	zoneID, err := getZoneID(domain)
-	if err != nil {
-		return err
-	}
-
-	checkURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/zones/%s/dns_records?type=CNAME&name=%s",
-		zoneID, subdomain)
-	checkResult, err := cfAPIRequest("GET", checkURL, nil)
-	if err != nil {
-		return err
-	}
-
-	if records, ok := checkResult["result"].([]interface{}); ok {
-		for _, r := range records {
-			record := r.(map[string]interface{})
-			recordID := record["id"].(string)
-			deleteURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/zones/%s/dns_records/%s",
-				zoneID, recordID)
-			_, _ = cfAPIRequest("DELETE", deleteURL, nil)
-			logger.Log.Info("已删除 DNS 记录", "id", recordID, "name", subdomain)
-		}
-	}
-
-	return nil
-}
-
-// DeleteCFTunnelDNSHost 删除指定完整主机名的 Tunnel DNS 记录。
-// host 必须是完整域名，例如 vmess-ws.ab12cd.example.com
-func DeleteCFTunnelDNSHost(host string) error {
-	host = strings.TrimSpace(strings.TrimSuffix(host, "."))
+// DeleteCFTunnelDNSHost only removes a CNAME still pointing to the
+// expected tunnel. Local hostname reservations cannot detect external edits.
+func DeleteCFTunnelDNSHost(host, id string) error {
+	host = strings.TrimSuffix(strings.TrimSpace(host), ".")
 	if host == "" {
 		return nil
 	}
-
-	domain := strings.TrimSpace(getCFConfig("cf_domain"))
+	domain := getCFConfig("cf_domain")
 	if domain == "" {
 		return fmt.Errorf("cf_domain 未配置")
 	}
-
 	zoneID, err := getZoneID(domain)
 	if err != nil {
-		// 容错：当 Zone 不存在（例如用户已在 CF 删除域名）时，按“记录已不存在”处理，不阻断节点删除流程
-		if strings.Contains(err.Error(), "未找到域名") && strings.Contains(err.Error(), "Zone") {
-			logger.Log.Warn("删除 Tunnel DNS 跳过：Zone 不存在，按已删除处理", "host", host, "domain", domain, "error", err)
-			return nil
-		}
 		return fmt.Errorf("获取 Zone ID 失败: %w", err)
 	}
-
-	checkURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/zones/%s/dns_records?type=CNAME&name=%s", zoneID, host)
-	checkResult, err := cfAPIRequest("GET", checkURL, nil)
+	endpoint := fmt.Sprintf("https://api.cloudflare.com/client/v4/zones/%s/dns_records", zoneID)
+	result, err := cfAPIRequest("GET", endpoint+"?type=CNAME&name="+url.QueryEscape(host), nil)
 	if err != nil {
 		return fmt.Errorf("查询 DNS 记录失败: %w", err)
 	}
-
-	records, ok := checkResult["result"].([]interface{})
-	if !ok || len(records) == 0 {
+	records, ok := result["result"].([]interface{})
+	if !ok || len(records) > 1 {
+		return fmt.Errorf("无法唯一确认 DNS 记录")
+	}
+	if len(records) == 0 {
 		return nil
 	}
-
-	for _, raw := range records {
-		record, ok := raw.(map[string]interface{})
-		if !ok {
-			continue
-		}
-		recordID, _ := record["id"].(string)
-		if recordID == "" {
-			continue
-		}
-		deleteURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/zones/%s/dns_records/%s", zoneID, recordID)
-		if _, err := cfAPIRequest("DELETE", deleteURL, nil); err != nil {
-			return fmt.Errorf("删除 DNS 记录失败: %w", err)
-		}
-		logger.Log.Info("Tunnel DNS CNAME 已删除", "host", host, "record_id", recordID)
+	record, _ := records[0].(map[string]interface{})
+	recordID, _ := record["id"].(string)
+	name, _ := record["name"].(string)
+	content, _ := record["content"].(string)
+	if recordID == "" || id == "" || record["type"] != "CNAME" ||
+		!strings.EqualFold(strings.TrimSuffix(name, "."), host) ||
+		!strings.EqualFold(strings.TrimSuffix(content, "."), id+".cfargotunnel.com") {
+		return fmt.Errorf("DNS 记录 %s 与预期 Tunnel 不匹配，已保留", host)
 	}
-
+	if _, err := cfAPIRequest("DELETE", endpoint+"/"+url.PathEscape(recordID), nil); err != nil {
+		return fmt.Errorf("删除 DNS 记录失败: %w", err)
+	}
 	return nil
 }
 
@@ -1179,42 +1109,6 @@ func EnsureCFTunnelDNSHost(host string, nodeTunnelID ...string) error {
 	}
 	logger.Log.Info("Tunnel DNS CNAME 已创建", "host", host, "target", cnameTarget)
 	return nil
-}
-
-// saveTunnelCredentials 保存 Tunnel 凭据到本地文件
-func saveTunnelCredentials(tunnelID string, result map[string]interface{}) error {
-	if err := os.MkdirAll(cfTunnelBaseDir, 0755); err != nil {
-		return err
-	}
-
-	credPath := cfTunnelCredentialsPath(tunnelID)
-
-	// 构造凭据 JSON
-	creds := map[string]interface{}{
-		"AccountTag":   getCFConfig("cf_account_id"),
-		"TunnelID":     tunnelID,
-		"TunnelName":   getCFConfig("cf_tunnel_name"),
-		"TunnelSecret": "",
-	}
-
-	// 从创建结果中提取 Secret
-	if r, ok := result["result"].(map[string]interface{}); ok {
-		if s, ok := r["credentials_file"].(map[string]interface{}); ok {
-			for k, v := range s {
-				creds[k] = v
-			}
-		}
-		if s, ok := r["tunnel_secret"].(string); ok {
-			creds["TunnelSecret"] = s
-		}
-	}
-
-	data, err := json.MarshalIndent(creds, "", "  ")
-	if err != nil {
-		return err
-	}
-
-	return os.WriteFile(credPath, data, 0600)
 }
 
 // ===================== 配置文件生成 =====================
@@ -1335,6 +1229,9 @@ func StartCFTunnel() error {
 
 	var cmd *exec.Cmd
 	if tunnelToken != "" {
+		if err := validateTunnelToken(getCFConfig("cf_account_id"), getCFConfig("cf_tunnel_id"), tunnelToken); err != nil {
+			return err
+		}
 		// 确保远程 Ingress 规则已配置（Token 模式依赖远程配置路由流量）
 		if err := ConfigureTunnelRemoteIngress(); err != nil {
 			logger.Log.Warn("配置远程 Ingress 规则失败（将尝试继续启动）", "error", err)
@@ -2321,7 +2218,7 @@ func OneClickSetupCFTunnel(token, subdomain, domain, tunnelName string, progress
 		return fmt.Errorf("创建 Tunnel 失败: %w", err)
 	}
 
-	report(4, "create", fmt.Sprintf("✅ Tunnel 已就绪 (ID: %s)", tunnelID[:8]+"..."))
+	report(4, "create", fmt.Sprintf("✅ Tunnel 已就绪 (ID: %s)", tunnelID[:min(8, len(tunnelID))]+"..."))
 
 	// ── Step 5: 绑定 DNS ──
 	report(5, "dns", fmt.Sprintf("🌐 正在绑定 DNS: %s → Tunnel...", subdomain))

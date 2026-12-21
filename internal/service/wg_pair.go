@@ -34,7 +34,42 @@ var errWGTransient = fmt.Errorf("%w: temporary loss of WG health confirmation", 
 // Never hold it while waiting for an Agent. Callers must not nest locks.
 var wgNodeMu sync.Mutex
 
-func WGAcquireNodeLocks(uuids ...string) func() { wgNodeMu.Lock(); return wgNodeMu.Unlock }
+// Deletion spans remote cleanup. Only operations referencing that node
+// must wait, and they must release wgNodeMu before waiting.
+var deletingNodes = make(map[string]chan struct{})
+
+func WGAcquireNodeLocks(uuids ...string) func() {
+	for {
+		wgNodeMu.Lock()
+		var wait chan struct{}
+		for _, id := range uuids {
+			if wait = deletingNodes[id]; wait != nil {
+				break
+			}
+		}
+		if wait == nil {
+			return wgNodeMu.Unlock
+		}
+		wgNodeMu.Unlock()
+		<-wait
+	}
+}
+
+// WGReserveNodeDeletion drains earlier mutations before reference checks.
+// All creators of pairs, routes and groups acquire their parent UUIDs.
+func WGReserveNodeDeletion(id string) func() {
+	unlock := WGAcquireNodeLocks(id)
+	done := make(chan struct{})
+	deletingNodes[id] = done
+	unlock()
+	return func() {
+		wgNodeMu.Lock()
+		delete(deletingNodes, id)
+		close(done)
+		wgNodeMu.Unlock()
+	}
+}
+
 func WGNodeInUse(id string) bool {
 	if database.DB == nil {
 		return true
