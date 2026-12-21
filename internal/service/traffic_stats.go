@@ -131,9 +131,6 @@ func saveNodeTrafficPointsBatchOnce(items []TrafficBatchItem, reportedAt time.Ti
 	thk := twoHourKey(reportedAt)
 	dk := dayKey(reportedAt)
 
-	trafficHistoryCountMu.RLock()
-	defer trafficHistoryCountMu.RUnlock()
-
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
 		var nodes []database.NodePool
 		if err := tx.Select("uuid", "install_id").Where("install_id IN ?", installIDs).Find(&nodes).Error; err != nil {
@@ -189,6 +186,13 @@ func saveNodeTrafficPointsBatchOnce(items []TrafficBatchItem, reportedAt time.Ti
 
 // SaveNodeTrafficPointsBatch 批量写入多个节点的历史流量采样点，并节流执行过期清理。
 func SaveNodeTrafficPointsBatch(items []TrafficBatchItem, reportedAt time.Time) error {
+	trafficHistoryCountMu.RLock()
+	defer trafficHistoryCountMu.RUnlock()
+	return saveNodeTrafficPointsBatchLocked(items, reportedAt)
+}
+
+// Caller holds trafficHistoryCountMu for the snapshot and any sequence retry.
+func saveNodeTrafficPointsBatchLocked(items []TrafficBatchItem, reportedAt time.Time) error {
 	if len(items) == 0 {
 		return nil
 	}
@@ -410,6 +414,21 @@ func cleanupExpiredTrafficStats(tx *gorm.DB, now time.Time, retentionDays int) e
 		return err
 	}
 
+	// Advance the baseline with retention so a previous manual clear can
+	// never be charged a second time when the oldest day expires.
+	for _, c := range counts {
+		last, found, err := trafficBeforeHour(tx, c.NodeUUID, cutoffDayKey*100)
+		if err != nil {
+			return err
+		}
+		if found {
+			if err := tx.Model(&database.NodePool{}).Where("uuid = ?", c.NodeUUID).
+				UpdateColumns(map[string]any{"traffic_history_base_up": last.TXBytes, "traffic_history_base_down": last.RXBytes}).Error; err != nil {
+				return err
+			}
+		}
+	}
+
 	// 执行删除
 	if err := tx.Where("day_key < ?", cutoffDayKey).Delete(&database.NodeTrafficStat{}).Error; err != nil {
 		return err
@@ -505,6 +524,26 @@ func parseTrafficRankDate(raw string) (time.Time, bool, error) {
 	return t, true, nil
 }
 
+// Bucket membership and the baseline must use the same local hour keys.
+// Within a bucket, SQLite may mix UTC and offset timestamp strings.
+func trafficSampleOrder(db *gorm.DB, descending bool) string {
+	stamp := "reported_at"
+	if db.Dialector.Name() == "sqlite" {
+		stamp = "julianday(reported_at)"
+	}
+	if descending {
+		return "hour_key DESC, " + stamp + " DESC, id DESC"
+	}
+	return "hour_key ASC, " + stamp + " ASC, id ASC"
+}
+
+func trafficBeforeHour(db *gorm.DB, uuid string, key int) (database.NodeTrafficStat, bool, error) {
+	var row database.NodeTrafficStat
+	res := db.Select("tx_bytes", "rx_bytes").Where("node_uuid = ? AND hour_key < ?", uuid, key).
+		Order(trafficSampleOrder(db, true)).Limit(1).Find(&row)
+	return row, res.RowsAffected > 0, res.Error
+}
+
 // GetTrafficConsumptionRank 返回节点流量消耗排行榜（支持按日期查询历史）。
 func GetTrafficConsumptionRank(limit int, rankDate string) (*TrafficConsumptionRank, error) {
 	if limit <= 0 {
@@ -527,7 +566,7 @@ func GetTrafficConsumptionRank(limit int, rankDate string) (*TrafficConsumptionR
 
 	var nodes []database.NodePool
 	if err := database.DB.
-		Select("uuid", "install_id", "name", "region", "traffic_limit", "traffic_limit_type", "traffic_up", "traffic_down", "traffic_update_at", "updated_at").
+		Select("uuid", "install_id", "name", "region", "traffic_limit", "traffic_limit_type", "traffic_up", "traffic_down", "traffic_update_at", "updated_at", "traffic_history_base_up", "traffic_history_base_down").
 		Where("install_id <> ?", "").
 		Order("updated_at DESC").
 		Find(&nodes).Error; err != nil {
@@ -541,7 +580,7 @@ func GetTrafficConsumptionRank(limit int, rankDate string) (*TrafficConsumptionR
 	if err := database.DB.
 		Select("node_uuid", "reported_at", "tx_bytes", "rx_bytes").
 		Where("day_key = ?", targetDayKey).
-		Order("node_uuid ASC, reported_at ASC").
+		Order("node_uuid ASC, " + trafficSampleOrder(database.DB, false)).
 		Find(&samples).Error; err != nil {
 		return nil, err
 	}
@@ -553,6 +592,11 @@ func GetTrafficConsumptionRank(limit int, rankDate string) (*TrafficConsumptionR
 
 	prevRaw := make(map[string]trafficPair, len(nodes))
 	baseline := make(map[string]trafficPair, len(nodes))
+	for _, n := range nodes {
+		if n.TrafficHistoryBaseUp != nil && n.TrafficHistoryBaseDown != nil {
+			baseline[n.UUID] = trafficPair{up: *n.TrafficHistoryBaseUp, down: *n.TrafficHistoryBaseDown}
+		}
+	}
 	upByNode := make(map[string]int64, len(nodes))
 	downByNode := make(map[string]int64, len(nodes))
 	lastAtByNode := make(map[string]time.Time, len(nodes))
@@ -564,17 +608,11 @@ func GetTrafficConsumptionRank(limit int, rankDate string) (*TrafficConsumptionR
 		}
 		seenNode[s.NodeUUID] = struct{}{}
 
-		var b database.NodeTrafficStat
-		res := database.DB.
-			Select("tx_bytes", "rx_bytes").
-			Where("node_uuid = ? AND reported_at < ?", s.NodeUUID, dayStart).
-			Order("reported_at DESC").
-			Limit(1).
-			Find(&b)
-		if res.Error != nil {
-			return nil, res.Error
+		b, found, err := trafficBeforeHour(database.DB, s.NodeUUID, hourKey(dayStart))
+		if err != nil {
+			return nil, err
 		}
-		if res.RowsAffected > 0 {
+		if found {
 			baseline[s.NodeUUID] = trafficPair{up: b.TXBytes, down: b.RXBytes}
 		}
 	}
@@ -644,7 +682,7 @@ func GetTrafficConsumptionRank(limit int, rankDate string) (*TrafficConsumptionR
 
 		updateAt := "--"
 		if t, ok := lastAtByNode[n.UUID]; ok && !t.IsZero() {
-			updateAt = t.Format("2006-01-02 15:04")
+			updateAt = t.Local().Format("2006-01-02 15:04")
 		}
 
 		items = append(items, TrafficConsumptionItem{
@@ -718,7 +756,7 @@ func QueryTrafficSeries(opts TrafficSeriesOptions) (*TrafficSeriesResult, error)
 	}
 
 	var node database.NodePool
-	if err := database.DB.Select("uuid", "name").Where("uuid = ?", nodeUUID).First(&node).Error; err != nil {
+	if err := database.DB.Select("uuid", "name", "traffic_history_base_up", "traffic_history_base_down").Where("uuid = ?", nodeUUID).First(&node).Error; err != nil {
 		return nil, err
 	}
 
@@ -735,28 +773,19 @@ func QueryTrafficSeries(opts TrafficSeriesOptions) (*TrafficSeriesResult, error)
 	if err := database.DB.
 		Select("reported_at", "hour_key", "tx_bytes", "rx_bytes").
 		Where("node_uuid = ? AND hour_key >= ? AND hour_key <= ?", nodeUUID, hourKey(startHour), hourKey(endHour)).
-		Order("reported_at ASC").
+		Order(trafficSampleOrder(database.DB, false)).
 		Find(&samples).Error; err != nil {
 		return nil, err
 	}
 
-	var baseline database.NodeTrafficStat
-	baselineUp := int64(0)
-	baselineDown := int64(0)
-	hasBaseline := false
-	baselineRes := database.DB.
-		Select("tx_bytes", "rx_bytes").
-		Where("node_uuid = ? AND reported_at < ?", nodeUUID, startHour).
-		Order("reported_at DESC").
-		Limit(1).
-		Find(&baseline)
-	if baselineRes.Error != nil {
-		return nil, baselineRes.Error
+	baseline, hasBaseline, err := trafficBeforeHour(database.DB, nodeUUID, hourKey(startHour))
+	if err != nil {
+		return nil, err
 	}
-	if baselineRes.RowsAffected > 0 {
+	baselineUp, baselineDown := baseline.TXBytes, baseline.RXBytes
+	if !hasBaseline && mode == "increment" && node.TrafficHistoryBaseUp != nil && node.TrafficHistoryBaseDown != nil {
 		hasBaseline = true
-		baselineUp = baseline.TXBytes
-		baselineDown = baseline.RXBytes
+		baselineUp, baselineDown = *node.TrafficHistoryBaseUp, *node.TrafficHistoryBaseDown
 	}
 
 	if hasDate && opts.Raw {
@@ -786,7 +815,7 @@ func QueryTrafficSeries(opts TrafficSeriesOptions) (*TrafficSeriesResult, error)
 
 			points = append(points, TrafficSeriesPoint{
 				Time:       s.ReportedAt.Format(time.RFC3339),
-				Label:      s.ReportedAt.Format("15:04"),
+				Label:      s.ReportedAt.Local().Format("15:04"),
 				UpBytes:    outUp,
 				DownBytes:  outDown,
 				TotalBytes: outUp + outDown,

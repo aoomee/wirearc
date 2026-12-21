@@ -203,6 +203,25 @@ func SaveCFTunnelSettings(data map[string]string) error {
 		"cf_tunnel_origin_url": true, "cf_tunnel_bind_main_process": true, "cf_tunnel_enabled": true,
 	}
 
+	// Panel and node tunnel handlers serialize these changes with nodeTunnelMu.
+	// Keep the lookup name and DNS cleanup target attached to the same ID.
+	id, err := readCFConfig("cf_tunnel_id")
+	if err != nil {
+		return err
+	}
+	if id != "" {
+		for _, key := range []string{"cf_tunnel_name", "cf_account_id", "cf_tunnel_subdomain"} {
+			if value, ok := data[key]; ok {
+				current, err := readCFConfig(key)
+				if err != nil {
+					return err
+				}
+				if strings.TrimSpace(value) != current {
+					return fmt.Errorf("请先解绑面板 Tunnel，再更换名称、账户或域名")
+				}
+			}
+		}
+	}
 	if domain := extractDomainHost(data["cf_tunnel_subdomain"]); domain != "" {
 		domainAssignmentMu.Lock()
 		release, err := reserveHosts(map[string]bool{domain: true}, "")
@@ -556,6 +575,10 @@ func CreateCFTunnel() (string, error) {
 		return "", fmt.Errorf("CF Account ID 未配置")
 	}
 
+	boundID, err := readCFConfig("cf_tunnel_id")
+	if err != nil {
+		return "", err
+	}
 	// [FIX-03] 先查询是否已存在同名 Tunnel
 	listURL := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel?name=%s&is_deleted=false",
 		accountID, url.QueryEscape(tunnelName))
@@ -578,7 +601,22 @@ func CreateCFTunnel() (string, error) {
 		if err := checkTunnelUnbound(id); err != nil {
 			return "", err
 		}
+		if boundID != "" {
+			if id != boundID {
+				return "", fmt.Errorf("同名 Tunnel 与面板绑定不符，已保留原绑定")
+			}
+			token, err := readCFConfig("cf_tunnel_token")
+			if err != nil {
+				return "", err
+			}
+			if token != "" {
+				return id, nil
+			}
+		}
 	} else {
+		if boundID != "" {
+			return "", fmt.Errorf("无法确认原面板 Tunnel，已取消重复创建")
+		}
 		endpoint := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/cfd_tunnel", accountID)
 		result, err := cfAPIRequest("POST", endpoint, map[string]interface{}{"name": tunnelName, "config_src": "cloudflare", "tunnel_secret": generateTunnelSecret()})
 		if err != nil {
@@ -2146,6 +2184,22 @@ func OneClickSetupCFTunnel(token, subdomain, domain, tunnelName string, progress
 		subdomain = "panel." + domain
 	}
 
+	// The UI proposes a random name per click. Retry by the persisted name
+	// even if the previous attempt stopped between allocation and token save.
+	previousHost, err := readCFConfig("cf_tunnel_subdomain")
+	if err != nil {
+		return err
+	}
+	if previousHost != "" && extractDomainHost(previousHost) == extractDomainHost(subdomain) {
+		previousName, err := readCFConfig("cf_tunnel_name")
+		if err != nil {
+			return err
+		}
+		subdomain = previousHost
+		if previousName != "" {
+			tunnelName = previousName
+		}
+	}
 	if tunnelName == "" {
 		tunnelName = "wirearc"
 	}

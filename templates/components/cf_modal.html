@@ -2887,26 +2887,25 @@
         cftShowSaveIndicator("saving", "保存中...");
 
         cftAutoSaveTimer = setTimeout(async () => {
-            const payload = {
-                cf_tunnel_enabled: document.getElementById("cft-enabled")
-                    .checked
-                    ? "true"
-                    : "false",
-            };
-
+            const enabled = document.getElementById("cft-enabled");
+            const requested = enabled.checked;
+            enabled.disabled = true;
             try {
                 const resp = await fetch("/api/cf/tunnel/settings", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(payload),
+                    body: JSON.stringify({ cf_tunnel_enabled: String(requested) }),
                 });
-                if (resp.ok) {
-                    cftShowSaveIndicator("success", "已保存");
-                } else {
-                    cftShowSaveIndicator("error", "保存失败");
-                }
+                const result = await resp.json();
+                if (!resp.ok || result.status !== "success")
+                    throw new Error("保存失败");
+                enabled.defaultChecked = requested;
+                cftShowSaveIndicator("success", "已保存");
             } catch (e) {
+                enabled.checked = enabled.defaultChecked;
                 cftShowSaveIndicator("error", "保存失败");
+            } finally {
+                enabled.disabled = false;
             }
         }, 600);
     }
@@ -2920,8 +2919,10 @@
             if (json.status === "success" && json.data) {
                 const d = json.data;
                 const enabledCb = document.getElementById("cft-enabled");
-                if (enabledCb)
-                    enabledCb.checked = d.cf_tunnel_enabled === "true";
+                if (enabledCb && !enabledCb.disabled) {
+                    enabledCb.defaultChecked = d.cf_tunnel_enabled === "true";
+                    enabledCb.checked = enabledCb.defaultChecked;
+                }
 
                 const tokenInput = document.getElementById("cft-token-input");
                 if (tokenInput) {

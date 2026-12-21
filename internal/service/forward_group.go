@@ -466,11 +466,15 @@ func DeleteForwardGroup(id string) error {
 		if err := tx.Model(&database.PortForward{}).Where("group_id = ?", id).Pluck("id", &memberIDs).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&database.PortForward{}).Where("group_id = ?", id).Updates(map[string]interface{}{
+		result := tx.Model(&database.PortForward{}).Where("group_id = ?", id).Updates(map[string]interface{}{
 			"removing": true,
 			"group_id": "",
-		}).Error; err != nil {
-			return err
+		})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != int64(len(memberIDs)) {
+			return errors.New("调度组成员未全部移除，已取消删除")
 		}
 		return requireSingleWrite(tx.Delete(&cur))
 	})

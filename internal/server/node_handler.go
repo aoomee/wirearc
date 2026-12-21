@@ -1105,13 +1105,26 @@ func apiUpdateTunnelNodeSetting(w http.ResponseWriter, r *http.Request) {
 	updates := map[string]interface{}{}
 	var createdID string
 	if id := strings.TrimSpace(req.TunnelID); id != "" {
-		if id != strings.TrimSpace(node.TunnelID) && strings.TrimSpace(node.TunnelToken) != "" {
+		if strings.TrimSpace(node.TunnelToken) == "" {
+			sendJSON(w, "error", "缺少匹配的 Tunnel Token，请使用自动创建")
+			return
+		}
+		if id != strings.TrimSpace(node.TunnelID) {
 			sendJSON(w, "error", "请先解绑原 Tunnel，再更换 Tunnel ID")
 			return
 		}
 		updates["tunnel_id"] = id
 	}
 	domain := strings.TrimSpace(req.TunnelDomain)
+	// Unbinding derives all DNS names from the saved domain.
+	previous := strings.TrimSpace(node.TunnelDomain)
+	if strings.TrimSpace(node.TunnelID) != "" && previous != "" && domain != "" {
+		if !strings.EqualFold(strings.TrimSuffix(previous, "."), strings.TrimSuffix(domain, ".")) {
+			sendJSON(w, "error", "请先解绑原 Tunnel，再更换域名")
+			return
+		}
+		domain = previous
+	}
 	if req.TunnelEnabled != nil {
 		updates["tunnel_enabled"] = *req.TunnelEnabled
 		if *req.TunnelEnabled {
@@ -1980,20 +1993,8 @@ func apiDeleteNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 1. 分批删除关联的流量统计数据，避免一次性删除大量行导致长事务锁表
-	//    每批删除 1000 条，每批独立事务，大幅降低锁持有时间和 WAL 压力。
-	deleted, batchErr := database.DeleteNodeTrafficStatsBatched(req.UUID, 1000)
-	if batchErr != nil {
-		logger.Log.Error("分批删除节点流量数据失败", "error", batchErr, "uuid", req.UUID, "deleted_so_far", deleted)
-		// 不阻断，继续删除节点本身
-	} else if deleted > 0 {
-		logger.Log.Info("已分批删除节点流量历史数据", "uuid", req.UUID, "total_deleted", deleted)
-	}
-
-	// 2. 删除节点记录
-	result := database.DB.Where("uuid = ?", req.UUID).Delete(&database.NodePool{})
-	if result.Error != nil || result.RowsAffected != 1 {
-		logger.Log.Error("删除节点失败", "error", result.Error, "uuid", req.UUID, "ip", clientIP, "path", reqPath)
+	if err := service.DeleteNodeWithTrafficHistory(req.UUID); err != nil {
+		logger.Log.Error("删除节点失败", "error", err, "uuid", req.UUID, "ip", clientIP, "path", reqPath)
 		sendJSON(w, "error", "数据库删除失败")
 		return
 	}

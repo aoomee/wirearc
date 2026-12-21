@@ -324,10 +324,19 @@ func (rt *Runtime) executeWGV2(ctx context.Context, cmd ServerCommand) (json.Raw
 				}
 				return nil, err
 			}
-		} else if !rt.nowTime().Before(rt.wgLeaseDeadline) || route.Interface != device || route.Server != server || route.Port != port || route.SourceDigest != cm.RealityConfigDigest() {
+		} else if !cm.WGRouteAuthorized(p.PairID, p.Revision) || !rt.nowTime().Before(rt.wgLeaseDeadline) || route.Interface != device || route.Server != server || route.Port != port || route.SourceDigest != cm.RealityConfigDigest() {
 			rt.stopWGRouteLease()
 			_ = rt.singboxMgr.FenceWGRoute(ctx)
 			return nil, errors.New("active route dependency changed")
+		}
+		// Verification drops wgRouteMu. A successful remote probe says nothing
+		// about the local child still being alive when we renew the lease.
+		if !rt.singboxMgr.Status().Running {
+			if cmd.Action == "wg-v2-route" {
+				rt.stopWGRouteLease()
+				_ = rt.singboxMgr.FenceWGRoute(ctx)
+			}
+			return nil, fmt.Errorf("entry sing-box stopped during verification: %w", wgrelay.ErrProbeTimeout)
 		}
 		rt.renewWGRouteLease()
 		status.Phase = "active"
