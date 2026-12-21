@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"wirearc/internal/logger"
 
@@ -178,9 +179,10 @@ func saveDBConfigBytes(data []byte) error {
 	if dir == "" || dir == "." {
 		dir = "data"
 	}
-	if err := os.MkdirAll(dir, os.ModePerm); err != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("创建配置目录失败: %w", err)
 	}
+	_ = os.Chmod(dir, 0700)
 	tmp, err := os.CreateTemp(dir, ".dbconfig-*.tmp")
 	if err != nil {
 		return fmt.Errorf("创建临时配置文件失败: %w", err)
@@ -342,7 +344,12 @@ func loadDefaultPortsFromSysConfig(tx *gorm.DB) map[string]int {
 	// 携带的 Model/Where 等子句污染查询，导致结果不全。
 	cleanDB := tx.Session(&gorm.Session{NewDB: true})
 	var cfgs []SysConfig
-	cleanDB.Where("key IN ?", keys).Find(&cfgs)
+	if err := cleanDB.Where("key IN ?", keys).Find(&cfgs).Error; err != nil {
+		if logger.Log != nil {
+			logger.Log.Warn("读取默认协议端口配置失败，回退内置默认端口", "error", err)
+		}
+		return map[string]int{}
+	}
 
 	// 构建 Key -> Value 映射
 	valueByKey := make(map[string]string, len(cfgs))
@@ -542,6 +549,12 @@ func openSQLite() (*gorm.DB, error) {
 	sqlDB.SetMaxIdleConns(1)
 	sqlDB.SetConnMaxLifetime(time.Hour)
 
+	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
+		if info, statErr := os.Lstat(p); statErr == nil && info.Mode().IsRegular() {
+			_ = os.Chmod(p, 0600)
+		}
+	}
+
 	return db, nil
 }
 
@@ -550,15 +563,16 @@ func buildPostgresDSN(cfg DBConfig) string {
 	if cfg.Port == 0 {
 		cfg.Port = 5432
 	}
-	if cfg.SSLMode == "" {
-		cfg.SSLMode = "disable"
+	sslMode := strings.ToLower(strings.TrimSpace(cfg.SSLMode))
+	if sslMode == "" {
+		sslMode = "disable"
 	}
 	// Quote each pgx keyword value independently, including empty passwords.
 	quote := func(value string) string {
 		return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(value) + "'"
 	}
 	return fmt.Sprintf("host=%s port=%d user=%s password=%s dbname=%s sslmode=%s TimeZone=Asia/Shanghai connect_timeout=10",
-		quote(cfg.Host), cfg.Port, quote(cfg.User), quote(cfg.Password), quote(cfg.DBName), quote(cfg.SSLMode))
+		quote(cfg.Host), cfg.Port, quote(cfg.User), quote(cfg.Password), quote(cfg.DBName), quote(sslMode))
 }
 
 // openPostgres 打开 PostgreSQL 数据库连接
@@ -604,8 +618,14 @@ func migrateAirportNodeForeignKey(db *gorm.DB) error {
 			return err
 		}
 		if found {
-			if err := tx.Exec("CREATE TABLE airport_node_orphans AS SELECT *" + orphans).Error; err != nil {
-				return err
+			if tx.Migrator().HasTable("airport_node_orphans") {
+				if err := tx.Exec("INSERT INTO airport_node_orphans SELECT *" + orphans).Error; err != nil {
+					return err
+				}
+			} else {
+				if err := tx.Exec("CREATE TABLE airport_node_orphans AS SELECT *" + orphans).Error; err != nil {
+					return err
+				}
 			}
 			if err := tx.Exec("DELETE" + orphans).Error; err != nil {
 				return err
@@ -694,8 +714,12 @@ func openPostgresWithRetry(cfg DBConfig, deadline time.Duration) (*gorm.DB, erro
 
 // InitDBWithError 初始化数据库连接并同步表结构；任何配置损坏或所选数据库不可用均返回明确错误，绝不回退或覆写配置。
 func InitDBWithError() error {
-	if err := os.MkdirAll(filepath.Dir(dbConfigPath), os.ModePerm); err != nil {
+	dataDir := filepath.Dir(dbConfigPath)
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
 		return fmt.Errorf("创建 data 目录失败: %w", err)
+	}
+	if dataDir == "data" {
+		_ = os.Chmod(dataDir, 0700)
 	}
 
 	cfg, err := LoadDBConfigStrict()
@@ -924,7 +948,7 @@ func copySnapshot(srcTx, dstDB *gorm.DB, batchSize int, initialize bool) error {
 		}
 		expectedCounts["node_pool"] = n
 
-		if n, err = migrateTableTx[AgentIdentity](srcTx, dstTx, "agent_identities", false); err != nil {
+		if n, err = migrateAgentIdentitiesTx(srcTx, dstTx); err != nil {
 			return fmt.Errorf("迁移 agent_identities 失败: %w", err)
 		}
 		expectedCounts["agent_identities"] = n
@@ -1110,6 +1134,30 @@ func migrateTableTx[T any](srcTx, dstTx *gorm.DB, tableName string, required boo
 	if err := stmt.Parse(&records[0]); err != nil {
 		return 0, fmt.Errorf("解析目标表 %s 结构失败: %w", tableName, err)
 	}
+	if stmt.Schema != nil {
+		// PostgreSQL strictly enforces varchar(N) column widths whereas SQLite does not.
+		// Truncate over-long non-key string values before insertion to keep migrations atomic.
+		if dstTx.Dialector != nil && dstTx.Dialector.Name() == "postgres" {
+			for i := range records {
+				rv := reflect.ValueOf(&records[i]).Elem()
+				for _, f := range stmt.Schema.Fields {
+					if f.DBName == "" || f.PrimaryKey || f.Unique || f.Size <= 0 || f.DataType != schema.String {
+						continue
+					}
+					val, isZero := f.ValueOf(ctx, rv)
+					if isZero {
+						continue
+					}
+					s, ok := val.(string)
+					if !ok || utf8.RuneCountInString(s) <= f.Size {
+						continue
+					}
+					truncated := string([]rune(s)[:f.Size])
+					_ = f.Set(ctx, rv, truncated)
+				}
+			}
+		}
+	}
 	if stmt.Schema != nil && len(stmt.Schema.PrimaryFields) > 0 {
 		var defaultedFields []*schema.Field
 		for _, f := range stmt.Schema.Fields {
@@ -1291,21 +1339,53 @@ func ClearTrafficStatsWithBaseline(nodeUUID string, batchSize int, up, down int6
 
 // ------------------- PostgreSQL VACUUM -------------------
 
+// migrateAgentIdentitiesTx 迁移仍在 node_pool 中存在关联节点的 Agent 身份记录，
+// 自动跳过历史版本删除节点时残留的孤儿记录，避免阻断 SQLite → PostgreSQL 迁移。
+func migrateAgentIdentitiesTx(srcTx, dstTx *gorm.DB) (int64, error) {
+	const tableName = "agent_identities"
+	if !srcTx.Migrator().HasTable(tableName) {
+		return 0, nil
+	}
+	var records []AgentIdentity
+	if err := srcTx.Where("EXISTS (SELECT 1 FROM node_pool np WHERE np.uuid = agent_identities.node_uuid)").Find(&records).Error; err != nil {
+		return 0, fmt.Errorf("读取源表 %s 失败: %w", tableName, err)
+	}
+	var total int64
+	if err := srcTx.Model(&AgentIdentity{}).Count(&total).Error; err == nil && total > int64(len(records)) && logger.Log != nil {
+		logger.Log.Warn("迁移时已跳过孤儿 agent_identities 记录", "skipped", total-int64(len(records)))
+	}
+	if len(records) == 0 {
+		return 0, nil
+	}
+	if migrateBeforeInsert != nil {
+		if err := migrateBeforeInsert(tableName, 0); err != nil {
+			return 0, err
+		}
+	}
+	if err := dstTx.Session(&gorm.Session{SkipHooks: true}).CreateInBatches(records, 100).Error; err != nil {
+		return 0, fmt.Errorf("写入目标表 %s 失败: %w", tableName, err)
+	}
+	return int64(len(records)), nil
+}
+
 // VacuumDatabase 对 PostgreSQL 执行 VACUUM（回收已删除行占用的磁盘空间）。
 // PostgreSQL 使用 MVCC 机制，DELETE 只是标记行为"死元组"，磁盘空间不会立即释放，
 // 必须通过 VACUUM 回收。普通 VACUUM 回收空间供表复用，VACUUM FULL 会彻底压缩表文件
 // 但需要排他锁。此函数执行普通 VACUUM（非阻塞），适合在线运行。
 func VacuumDatabase() error {
-	cfg := LoadDBConfig()
-	if cfg.Type != "postgres" {
+	dbMu.RLock()
+	defer dbMu.RUnlock()
+	if DB == nil || DB.Dialector == nil || DB.Dialector.Name() != "postgres" {
 		return fmt.Errorf("VACUUM 仅适用于 PostgreSQL 数据库")
 	}
 	sqlDB, err := DB.DB()
 	if err != nil {
 		return fmt.Errorf("获取底层连接失败: %w", err)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
 	// VACUUM 不能在事务中执行，直接使用底层 sql.DB
-	_, err = sqlDB.Exec("VACUUM")
+	_, err = sqlDB.ExecContext(ctx, "VACUUM")
 	if err != nil {
 		return fmt.Errorf("执行 VACUUM 失败: %w", err)
 	}
@@ -1314,13 +1394,20 @@ func VacuumDatabase() error {
 
 // VacuumTable 对 PostgreSQL 指定表执行 VACUUM。
 func VacuumTable(tableName string) error {
-	cfg := LoadDBConfig()
-	if cfg.Type != "postgres" {
+	dbMu.RLock()
+	defer dbMu.RUnlock()
+	if DB == nil || DB.Dialector == nil || DB.Dialector.Name() != "postgres" {
 		return fmt.Errorf("VACUUM 仅适用于 PostgreSQL 数据库")
 	}
-	// 表名白名单，防止 SQL 注入
+	// 表名白名单，防止 SQL 注入（覆盖全部托管表）
 	allowed := map[string]bool{
 		"node_pool":                    true,
+		"agent_identities":             true,
+		"wg_pairs":                     true,
+		"wg_pair_nodes":                true,
+		"dns_providers":                true,
+		"forward_groups":               true,
+		"port_forwards":                true,
 		"node_traffic_stats":           true,
 		"sys_config":                   true,
 		"airport_subs":                 true,
@@ -1336,11 +1423,27 @@ func VacuumTable(tableName string) error {
 	if err != nil {
 		return fmt.Errorf("获取底层连接失败: %w", err)
 	}
-	_, err = sqlDB.Exec("VACUUM " + tableName)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	_, err = sqlDB.ExecContext(ctx, "VACUUM "+tableName)
 	if err != nil {
 		return fmt.Errorf("执行 VACUUM %s 失败: %w", tableName, err)
 	}
 	return nil
+}
+
+// CloseDB 关闭当前数据库连接池（确保 SQLite 完成 WAL checkpoint，PostgreSQL 优雅释放连接）。
+func CloseDB() error {
+	dbMu.Lock()
+	defer dbMu.Unlock()
+	if DB == nil {
+		return nil
+	}
+	sqlDB, err := DB.DB()
+	if err != nil {
+		return err
+	}
+	return sqlDB.Close()
 }
 
 // ------------------- 辅助函数 -------------------

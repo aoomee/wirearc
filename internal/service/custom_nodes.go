@@ -62,7 +62,7 @@ func ListCustomNodes() ([]database.CustomNode, error) {
 func AddCustomNode(link string, routingType int) (*database.CustomNode, error) {
 	link = strings.TrimSpace(link)
 	protocol := DetectProtocolFromLink(link)
-	name := DetectNameFromLink(link)
+	name := truncateRunes(DetectNameFromLink(link), 255)
 
 	node := &database.CustomNode{
 		Link:        link,
@@ -84,7 +84,7 @@ func AddCustomNode(link string, routingType int) (*database.CustomNode, error) {
 func UpdateCustomNode(id string, link string, routingType int) error {
 	link = strings.TrimSpace(link)
 	protocol := DetectProtocolFromLink(link)
-	name := DetectNameFromLink(link)
+	name := truncateRunes(DetectNameFromLink(link), 255)
 
 	updates := map[string]interface{}{
 		"link":         link,

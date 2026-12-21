@@ -664,21 +664,28 @@
         let host = useTunnel ? tunnelBase : panelBase || fallbackHost;
         host = host.replace(/\/+$/, "");
 
+        const escScriptHtml = (val) => String(val ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+
         // 新版使用 /api/public/new-install-script 端点
-        const installScriptUrl = `${host}/api/public/new-install-script?id=${currentScriptNode.install_id}`;
+        const installScriptUrl = `${host}/api/public/new-install-script?id=${encodeURIComponent(currentScriptNode.install_id || '')}`;
 
         // 构造命令：新版极简命令，支持 --report-url 与自动绑定 --enroll-token
-        let cmdHtml = `<span class="hl-cmd">bash</span> <span class="hl-param">-c</span> <span class="hl-string">"$(curl -fsSL ${installScriptUrl})"</span>`;
+        let cmdHtml = `<span class="hl-cmd">bash</span> <span class="hl-param">-c</span> <span class="hl-string">"$(curl -fsSL ${escScriptHtml(installScriptUrl)})"</span>`;
         let rawCmd = `bash -c "$(curl -fsSL ${installScriptUrl})"`;
         const extraHtml = [];
         const extraRaw = [];
 
         if (useTunnel) {
-            extraHtml.push(`<span class="hl-param">--report-url</span> <span class="hl-string">${host}</span>`);
+            extraHtml.push(`<span class="hl-param">--report-url</span> <span class="hl-string">${escScriptHtml(host)}</span>`);
             extraRaw.push(`--report-url ${host}`);
         }
         if (currentInstallEnrollToken) {
-            extraHtml.push(`<span class="hl-param">--enroll-token</span> <span class="hl-string">${currentInstallEnrollToken}</span>`);
+            extraHtml.push(`<span class="hl-param">--enroll-token</span> <span class="hl-string">${escScriptHtml(currentInstallEnrollToken)}</span>`);
             extraRaw.push(`--enroll-token ${currentInstallEnrollToken}`);
         }
         if (extraRaw.length > 0) {

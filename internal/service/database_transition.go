@@ -41,6 +41,14 @@ func flushTrafficBeforeRestart(h *TrafficHub) error {
 	return SaveNodeTrafficTotalsBatch(batch, now)
 }
 
+// FlushTrafficSnapshot flushes dirty in-memory traffic totals to DB without
+// stopping live ingestion (e.g. before a copy-only SQLite -> PostgreSQL migration).
+func FlushTrafficSnapshot() error {
+	trafficTransitionMu.RLock()
+	defer trafficTransitionMu.RUnlock()
+	return flushTrafficBeforeRestart(globalHubPtr.Load())
+}
+
 // SwitchPanelDatabase reserves child-process ownership before the SQLite write
 // barrier. A concurrent tunnel start may itself be waiting for the database.
 func SwitchPanelDatabase(cfg database.DBConfig, migrate bool, notify func(), restart func() error) error {

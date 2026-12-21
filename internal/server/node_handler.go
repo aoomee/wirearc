@@ -174,6 +174,11 @@ func apiUpdateNode(w http.ResponseWriter, r *http.Request) {
 	clientIP := r.RemoteAddr
 	reqPath := r.URL.Path
 
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
 	var req struct {
 		database.NodePool
 		TrafficLimit           *int64  `json:"traffic_limit"`

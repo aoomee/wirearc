@@ -675,15 +675,25 @@ func detectLibCByDistro() string {
 
 // --- 内部辅助函数 ---
 
-// downloadFile 使用 HTTP GET 下载文件
-func downloadFile(ctx context.Context, url string, dst *os.File) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+// downloadFile 使用 HTTP GET 下载文件（限制体积并禁止 HTTPS 降级重定向）
+func downloadFile(ctx context.Context, downloadURL string, dst *os.File) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
 	if err != nil {
 		return err
 	}
 
+	const maxArchiveBytes = 128 << 20 // 128 MiB 上限
 	client := &http.Client{
 		Timeout: 5 * time.Minute, // 下载大文件给足时间
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("重定向次数过多")
+			}
+			if len(via) > 0 && via[0].URL.Scheme == "https" && next.URL.Scheme != "https" {
+				return fmt.Errorf("拒绝 HTTPS 降级重定向至 %s", next.URL.Scheme)
+			}
+			return nil
+		},
 	}
 
 	resp, err := client.Do(req)
@@ -696,9 +706,13 @@ func downloadFile(ctx context.Context, url string, dst *os.File) error {
 		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status)
 	}
 
-	written, err := io.Copy(dst, resp.Body)
+	limited := io.LimitReader(resp.Body, maxArchiveBytes+1)
+	written, err := io.Copy(dst, limited)
 	if err != nil {
 		return err
+	}
+	if written > maxArchiveBytes {
+		return fmt.Errorf("下载文件体积超过限制 (%d bytes)", maxArchiveBytes)
 	}
 
 	log.Printf("[SingBox] 下载完成: %d bytes", written)
@@ -746,21 +760,45 @@ func extractSingBox(archive io.Reader, destPath, version, archSuffix string) err
 
 			log.Printf("[SingBox] 找到匹配条目: %s, 大小: %d bytes", header.Name, header.Size)
 
-			// 先创建目标文件
-			out, err := os.OpenFile(destPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0755)
-			if err != nil {
-				return fmt.Errorf("创建目标文件失败: %w", err)
+			const maxBinaryBytes = 256 << 20 // 256 MiB 解压上限，防 tar/gzip 炸弹
+			if header.Size > maxBinaryBytes {
+				return fmt.Errorf("二进制体积超过限制: %d bytes", header.Size)
 			}
 
-			// 立即复制内容并关闭文件（不使用 defer）
-			written, copyErr := io.Copy(out, tr)
-			closeErr := out.Close()
+			// 原子提取：先写入同目录临时文件、刷盘、设置权限，再原子重命名覆盖目标文件
+			tmpOut, err := os.CreateTemp(filepath.Dir(destPath), ".sing-box-*.tmp")
+			if err != nil {
+				return fmt.Errorf("创建临时目标文件失败: %w", err)
+			}
+			tmpPath := tmpOut.Name()
+
+			written, copyErr := io.Copy(tmpOut, io.LimitReader(tr, maxBinaryBytes+1))
+			if copyErr == nil && written > maxBinaryBytes {
+				copyErr = fmt.Errorf("解压二进制体积超过限制 (%d bytes)", maxBinaryBytes)
+			}
+			syncErr := tmpOut.Sync()
+			chmodErr := tmpOut.Chmod(0755)
+			closeErr := tmpOut.Close()
 
 			if copyErr != nil {
+				_ = os.Remove(tmpPath)
 				return fmt.Errorf("写入二进制失败: %w", copyErr)
 			}
+			if syncErr != nil {
+				_ = os.Remove(tmpPath)
+				return fmt.Errorf("刷盘二进制失败: %w", syncErr)
+			}
+			if chmodErr != nil {
+				_ = os.Remove(tmpPath)
+				return fmt.Errorf("设置二进制权限失败: %w", chmodErr)
+			}
 			if closeErr != nil {
+				_ = os.Remove(tmpPath)
 				return fmt.Errorf("关闭文件失败: %w", closeErr)
+			}
+			if err := os.Rename(tmpPath, destPath); err != nil {
+				_ = os.Remove(tmpPath)
+				return fmt.Errorf("原子替换二进制失败: %w", err)
 			}
 
 			log.Printf("[SingBox] 解压完成: 写入 %d bytes 到 %s", written, destPath)

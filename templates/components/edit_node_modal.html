@@ -1748,6 +1748,15 @@
             badgeColor = c.text;
         }
 
+        const escEditHtml = (val) => String(val ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+        const safeProto = escEditHtml(proto);
+        const safeLink = escEditHtml(link);
+
         // 如果是锁定模式，不显示折叠箭头
         let chevronHtml = isLocked ? '' : `<svg class="proto-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>`;
 
@@ -1757,11 +1766,11 @@
                 <div class="proto-title">
                     ${chevronHtml}
                     <span class="proto-badge" style="color:${badgeColor}; border-color:${badgeColor}20; background:${badgeColor}10;">
-                        ${proto.toUpperCase()}
+                        ${safeProto.toUpperCase()}
                     </span>
                 </div>
                 <div class="proto-actions" onclick="event.stopPropagation()">
-                    <div class="proto-ipmode-capsule" data-proto="${proto}" onclick="toggleProtoIPModeCapsule(this, event)">
+                    <div class="proto-ipmode-capsule" data-proto="${safeProto}" onclick="toggleProtoIPModeCapsule(this, event)">
                         <button type="button" class="proto-ipmode-item ${protoIPMode === 1 ? 'active' : ''}" data-val="1" onclick="selectProtoIPMode(this, 1, event)">仅IPv4</button>
                         <button type="button" class="proto-ipmode-item ${protoIPMode === 2 ? 'active' : ''}" data-val="2" onclick="selectProtoIPMode(this, 2, event)">仅IPv6</button>
                         <button type="button" class="proto-ipmode-item ${protoIPMode === 3 ? 'active' : ''}" data-val="3" onclick="selectProtoIPMode(this, 3, event)">双栈</button>
@@ -1782,7 +1791,7 @@
             // ✨ 给 textarea 加上 oninput="autoResizeTextarea(this); markAsModified()"
             html += `
             <div class="proto-body">
-                <textarea class="link-textarea" placeholder="${proto}://..." oninput="autoResizeTextarea(this); markAsModified()" onchange="markAsModified()">${link}</textarea>
+                <textarea class="link-textarea" placeholder="${safeProto}://..." oninput="autoResizeTextarea(this); markAsModified()" onchange="markAsModified()">${safeLink}</textarea>
             </div>`;
         }
 
@@ -2504,6 +2513,12 @@
     // IP 渲染相关辅助函数
     function renderIPInputs(ipv4, ipv6) {
         const ipContainer = document.getElementById('ipEditContainer');
+        const escIP = (val) => String(val || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
         const v4 = ipv4 || '';
         const v6 = ipv6 || '';
         let html = '';
@@ -2512,14 +2527,14 @@
         const v4Html = `
             <div class="edit-section" id="section-ipv4" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
                 <label class="section-label" style="margin-bottom: 0; white-space: nowrap; width: 70px;">IPv4 地址</label>
-                <input type="text" id="editNodeIPV4" class="ip-input" value="${v4}" placeholder="x.x.x.x" oninput="triggerNodeAutoSave()" style="flex: 1; text-align: center;">
+                <input type="text" id="editNodeIPV4" class="ip-input" value="${escIP(v4)}" placeholder="x.x.x.x" oninput="triggerNodeAutoSave()" style="flex: 1; text-align: center;">
             </div>`;
 
         // [修改点] 将 v6Html 更改为 Flex 横向布局，标签限宽，输入框居中
         const v6Html = `
             <div class="edit-section" id="section-ipv6" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
                 <label class="section-label" style="margin-bottom: 0; white-space: nowrap; width: 70px;">IPv6 地址</label>
-                <input type="text" id="editNodeIPV6" class="ip-input" value="${v6}" placeholder="::1" oninput="triggerNodeAutoSave()" style="flex: 1; text-align: center;">
+                <input type="text" id="editNodeIPV6" class="ip-input" value="${escIP(v6)}" placeholder="::1" oninput="triggerNodeAutoSave()" style="flex: 1; text-align: center;">
             </div>`;
 
         if (v4 && v6) {

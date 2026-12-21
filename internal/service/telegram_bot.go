@@ -657,9 +657,36 @@ func sendNodeStatusNotification(nodeName string, online bool, eventTime time.Tim
 	return sentAny
 }
 
+var (
+	tgLoginFailNotifyMu   sync.Mutex
+	tgLoginFailNotifyLast = make(map[string]time.Time)
+)
+
+const tgLoginFailNotifyCooldown = 30 * time.Second
+
+func allowTGLoginFailNotification(ip string, now time.Time) bool {
+	tgLoginFailNotifyMu.Lock()
+	defer tgLoginFailNotifyMu.Unlock()
+	if len(tgLoginFailNotifyLast) > 1024 {
+		for k, ts := range tgLoginFailNotifyLast {
+			if now.Sub(ts) >= tgLoginFailNotifyCooldown {
+				delete(tgLoginFailNotifyLast, k)
+			}
+		}
+	}
+	if last, ok := tgLoginFailNotifyLast[ip]; ok && now.Sub(last) < tgLoginFailNotifyCooldown {
+		return false
+	}
+	tgLoginFailNotifyLast[ip] = now
+	return true
+}
+
 // SendAdminLoginNotification 发送后台登录通知到 TG 白名单用户
 // success=true 表示登录成功；success=false 表示登录失败
 func SendAdminLoginNotification(username, loginIP string, loginTime time.Time, success bool, reason string) bool {
+	if !success && !allowTGLoginFailNotification(strings.TrimSpace(loginIP), time.Now()) {
+		return false
+	}
 	keys := []string{"tg_bot_enabled", "tg_bot_token", "tg_bot_whitelist", "tg_login_notify_mode", "tg_login_notify_enabled"}
 	var cfgList []database.SysConfig
 	if err := database.DB.Where("key IN ?", keys).Find(&cfgList).Error; err != nil {
@@ -1075,6 +1102,11 @@ func runTelegramBot(ctx context.Context) {
 			}
 			// 采用协程并发处理每条消息，避免因为某一条消息卡顿阻塞整体的接收队列，提升多用户并发响应速度
 			go func(upd tgbotapi.Update) {
+				defer func() {
+					if r := recover(); r != nil {
+						logger.Log.Error("TG Bot 更新处理发生 panic，已安全恢复", "panic", r)
+					}
+				}()
 				// 处理消息 (Message)
 				if upd.Message != nil {
 					handleMessage(bot, upd.Message, whitelist)
@@ -1146,8 +1178,15 @@ func getBaseURLAndToken() (string, string) {
 
 // 处理普通消息
 func handleMessage(bot *tgbotapi.BotAPI, message *tgbotapi.Message, whitelistStr string) {
-	if !message.IsCommand() {
+	if message == nil || !message.IsCommand() {
 		return // 目前只响应命令
+	}
+	if message.From == nil || message.Chat == nil {
+		return // 忽略频道或匿名管理员消息，避免空指针 panic
+	}
+	// 仅允许私聊交互，防止订阅 Token 与节点凭据泄漏到群聊
+	if !message.Chat.IsPrivate() {
+		return
 	}
 
 	// 白名单验证
@@ -1188,9 +1227,16 @@ func sendSubMenu(bot *tgbotapi.BotAPI, chatID int64) {
 
 // 处理点击 Inline Keyboard 回调事件
 func handleCallbackQuery(bot *tgbotapi.BotAPI, callbackQuery *tgbotapi.CallbackQuery, whitelistStr string) {
+	if callbackQuery == nil || callbackQuery.From == nil {
+		return
+	}
 	// 同样需要进行白名单验证 (防止之前的消息被转发或未授权用户点击)
 	if !isUserAllowed(callbackQuery.From.ID, whitelistStr) {
 		bot.Request(tgbotapi.NewCallback(callbackQuery.ID, "⛔ 未经授权"))
+		return
+	}
+	if callbackQuery.Message == nil || callbackQuery.Message.Chat == nil || !callbackQuery.Message.Chat.IsPrivate() {
+		bot.Request(tgbotapi.NewCallback(callbackQuery.ID, "⚠️ 请在私聊中使用此机器人"))
 		return
 	}
 
@@ -1203,6 +1249,11 @@ func handleCallbackQuery(bot *tgbotapi.BotAPI, callbackQuery *tgbotapi.CallbackQ
 
 	// 采用异步处理以提升点击按钮时的响应速度
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Log.Error("TG Bot 回调处理发生 panic，已安全恢复", "panic", r)
+			}
+		}()
 		switch data {
 		case "menu_sub_center":
 			// 点击“订阅中心”，修改原消息，显示二级菜单
@@ -1269,10 +1320,13 @@ func handleCallbackQuery(bot *tgbotapi.BotAPI, callbackQuery *tgbotapi.CallbackQ
 
 		case "menu_tg_proxy":
 			var nodes []database.NodePool
-			database.DB.Where("is_blocked = ? AND ipv6 != ''", false).Find(&nodes)
+			database.DB.Where("is_blocked = ? AND traffic_threshold_reached = ? AND ipv6 != ''", false, false).Find(&nodes)
 
 			var tgProxies []string
 			for _, node := range nodes {
+				if contains(node.DisabledLinks, "socks5") {
+					continue
+				}
 				if link, ok := node.Links["socks5"]; ok && link != "" {
 					parsedNode := ParseLinkToClashNode(link, "")
 					if parsedNode != nil && parsedNode.Type == "socks5" {
@@ -1527,15 +1581,18 @@ func handleNodeInfo(bot *tgbotapi.BotAPI, chatID int64, messageID int, data stri
 
 	sb.WriteString("\n🔗 **协议链接：**\n")
 	hasLink := false
-	for protoType, link := range node.Links {
-		if link != "" {
-			sb.WriteString(fmt.Sprintf("**%s**: `%s`\n", strings.ToUpper(protoType), link))
-			hasLink = true
+	if node.IsBlocked || node.TrafficThresholdReached {
+		sb.WriteString("⚠️ 该节点已禁用或已触发流量阈值停机，暂不展示协议链接。\n")
+	} else {
+		for protoType, link := range node.Links {
+			if link != "" && !contains(node.DisabledLinks, protoType) {
+				sb.WriteString(fmt.Sprintf("**%s**: `%s`\n", strings.ToUpper(protoType), link))
+				hasLink = true
+			}
 		}
-	}
-
-	if !hasLink {
-		sb.WriteString("⚠️ 该节点目前没有任何协议链接。\n")
+		if !hasLink {
+			sb.WriteString("⚠️ 该节点目前没有任何可用协议链接。\n")
+		}
 	}
 
 	editMsg := tgbotapi.NewEditMessageText(chatID, messageID, sb.String())

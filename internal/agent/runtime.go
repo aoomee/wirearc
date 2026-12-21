@@ -4,13 +4,13 @@ package agent
 import (
 	"bufio"
 	"context"
-	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -265,6 +265,12 @@ func (rt *Runtime) createSingboxManager() *singbox.Manager {
 //  3. 🆕 主动从面板拉取初始化配置（使用 install_id）
 //  4. 等待后端通过 WS 下发（最终兜底）
 func (rt *Runtime) initSingBox(ctx context.Context) {
+	// 第一时间终止遗留的 sing-box 进程（例如 Agent execve 更新后旧 sing-box 仍在运行），
+	// 防止后续初始化阶段早退或阻塞时，旧 WG 转发进程脱离租约监管继续运行。
+	if rt.singboxMgr.KillOrphanProcess() {
+		log.Printf("[Agent] 启动时已终止遗留的 sing-box 进程")
+	}
+
 	cfgMgr := rt.singboxMgr.GetConfigManager()
 
 	// 优先级 1：检查主配置文件中是否已有协议配置
@@ -314,13 +320,7 @@ func (rt *Runtime) initSingBox(ctx context.Context) {
 		}
 	}
 
-	// 🆕 检测并终止遗留的 sing-box 进程（Agent 通过 execve 更新后，旧 sing-box 仍在运行）
-	// 必须在端口冲突检测之前执行，否则旧 sing-box 占用的端口会被误报为冲突
-	if rt.singboxMgr.KillOrphanProcess() {
-		log.Printf("[Agent] 已终止遗留的 sing-box 进程，准备启动新实例")
-	}
-
-	// 🆕 端口冲突预检测（首次启动，不排除任何端口）
+	// 端口冲突预检测（首次启动，不排除任何端口）
 	portConflicts := singbox.CheckPortConflicts(cfgMgr.Protocols, nil)
 	if len(portConflicts) > 0 {
 		conflictMsg := singbox.FormatPortConflictsMessage(portConflicts)
@@ -372,15 +372,15 @@ func (rt *Runtime) fetchAndBuildProtocolConfig(ctx context.Context) (*singbox.Pr
 	}
 
 	apiURL := fmt.Sprintf("%s/api/agent/init-config?install_id=%s",
-		strings.TrimRight(panelURL, "/"), rt.cfg.InstallID)
+		strings.TrimRight(panelURL, "/"), url.QueryEscape(rt.cfg.InstallID))
 
 	log.Printf("[Agent] 正在从面板拉取初始化配置: %s", apiURL)
 
-	// 2. 发起 HTTP 请求（带超时，跳过自签证书验证）
+	// 2. 发起 HTTP 请求（校验 TLS 证书且禁止重定向，防止凭据外泄或 MITM 注入配置）
 	client := &http.Client{
 		Timeout: 15 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
 		},
 	}
 
@@ -389,6 +389,9 @@ func (rt *Runtime) fetchAndBuildProtocolConfig(ctx context.Context) (*singbox.Pr
 		return nil, fmt.Errorf("创建请求失败: %w", err)
 	}
 	req.Header.Set("User-Agent", "wirearc-agent/"+AgentVersion)
+	if rt.cfg.AgentToken != "" {
+		req.Header.Set("Authorization", "Bearer "+rt.cfg.AgentToken)
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -865,10 +868,10 @@ func (rt *Runtime) handleCommand(cmd ServerCommand, reply func(CommandResult)) {
 		rt.executeWGCommand(cmd, reply)
 		return
 	}
-	if rt.singboxMgr != nil && (cmd.Action == "reset-links" || cmd.Action == "reinstall-singbox" || cmd.Action == "push-config") {
+	if rt.singboxMgr != nil && (cmd.Action == "reset-links" || cmd.Action == "reinstall-singbox" || cmd.Action == "push-config" || cmd.Action == "tunnel-prepare" || cmd.Action == "tunnel-start" || cmd.Action == "tunnel-stop") {
 		route, err := rt.singboxMgr.GetConfigManager().GetWGRoute()
 		if err != nil || (route != nil && route.Mode != "direct") {
-			reply(CommandResult{Type: "result", Status: "error", Message: "请先明确停用并清理 WG 出站，再修改普通协议"})
+			reply(CommandResult{Type: "result", Status: "error", Message: "请先明确停用并清理 WG 出站，再修改普通协议或隧道"})
 			return
 		}
 	}
@@ -923,7 +926,29 @@ func (rt *Runtime) executeCheckAgentUpdate(reply func(CommandResult)) {
 	reply(CommandResult{Type: "progress", Status: "ok", Stage: "正在检查 GitHub 最新版本..."})
 	go func() {
 		reexecNotified := false
-		outcome, targetVer, err := rt.updater.CheckAndUpdateWithNotify(context.Background(), func(targetVersion string) {
+		lockedForReexec := false
+		defer func() {
+			if lockedForReexec {
+				rt.commandMu.Unlock()
+			}
+		}()
+		baseCtx := rt.commandCtx
+		if baseCtx == nil {
+			baseCtx = context.Background()
+		}
+		updateCtx, cancel := context.WithTimeout(baseCtx, 5*time.Minute)
+		defer cancel()
+		outcome, targetVer, err := rt.updater.CheckAndUpdateWithNotify(updateCtx, func(targetVersion string) {
+			// 在 syscall.Exec 前同步命令锁与 WG 路由锁，停止租约并关闭 sing-box，
+			// 避免 execve 保留旧进程树导致活动 WG 路由脱离租约继续转发，或打断在途 WG 命令。
+			rt.commandMu.Lock()
+			lockedForReexec = true
+			rt.wgRouteMu.Lock()
+			rt.stopWGRouteLease()
+			if rt.singboxMgr != nil {
+				_ = rt.singboxMgr.Stop()
+			}
+			rt.wgRouteMu.Unlock()
 			reexecNotified = true
 			reply(CommandResult{Type: "result", Status: "ok", Message: fmt.Sprintf("Agent 已升级至 %s，正在原地重启重连...", targetVersion)})
 		})
@@ -1019,7 +1044,12 @@ func (rt *Runtime) executePushConfig(cmd ServerCommand, reply func(CommandResult
 	rt.singboxMgr.ForceKill()
 
 	cfgMgr := rt.singboxMgr.GetConfigManager()
-	ctx := context.Background()
+	baseCtx := rt.commandCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 5*time.Minute)
+	defer cancel()
 
 	// 0. 记录旧协议列表（用于差异显示）
 	oldProtocols := cfgMgr.Protocols.EnabledProtocolList()
@@ -1243,14 +1273,20 @@ func (rt *Runtime) executeResetLinks(cmd ServerCommand, reply func(CommandResult
 	publicIP := api.GetPublicIP()
 	resetHandler := api.NewResetHandler(cfgMgr, rt.singboxMgr, publicIP)
 
-	// 执行批量重置
-	if err := resetHandler.ResetMultiple(context.Background(), payload.Protocols); err != nil {
+	// 执行批量重置（绑定带超时与关停取消的 context）
+	baseCtx := rt.commandCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 3*time.Minute)
+	defer cancel()
+	if err := resetHandler.ResetMultiple(ctx, payload.Protocols); err != nil {
 		reply(CommandResult{Type: "result", Status: "error", Message: fmt.Sprintf("重置链接失败: %v", err)})
 		return
 	}
 
 	// 通过 WS 上报链接更新
-	rt.reportLinksUpdate(context.Background(), "reset", payload.Protocols)
+	rt.reportLinksUpdate(ctx, "reset", payload.Protocols)
 
 	if err := rt.refreshTunnelAfterCoreChange(payload.Tunnel, reply); err != nil {
 		reply(CommandResult{Type: "result", Status: "error", Message: err.Error()})
@@ -1283,7 +1319,12 @@ func (rt *Runtime) executeReinstallSingbox(cmd ServerCommand, reply func(Command
 
 	reply(CommandResult{Type: "progress", Stage: "使用内置管理器重新安装..."})
 
-	ctx := context.Background()
+	baseCtx := rt.commandCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 6*time.Minute)
+	defer cancel()
 
 	// 1. 重新下载 sing-box
 	reply(CommandResult{Type: "progress", Stage: "下载 sing-box..."})
@@ -1387,21 +1428,23 @@ func renderTunnelConfigYAML(tunnelID, credPath string, routes []tunnelRoutePaylo
 	b.WriteString("# WireArc Tunnel Config\n")
 	b.WriteString("# Generated by wirearc-agent\n")
 	b.WriteString("tunnel: ")
-	b.WriteString(tunnelID)
+	b.WriteString(fmt.Sprintf("%q", strings.NewReplacer("\r", "", "\n", "").Replace(strings.TrimSpace(tunnelID))))
 	b.WriteString("\n")
 	b.WriteString("credentials-file: ")
-	b.WriteString(credPath)
+	b.WriteString(fmt.Sprintf("%q", strings.NewReplacer("\r", "", "\n", "").Replace(strings.TrimSpace(credPath))))
 	b.WriteString("\n\n")
 	b.WriteString("ingress:\n")
 	for _, r := range routes {
+		hostname := strings.NewReplacer("\r", "", "\n", "").Replace(strings.TrimSpace(r.Hostname))
+		service := strings.NewReplacer("\r", "", "\n", "").Replace(strings.TrimSpace(r.Service))
 		b.WriteString("  - hostname: ")
-		b.WriteString(r.Hostname)
+		b.WriteString(fmt.Sprintf("%q", hostname))
 		b.WriteString("\n")
 		b.WriteString("    service: ")
-		b.WriteString(r.Service)
+		b.WriteString(fmt.Sprintf("%q", service))
 		b.WriteString("\n")
 		// 对 https:// 后端（sing-box TLS 协议使用自签证书），需要跳过证书验证
-		if strings.HasPrefix(strings.ToLower(r.Service), "https://") {
+		if strings.HasPrefix(strings.ToLower(service), "https://") {
 			b.WriteString("    originRequest:\n")
 			b.WriteString("      noTLSVerify: true\n")
 		}
@@ -1424,11 +1467,14 @@ else
     *) echo "[cloudflared] unsupported arch: $ARCH"; exit 1 ;;
   esac
   URL="https://github.com/cloudflare/cloudflared/releases/latest/download/${FILE}"
-  TMP="/tmp/cloudflared.wirearc"
+  TMPDIR_SAFE="$(mktemp -d /var/tmp/wirearc-cf-XXXXXX 2>/dev/null || mktemp -d)"
+  chmod 700 "$TMPDIR_SAFE"
+  TMP="$TMPDIR_SAFE/cloudflared"
+  trap 'rm -rf "$TMPDIR_SAFE"' EXIT
   echo "[cloudflared] downloading from $URL ..."
-  curl -fsSL "$URL" -o "$TMP" || { echo "[cloudflared] download failed"; exit 1; }
+  curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 180 "$URL" -o "$TMP" || { echo "[cloudflared] download failed"; exit 1; }
   install -m 0755 "$TMP" /usr/local/bin/cloudflared
-  rm -f "$TMP"
+  rm -rf "$TMPDIR_SAFE"
   echo "[cloudflared] installed: $(cloudflared version 2>/dev/null || echo unknown)"
 fi`
 }
@@ -1639,6 +1685,7 @@ func decodeTunnelTokenToCredFile(tokenStr, tunnelIDHint, credPath string) (strin
 	if err := os.WriteFile(credPath, credJSON, 0600); err != nil {
 		return "", fmt.Errorf("写入凭据文件失败: %w", err)
 	}
+	_ = os.Chmod(credPath, 0600)
 
 	log.Printf("[Agent] tunnel 凭据已写入: %s (tunnel_id=%s)", credPath, tunnelID)
 	return tunnelID, nil
@@ -1846,7 +1893,13 @@ func (rt *Runtime) runStreamingScript(shellCmd string, label string, reply func(
 	}
 	log.Printf("[Agent] 执行%s: %s", label, scriptPreview)
 
-	cmd := exec.Command("/bin/sh", "-c", shellCmd)
+	baseCtx := rt.commandCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	scriptCtx, cancel := context.WithTimeout(baseCtx, 5*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(scriptCtx, "/bin/sh", "-c", shellCmd)
 
 	// 合并 stdout+stderr 到一个管道（有意为之，便于流式回传完整输出）
 	pr, pw := io.Pipe()

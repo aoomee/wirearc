@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -234,6 +235,12 @@ func normalizeTrafficPersistIntervalSec(v int) int {
 // - SQLite: 30s
 // - PostgreSQL: 10s
 func loadTrafficTotalPersistIntervalSec() int {
+	if database.DB != nil && database.DB.Dialector != nil {
+		if database.DB.Dialector.Name() == "postgres" {
+			return 10
+		}
+		return 30
+	}
 	cfg := database.LoadDBConfig()
 	if strings.EqualFold(strings.TrimSpace(cfg.Type), "postgres") {
 		return 10
@@ -971,9 +978,7 @@ func HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 func HandleTrafficLive(w http.ResponseWriter, r *http.Request) {
 	hub := GetTrafficHub()
 
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		OriginPatterns: []string{"*"},
-	})
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{})
 	if err != nil {
 		logger.Log.Error("前端 Live WS 握手失败", "error", err, "ip", r.RemoteAddr)
 		return
@@ -1414,13 +1419,17 @@ func CleanupNodeState(installID string, nodeUUID string) {
 	delete(hub.idCache, installID)
 	hub.mu.Unlock()
 
-	// 关闭并清理 Agent WS 连接
+	// 关闭并清理 Agent WS 连接（释放 agentMu 后关闭，避免不可达节点的关闭握手阻塞全局锁）
+	var staleConn *websocket.Conn
 	hub.agentMu.Lock()
 	if conn, ok := hub.agentConns[installID]; ok && conn != nil {
-		conn.Close(websocket.StatusGoingAway, "节点已删除")
+		staleConn = conn
 		delete(hub.agentConns, installID)
 	}
 	hub.agentMu.Unlock()
+	if staleConn != nil {
+		_ = staleConn.CloseNow()
+	}
 
 	// 关闭该节点的所有前端订阅者
 	hub.subMu.Lock()
@@ -1486,6 +1495,9 @@ func fireCommand(installID string, action string, payload interface{}, stop *tra
 	sent := false
 	defer func() {
 		if !sent {
+			if stop != nil {
+				stop.releaseCommand(commandID)
+			}
 			hub.cmdMu.Lock()
 			delete(hub.cmdOwners, commandID)
 			hub.cmdMu.Unlock()
@@ -1691,21 +1703,17 @@ func (h *TrafficHub) handleNodeOnline(msg wsMessage, clientIP string) {
 	// 更新节点信息
 	updates := map[string]interface{}{}
 
-	// 更新 IPv4（去除多余空白和方括号）；处于 WG 配对中的节点禁止由重连探测静默改写 IPv4，防止触发依赖漂移误断
-	ipv4 := strings.TrimSpace(strings.Trim(payload.IPv4, "[]"))
+	// 更新 IPv4（严格校验 IPv4 地址）；处于 WG/端口转发配对中的节点禁止静默改写
+	ipv4 := sanitizeReportedIP(payload.IPv4, true)
 	if ipv4 != "" && ipv4 != node.IPV4 {
-		if wgProtected {
-			logger.Log.Warn("node_online: 节点处于 WG 配对中，已忽略 IPv4 变更以防依赖漂移", "install_id", installID, "current_ipv4", node.IPV4, "reported_ipv4", ipv4)
+		if wgProtected || PortForwardNodeInUse(node.UUID) {
+			logger.Log.Warn("node_online: 节点处于 WG/端口转发配对中，已忽略 IPv4 变更以防依赖漂移", "install_id", installID, "current_ipv4", node.IPV4, "reported_ipv4", ipv4)
 		} else {
 			updates["ipv4"] = ipv4
 		}
 	}
-	// 更新 IPv6（去除多余空白和方括号，防止超长写入）
-	ipv6 := strings.TrimSpace(strings.Trim(payload.IPv6, "[]"))
-	if len(ipv6) > 45 { // IPv6 最长 45 字符（包含冒号和可能的压缩符号）
-		logger.Log.Warn("node_online: IPv6 地址过长，已截断", "install_id", installID, "raw_ipv6_len", len(ipv6))
-		ipv6 = ipv6[:45]
-	}
+	// 更新 IPv6（严格校验 IPv6 地址）
+	ipv6 := sanitizeReportedIP(payload.IPv6, false)
 	if ipv6 != "" && ipv6 != node.IPV6 {
 		updates["ipv6"] = ipv6
 	}
@@ -1740,8 +1748,10 @@ func (h *TrafficHub) handleNodeOnline(msg wsMessage, clientIP string) {
 		}
 		changed := false
 		for proto, link := range payload.Links {
-			if strings.TrimSpace(link) == "" {
-				continue // 跳过空链接
+			proto = strings.ToLower(strings.TrimSpace(proto))
+			link = strings.TrimSpace(link)
+			if link == "" || !isSupportedReportedProtocol(proto) {
+				continue // 跳过空链接或非白名单协议键名
 			}
 			if node.Links[proto] != link {
 				node.Links[proto] = link
@@ -1790,18 +1800,23 @@ func (h *TrafficHub) handleLinksUpdate(msg wsMessage, clientIP string) {
 		return
 	}
 
+	wgProtected := WGNodeInUse(node.UUID)
+	pfProtected := PortForwardNodeInUse(node.UUID)
+
 	updates := map[string]interface{}{}
 
-	// 更新 IPv4 和 IPv6（links_update 也可能携带最新 IP，去除多余空白和方括号）
-	luIPv4 := strings.TrimSpace(strings.Trim(payload.IPv4, "[]"))
+	// 更新 IPv4 和 IPv6（严格校验地址格式；WG/端口转发配对期间保护 IPv4 不被静默改写）
+	luIPv4 := sanitizeReportedIP(payload.IPv4, true)
 	if luIPv4 != "" && luIPv4 != node.IPV4 {
-		updates["ipv4"] = luIPv4
+		if wgProtected || pfProtected {
+			if logger.Log != nil {
+				logger.Log.Warn("links_update: 节点处于 WG/端口转发配对中，已忽略 IPv4 变更", "install_id", installID, "current_ipv4", node.IPV4, "reported_ipv4", luIPv4)
+			}
+		} else {
+			updates["ipv4"] = luIPv4
+		}
 	}
-	luIPv6 := strings.TrimSpace(strings.Trim(payload.IPv6, "[]"))
-	if len(luIPv6) > 45 {
-		logger.Log.Warn("links_update: IPv6 地址过长，已截断", "install_id", installID, "raw_ipv6_len", len(luIPv6))
-		luIPv6 = luIPv6[:45]
-	}
+	luIPv6 := sanitizeReportedIP(payload.IPv6, false)
 	if luIPv6 != "" && luIPv6 != node.IPV6 {
 		updates["ipv6"] = luIPv6
 	}
@@ -1809,6 +1824,9 @@ func (h *TrafficHub) handleLinksUpdate(msg wsMessage, clientIP string) {
 	// 使用 GeoIP 解析 Region（国家 ISO Code，如 US、CN）；若用户已手动指定地区则不覆盖
 	if !node.RegionManual && GlobalGeoIP != nil {
 		checkIP := luIPv4
+		if wgProtected || pfProtected {
+			checkIP = node.IPV4
+		}
 		if checkIP == "" {
 			checkIP = luIPv6
 		}
@@ -1820,43 +1838,82 @@ func (h *TrafficHub) handleLinksUpdate(msg wsMessage, clientIP string) {
 		}
 	}
 
-	// 更新链接
-	if len(payload.Links) > 0 {
+	// 更新链接（WG 配对期间禁止覆盖链接以防止依赖漂移）
+	if len(payload.Links) > 0 && !wgProtected {
 		if node.Links == nil {
 			node.Links = make(map[string]string)
 		}
+		changed := false
 		for proto, link := range payload.Links {
-			if strings.TrimSpace(link) == "" {
-				continue // 跳过空链接
+			proto = strings.ToLower(strings.TrimSpace(proto))
+			link = strings.TrimSpace(link)
+			if link == "" || !isSupportedReportedProtocol(proto) {
+				continue // 跳过空链接或非白名单协议键名
 			}
-			node.Links[proto] = link
+			if node.Links[proto] != link {
+				node.Links[proto] = link
+				changed = true
+			}
 		}
-
-		// GORM .Update() 对 map 类型不会自动调用 serializer，需手动序列化为 JSON 字符串
-		linksJSON, err := json.Marshal(node.Links)
-		if err != nil {
-			logger.Log.Error("links_update: 序列化 links 失败", "error", err, "install_id", installID)
-			return
+		if changed {
+			// GORM .Update() 对 map 类型不会自动调用 serializer，需手动序列化为 JSON 字符串
+			linksJSON, err := json.Marshal(node.Links)
+			if err != nil {
+				logger.Log.Error("links_update: 序列化 links 失败", "error", err, "install_id", installID)
+				return
+			}
+			updates["links"] = string(linksJSON)
 		}
-		updates["links"] = string(linksJSON)
 	}
 
 	// 批量更新
 	if len(updates) > 0 {
 		if err := database.DB.Model(&database.NodePool{}).Where("install_id = ?", installID).Updates(updates).Error; err != nil {
-			logger.Log.Error("links_update: 更新失败", "error", err, "install_id", installID)
+			if logger.Log != nil {
+				logger.Log.Error("links_update: 更新失败", "error", err, "install_id", installID)
+			}
 		} else {
 			nodeName := strings.TrimSpace(node.Name)
 			if nodeName == "" {
 				nodeName = installID
 			}
-			logger.Log.Info("节点链接已更新",
-				"install_id", installID,
-				"node_name", nodeName,
-				"action", payload.Action,
-				"protocols", payload.Protocols,
-				"link_count", len(payload.Links),
-			)
+			if logger.Log != nil {
+				logger.Log.Info("节点链接已更新",
+					"install_id", installID,
+					"node_name", nodeName,
+					"action", payload.Action,
+					"protocols", payload.Protocols,
+					"link_count", len(payload.Links),
+				)
+			}
 		}
 	}
+}
+
+func sanitizeReportedIP(raw string, wantV4 bool) string {
+	s := strings.TrimSpace(strings.Trim(raw, "[]"))
+	if s == "" || len(s) > 45 {
+		return ""
+	}
+	addr, err := netip.ParseAddr(s)
+	if err != nil {
+		return ""
+	}
+	addr = addr.Unmap()
+	if wantV4 && !addr.Is4() {
+		return ""
+	}
+	if !wantV4 && !addr.Is6() {
+		return ""
+	}
+	return addr.String()
+}
+
+func isSupportedReportedProtocol(proto string) bool {
+	for _, p := range database.SupportedProtocols {
+		if proto == p {
+			return true
+		}
+	}
+	return false
 }

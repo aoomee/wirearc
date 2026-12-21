@@ -245,33 +245,49 @@ func getCFIPOptDownloadURL(version string) (string, error) {
 	), nil
 }
 
+var cfIPOptDownloading bool
+
 // DownloadCFIPOptBinary 下载 CloudflareST 二进制
 // 返回下载进度通道，用于 SSE 推送
 func DownloadCFIPOptBinary() (<-chan map[string]interface{}, error) {
 	cfIPOptMu.Lock()
-	defer cfIPOptMu.Unlock()
+	if cfIPOptDownloading {
+		cfIPOptMu.Unlock()
+		return nil, fmt.Errorf("CloudflareST 正在下载中，请稍候")
+	}
 
 	// 检查平台支持
 	goos := runtime.GOOS
 	arch := runtime.GOARCH
 	if goos != "linux" && goos != "windows" {
+		cfIPOptMu.Unlock()
 		return nil, fmt.Errorf("不支持的平台: %s，仅支持 Linux 和 Windows", goos)
 	}
 	if arch != "amd64" && arch != "arm64" {
+		cfIPOptMu.Unlock()
 		return nil, fmt.Errorf("不支持的架构: %s，仅支持 amd64 和 arm64", arch)
 	}
 
 	// 获取下载地址
 	downloadURL, err := getCFIPOptDownloadURL(cfIPOptDefaultVersion)
 	if err != nil {
+		cfIPOptMu.Unlock()
 		return nil, err
 	}
+
+	cfIPOptDownloading = true
+	cfIPOptMu.Unlock()
 
 	// 创建进度通道
 	progressChan := make(chan map[string]interface{}, 100)
 
 	go func() {
-		defer close(progressChan)
+		defer func() {
+			cfIPOptMu.Lock()
+			cfIPOptDownloading = false
+			cfIPOptMu.Unlock()
+			close(progressChan)
+		}()
 
 		// 重试逻辑
 		maxRetries := 3
@@ -320,9 +336,21 @@ func DownloadCFIPOptBinary() (<-chan map[string]interface{}, error) {
 }
 
 // downloadAndExtract 下载并解压
-func downloadAndExtract(url, version string, progressChan chan<- map[string]interface{}) error {
-	// 发送 HTTP 请求
-	resp, err := http.Get(url)
+func downloadAndExtract(downloadURL, version string, progressChan chan<- map[string]interface{}) error {
+	const maxCFSTArchiveBytes = 128 << 20
+	client := &http.Client{
+		Timeout: 3 * time.Minute,
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("重定向次数过多")
+			}
+			if len(via) > 0 && via[0].URL.Scheme == "https" && next.URL.Scheme != "https" {
+				return fmt.Errorf("拒绝 HTTPS 降级重定向")
+			}
+			return nil
+		},
+	}
+	resp, err := client.Get(downloadURL)
 	if err != nil {
 		return fmt.Errorf("HTTP 请求失败: %v", err)
 	}
@@ -334,6 +362,9 @@ func downloadAndExtract(url, version string, progressChan chan<- map[string]inte
 
 	// 获取文件大小
 	totalSize := resp.ContentLength
+	if totalSize > maxCFSTArchiveBytes {
+		return fmt.Errorf("下载文件体积超过限制 (%d bytes)", maxCFSTArchiveBytes)
+	}
 
 	// 创建目标文件
 	out, err := os.CreateTemp(cfIPOptTmpDir, "download-*")
@@ -343,18 +374,21 @@ func downloadAndExtract(url, version string, progressChan chan<- map[string]inte
 
 	tmpFile := out.Name()
 	defer os.Remove(tmpFile)
-	// 带进度的下载
+	// 带进度的下载（限制最大字节数）
 	progressReader := &progressReader{
-		reader: resp.Body,
+		reader: io.LimitReader(resp.Body, maxCFSTArchiveBytes+1),
 		total:  totalSize,
 		onProgress: func(downloaded, total int64) {
 			if total > 0 {
 				percent := int(float64(downloaded) / float64(total) * 100)
-				progressChan <- map[string]interface{}{
+				select {
+				case progressChan <- map[string]interface{}{
 					"status":     "downloading",
 					"progress":   percent,
 					"downloaded": downloaded,
 					"total":      total,
+				}:
+				default:
 				}
 			}
 		},
@@ -363,6 +397,9 @@ func downloadAndExtract(url, version string, progressChan chan<- map[string]inte
 	n, err := io.Copy(out, progressReader)
 	if closeErr := out.Close(); err == nil {
 		err = closeErr
+	}
+	if err == nil && n > maxCFSTArchiveBytes {
+		return fmt.Errorf("下载文件体积超过限制 (%d bytes)", maxCFSTArchiveBytes)
 	}
 	if err == nil && totalSize >= 0 && n != totalSize {
 		return io.ErrUnexpectedEOF
@@ -377,7 +414,7 @@ func downloadAndExtract(url, version string, progressChan chan<- map[string]inte
 		"progress": 100,
 	}
 
-	return installCFSTArchive(tmpFile, strings.HasSuffix(url, ".zip"), version)
+	return installCFSTArchive(tmpFile, strings.HasSuffix(downloadURL, ".zip"), version)
 }
 
 // progressReader 带进度回调的 Reader
@@ -1104,10 +1141,30 @@ func GetTop1IPOptIP() (string, error) {
 	return result.Top10[0].IP, nil
 }
 
-// GetTopIPOptIPForFamily 返回首个匹配允许地址族的优选 IP
+// GetTopIPOptIPForFamily 返回首个匹配允许地址族的优选 IP。
+// 当启用手动优选优先（cf_ipopt_manual_priority=preferred）时，优先返回匹配地址族的已启用手动 IP。
 func GetTopIPOptIPForFamily(allowV4, allowV6 bool) (string, error) {
 	if !allowV4 && !allowV6 {
 		return "", fmt.Errorf("未允许任何优选 IP 地址族")
+	}
+	if GetManualIPOptPriority() == "preferred" {
+		for _, item := range GetManualIPOptList() {
+			if !item.Enabled {
+				continue
+			}
+			raw := strings.Trim(strings.TrimSpace(item.IP), "[]")
+			ip := net.ParseIP(raw)
+			if ip == nil {
+				continue
+			}
+			if ip.To4() != nil {
+				if allowV4 {
+					return raw, nil
+				}
+			} else if allowV6 {
+				return raw, nil
+			}
+		}
 	}
 	result, err := GetCFIPOptResult()
 	if err != nil {
@@ -1263,10 +1320,11 @@ func StartCFIPOptScheduler() {
 		return
 	}
 
-	cfIPOptSchedulerStop = make(chan struct{})
+	stopCh := make(chan struct{})
+	cfIPOptSchedulerStop = stopCh
 	cfIPOptSchedulerRunning = true
 
-	go runCFIPOptScheduler(interval)
+	go runCFIPOptScheduler(stopCh, interval)
 
 	logger.Log.Info("CF 定时优选调度器已启动", "interval_hours", interval)
 }
@@ -1289,11 +1347,11 @@ func StopCFIPOptScheduler() {
 }
 
 // runCFIPOptScheduler 运行定时调度器
-func runCFIPOptScheduler(intervalHours int) {
+func runCFIPOptScheduler(stopCh <-chan struct{}, intervalHours int) {
 	// 等待 60 秒延迟
 	select {
 	case <-time.After(60 * time.Second):
-	case <-cfIPOptSchedulerStop:
+	case <-stopCh:
 		return
 	}
 
@@ -1310,17 +1368,17 @@ func runCFIPOptScheduler(intervalHours int) {
 		triggerScheduledIPOpt()
 	}
 
-	// 计算下次整点执行时间
+	// 每分钟检查一次整点（不要求 Second==0，避免非整秒启动导致永远跳过）
 	ticker := time.NewTicker(1 * time.Minute)
 	defer ticker.Stop()
 
 	for {
 		select {
-		case <-cfIPOptSchedulerStop:
+		case <-stopCh:
 			return
 		case now := <-ticker.C:
-			// 检查是否是整点
-			if now.Minute() != 0 || now.Second() != 0 {
+			// 检查是否是整点分钟
+			if now.Minute() != 0 {
 				continue
 			}
 
@@ -1621,8 +1679,12 @@ func SetManualIPOptPriority(priority string) error {
 
 // AddManualIPOpt 添加手动优选IP
 func AddManualIPOpt(remark, ip string) (*ManualIPOptItem, error) {
+	ip = strings.Trim(strings.TrimSpace(ip), "[]")
 	if ip == "" {
 		return nil, fmt.Errorf("IP地址不能为空")
+	}
+	if net.ParseIP(ip) == nil {
+		return nil, fmt.Errorf("无效的 IP 地址: %s", ip)
 	}
 
 	// 读取现有列表
@@ -1658,8 +1720,12 @@ func UpdateManualIPOpt(id, remark, ip string) error {
 	if id == "" {
 		return fmt.Errorf("ID不能为空")
 	}
+	ip = strings.Trim(strings.TrimSpace(ip), "[]")
 	if ip == "" {
 		return fmt.Errorf("IP地址不能为空")
+	}
+	if net.ParseIP(ip) == nil {
+		return fmt.Errorf("无效的 IP 地址: %s", ip)
 	}
 
 	// 读取现有列表

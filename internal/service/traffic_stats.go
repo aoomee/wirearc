@@ -429,9 +429,26 @@ func cleanupExpiredTrafficStats(tx *gorm.DB, now time.Time, retentionDays int) e
 		}
 	}
 
-	// 执行删除
-	if err := tx.Where("day_key < ?", cutoffDayKey).Delete(&database.NodeTrafficStat{}).Error; err != nil {
-		return err
+	// 按节点分批删除过期记录，避免在大数据量下长时间锁定 SQLite 超过 busy_timeout
+	const deleteBatchSize = 2000
+	for {
+		var ids []uint64
+		if err := tx.Model(&database.NodeTrafficStat{}).
+			Where("day_key < ?", cutoffDayKey).
+			Order("id ASC").
+			Limit(deleteBatchSize).
+			Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			break
+		}
+		if err := tx.Where("id IN ?", ids).Delete(&database.NodeTrafficStat{}).Error; err != nil {
+			return err
+		}
+		if len(ids) < deleteBatchSize {
+			break
+		}
 	}
 
 	// 在同一事务内同步递减各节点的历史记录计数（若外层事务回滚，计数扣减也会一并回滚）
@@ -760,13 +777,13 @@ func QueryTrafficSeries(opts TrafficSeriesOptions) (*TrafficSeriesResult, error)
 		return nil, err
 	}
 
-	now := time.Now()
-	endHour := now.Truncate(time.Hour)
+	now := time.Now().In(time.Local)
+	endHour := time.Date(now.Year(), now.Month(), now.Day(), now.Hour(), 0, 0, 0, time.Local)
 	startHour := endHour.Add(-time.Duration(hours-1) * time.Hour)
 	if hasDate {
 		hours = 24
-		startHour = selectedDate
-		endHour = selectedDate.Add(23 * time.Hour)
+		startHour = time.Date(selectedDate.Year(), selectedDate.Month(), selectedDate.Day(), 0, 0, 0, 0, time.Local)
+		endHour = time.Date(selectedDate.Year(), selectedDate.Month(), selectedDate.Day(), 23, 0, 0, 0, time.Local)
 	}
 
 	var samples []database.NodeTrafficStat
@@ -888,8 +905,14 @@ func QueryTrafficSeries(opts TrafficSeriesOptions) (*TrafficSeriesResult, error)
 		bucketLatestAt := time.Time{}
 		bucketHasTotal := false
 
+		seenHourKeys := make(map[int]struct{}, intervalHours)
 		for h := ts; h.Before(intervalEnd); h = h.Add(time.Hour) {
-			agg, ok := aggByHour[hourKey(h)]
+			hk := hourKey(h)
+			if _, dup := seenHourKeys[hk]; dup {
+				continue
+			}
+			seenHourKeys[hk] = struct{}{}
+			agg, ok := aggByHour[hk]
 			if !ok || !agg.Has {
 				continue
 			}

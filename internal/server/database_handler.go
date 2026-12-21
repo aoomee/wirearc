@@ -281,7 +281,10 @@ func apiMigrateDatabase(w http.ResponseWriter, r *http.Request) {
 		handleDBSwitch(w, pgCfg, true)
 		return
 	}
-	// 保留旧版仅复制接口
+	// 保留旧版仅复制接口：迁移前先将内存中尚未落库的实时流量刷盘
+	if err := service.FlushTrafficSnapshot(); err != nil {
+		logger.Log.Warn("迁移前刷盘实时流量失败，继续执行迁移", "error", err)
+	}
 	if err := database.MigrateToPostgres(pgCfg); err != nil {
 		logger.Log.Error("数据迁移失败", "error", err)
 		sendJSON(w, "error", "迁移失败: "+err.Error())

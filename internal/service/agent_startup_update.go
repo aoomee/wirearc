@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -119,8 +120,8 @@ func runAgentStartupSilentUpdateCheck(ctx context.Context) (retErr error) {
 	skippedWG := 0
 
 	for _, node := range nodes {
-		// 处于 WireGuard 配对中的节点跳过启动静默更新，避免自动重启导致入口节点触发 fail-closed 拒流
-		if WGNodeInUse(node.UUID) {
+		// 处于 WireGuard 配对或端口转发中的节点跳过启动静默更新，避免自动重启导致入口断流或触发 fail-closed
+		if WGNodeInUse(node.UUID) || PortForwardNodeInUse(node.UUID) {
 			skippedWG++
 			continue
 		}
@@ -252,7 +253,7 @@ func fetchLatestAgentVersionsFromGitHub(ctx context.Context) (stableVersion, alp
 			Name string `json:"name"`
 		} `json:"assets"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&releases); err != nil {
 		return "", "", err
 	}
 

@@ -30,9 +30,6 @@ func main() {
 			*token = os.Getenv("WIREARC_ENROLLMENT_TOKEN")
 		}
 		if *token == "" {
-			*token = os.Getenv("WIREARC_ENROLLMENT_TOKEN")
-		}
-		if *token == "" {
 			fmt.Fprint(os.Stderr, "请输入一次性绑定令牌并按回车：")
 			data, err := bufio.NewReader(io.LimitReader(os.Stdin, 66)).ReadString('\n')
 			if err != nil && err != io.EOF {

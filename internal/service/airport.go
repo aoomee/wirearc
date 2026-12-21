@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -38,14 +40,116 @@ func DeleteAirportSubscription(subID string) error {
 	})
 }
 
+const maxAirportSubBodyBytes = 16 << 20 // 16 MiB 上限，防止大响应 OOM
+
+// airportBlockPrivateIPs defaults to true in production to block SSRF against
+// loopback, RFC1918, link-local, and cloud metadata endpoints. Unit tests using
+// local httptest servers may temporarily override it.
+var airportBlockPrivateIPs = true
+
+func isDisallowedAirportIP(ip netip.Addr) bool {
+	if !ip.IsValid() {
+		return true
+	}
+	ip = ip.Unmap()
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return true
+	}
+	if ip.Is4() {
+		if netip.MustParsePrefix("100.64.0.0/10").Contains(ip) ||
+			netip.MustParsePrefix("198.18.0.0/15").Contains(ip) ||
+			netip.MustParsePrefix("240.0.0.0/4").Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateAirportSubURL(rawURL string) error {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return fmt.Errorf("订阅链接无效: %w", err)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return fmt.Errorf("订阅链接仅支持 http/https 协议")
+	}
+	host := u.Hostname()
+	if host == "" {
+		return fmt.Errorf("订阅链接缺少主机名")
+	}
+	if airportBlockPrivateIPs {
+		if ip, err := netip.ParseAddr(host); err == nil && isDisallowedAirportIP(ip) {
+			return fmt.Errorf("订阅链接不允许访问内网或本机地址")
+		}
+	}
+	return nil
+}
+
+func newAirportHTTPClient(timeout time.Duration) *http.Client {
+	var tr http.RoundTripper
+	if _, isStdTransport := http.DefaultTransport.(*http.Transport); !isStdTransport && http.DefaultTransport != nil {
+		// Allow unit tests to inject a mock http.RoundTripper via http.DefaultTransport.
+		tr = http.DefaultTransport
+	} else {
+		dialer := &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}
+		tr = &http.Transport{
+			Proxy: nil,
+			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				if !airportBlockPrivateIPs {
+					return dialer.DialContext(ctx, network, address)
+				}
+				host, port, err := net.SplitHostPort(address)
+				if err != nil {
+					return nil, err
+				}
+				ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+				if err != nil {
+					return nil, err
+				}
+				for _, ip := range ips {
+					if isDisallowedAirportIP(ip) {
+						return nil, fmt.Errorf("禁止访问内网或保留地址 (%s)", ip.String())
+					}
+				}
+				var lastErr error
+				for _, ip := range ips {
+					conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+					if dialErr == nil {
+						return conn, nil
+					}
+					lastErr = dialErr
+				}
+				if lastErr != nil {
+					return nil, lastErr
+				}
+				return nil, fmt.Errorf("无法解析目标地址: %s", host)
+			},
+		}
+	}
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: tr,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("订阅重定向次数过多")
+			}
+			return validateAirportSubURL(req.URL.String())
+		},
+	}
+}
+
 // SyncAirportSubscription 执行订阅更新核心逻辑
 func SyncAirportSubscription(subID string) error {
 	var sub database.AirportSub
 	if err := database.DB.First(&sub, "id = ?", subID).Error; err != nil {
 		return err
 	}
+	if err := validateAirportSubURL(sub.URL); err != nil {
+		return err
+	}
 
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := newAirportHTTPClient(15 * time.Second)
 
 	// 1. 第一次请求：伪装成 Clash，专门骗取流量信息 Header
 	var clashUsage string
@@ -82,9 +186,12 @@ func SyncAirportSubscription(subID string) error {
 	applyAirportUsage(&sub, respV2ray.Header.Get("Subscription-Userinfo"))
 	applyAirportUsage(&sub, clashUsage)
 
-	bodyBytes, err := io.ReadAll(respV2ray.Body)
+	bodyBytes, err := io.ReadAll(io.LimitReader(respV2ray.Body, maxAirportSubBodyBytes+1))
 	if err != nil {
 		return fmt.Errorf("读取订阅内容失败: %w", err)
+	}
+	if len(bodyBytes) > maxAirportSubBodyBytes {
+		return fmt.Errorf("订阅响应体积超过限制 (%d MB)", maxAirportSubBodyBytes>>20)
 	}
 	content := string(bodyBytes)
 
@@ -334,7 +441,10 @@ func isInvalidNode(name string, server string, port int) bool {
 
 // FetchSubscriptionName 尝试从订阅链接响应头获取名称
 func FetchSubscriptionName(subURL string) string {
-	client := &http.Client{Timeout: 8 * time.Second}
+	if err := validateAirportSubURL(subURL); err != nil {
+		return ""
+	}
+	client := newAirportHTTPClient(8 * time.Second)
 	req, err := http.NewRequest("GET", subURL, nil)
 	if err != nil {
 		return ""

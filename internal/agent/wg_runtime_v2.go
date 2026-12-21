@@ -141,6 +141,22 @@ func (rt *Runtime) settleFailedWGRoute(cm *singbox.ConfigManager, pairID string,
 	// If Stop() also failed, keep any existing active lease timer intact!
 }
 
+// fenceAndStopWGRouteLease fences the WG route before disarming the lease timer.
+// If FenceWGRoute fails (e.g., sing-box Stop timed out), fall back to
+// settleFailedWGRoute so the active lease timer stays armed unless the child is
+// confirmed stopped/blocked.
+func (rt *Runtime) fenceAndStopWGRouteLease(ctx context.Context, cm *singbox.ConfigManager, pairID string, revision uint64) {
+	if rt.singboxMgr == nil {
+		rt.stopWGRouteLease()
+		return
+	}
+	if err := rt.singboxMgr.FenceWGRoute(ctx); err == nil {
+		rt.stopWGRouteLease()
+		return
+	}
+	rt.settleFailedWGRoute(cm, pairID, revision)
+}
+
 // Called only over authenticated v2 transport under commandMu. Credentials never
 // reach ordinary command logs; public replies contain only digests and status.
 func (rt *Runtime) executeWGV2(ctx context.Context, cmd ServerCommand) (json.RawMessage, error) {
@@ -226,6 +242,14 @@ func (rt *Runtime) executeWGV2(ctx context.Context, cmd ServerCommand) (json.Raw
 		}
 		rt.wgRouteMu.Lock()
 		defer rt.wgRouteMu.Unlock()
+		// Re-read route under wgRouteMu to avoid TOCTOU with concurrent lease-expiry fencing.
+		route, e = cm.GetWGRoute()
+		if e != nil {
+			return nil, e
+		}
+		if err = validateWGV2Transition(route, p.PairID, p.Revision, "direct"); err != nil {
+			return nil, err
+		}
 		// Idempotent repeat when already in direct mode at the same revision.
 		if route != nil && route.PairID == p.PairID && route.Revision == p.Revision && route.Mode == "direct" {
 			rt.stopWGRouteLease()
@@ -257,8 +281,7 @@ func (rt *Runtime) executeWGV2(ctx context.Context, cmd ServerCommand) (json.Raw
 				return nil, errors.New("WG REALITY route inactive")
 			}
 			if !rt.nowTime().Before(rt.wgLeaseDeadline) || !cm.WGRouteAuthorized(p.PairID, p.Revision) || route.SourceDigest != cm.RealityConfigDigest() {
-				rt.stopWGRouteLease()
-				_ = rt.singboxMgr.FenceWGRoute(ctx)
+				rt.fenceAndStopWGRouteLease(ctx, cm, p.PairID, p.Revision)
 				return nil, errors.New("WG route lease or dependency invalid")
 			}
 			if !rt.singboxMgr.Status().Running {
@@ -269,8 +292,7 @@ func (rt *Runtime) executeWGV2(ctx context.Context, cmd ServerCommand) (json.Raw
 			}
 		}
 		if p.ExpectedRealityDigest != "" && cm.RealityConfigDigest() != p.ExpectedRealityDigest {
-			rt.stopWGRouteLease()
-			_ = rt.singboxMgr.FenceWGRoute(ctx)
+			rt.fenceAndStopWGRouteLease(ctx, cm, p.PairID, p.Revision)
 			return nil, errors.New("REALITY configuration changed")
 		}
 		// A probe can outlive the remaining lease. Expiry may revoke the
@@ -290,28 +312,24 @@ func (rt *Runtime) executeWGV2(ctx context.Context, cmd ServerCommand) (json.Raw
 			return nil, errors.New("WG lease changed during verification")
 		}
 		if route.Mode == "active" && !rt.nowTime().Before(rt.wgLeaseDeadline) {
-			rt.stopWGRouteLease()
-			_ = rt.singboxMgr.FenceWGRoute(ctx)
+			rt.fenceAndStopWGRouteLease(ctx, cm, p.PairID, p.Revision)
 			return nil, errors.New("WG lease expired during verification")
 		}
 		if err != nil {
 			// Periodic status probes may fail transiently; keep the current lease
 			// (which expires on its own) and let the panel decide after retries.
 			if cmd.Action == "wg-v2-route" || !errors.Is(err, wgrelay.ErrProbeTimeout) {
-				rt.stopWGRouteLease()
-				_ = rt.singboxMgr.FenceWGRoute(ctx)
+				rt.fenceAndStopWGRouteLease(ctx, cm, p.PairID, p.Revision)
 			}
 			return nil, err
 		}
 		if e != nil {
-			rt.stopWGRouteLease()
-			_ = rt.singboxMgr.FenceWGRoute(ctx)
+			rt.fenceAndStopWGRouteLease(ctx, cm, p.PairID, p.Revision)
 			return nil, e
 		}
 		if cmd.Action == "wg-v2-route" {
 			if p.Port != port || p.SSDigest == "" || p.ExpectedRealityDigest == "" {
-				rt.stopWGRouteLease()
-				_ = rt.singboxMgr.FenceWGRoute(ctx)
+				rt.fenceAndStopWGRouteLease(ctx, cm, p.PairID, p.Revision)
 				return nil, errors.New("SS or REALITY dependency mismatch")
 			}
 			next := singbox.WGRoute{PairID: p.PairID, Revision: p.Revision, Mode: "active", Interface: device, Server: server, Port: port, Method: p.Method, Password: p.Password, SourceDigest: p.ExpectedRealityDigest}
@@ -325,16 +343,14 @@ func (rt *Runtime) executeWGV2(ctx context.Context, cmd ServerCommand) (json.Raw
 				return nil, err
 			}
 		} else if !cm.WGRouteAuthorized(p.PairID, p.Revision) || !rt.nowTime().Before(rt.wgLeaseDeadline) || route.Interface != device || route.Server != server || route.Port != port || route.SourceDigest != cm.RealityConfigDigest() {
-			rt.stopWGRouteLease()
-			_ = rt.singboxMgr.FenceWGRoute(ctx)
+			rt.fenceAndStopWGRouteLease(ctx, cm, p.PairID, p.Revision)
 			return nil, errors.New("active route dependency changed")
 		}
 		// Verification drops wgRouteMu. A successful remote probe says nothing
 		// about the local child still being alive when we renew the lease.
 		if !rt.singboxMgr.Status().Running {
 			if cmd.Action == "wg-v2-route" {
-				rt.stopWGRouteLease()
-				_ = rt.singboxMgr.FenceWGRoute(ctx)
+				rt.fenceAndStopWGRouteLease(ctx, cm, p.PairID, p.Revision)
 			}
 			return nil, fmt.Errorf("entry sing-box stopped during verification: %w", wgrelay.ErrProbeTimeout)
 		}

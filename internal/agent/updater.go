@@ -165,7 +165,11 @@ func (u *Updater) RecordStartup() bool {
 			return false
 		}
 		u.state.Locked = true
-		u.state.LockedVersion = AgentVersion
+		lockedVer := strings.TrimSpace(AgentVersion)
+		if lockedVer != "" && !strings.HasPrefix(lockedVer, "v") {
+			lockedVer = "v" + lockedVer
+		}
+		u.state.LockedVersion = lockedVer
 		u.state.CrashCount = 0
 		u.saveState()
 		log.Printf("[Updater] 已回滚并锁定版本 %s，将不再自动更新此版本", AgentVersion)
@@ -339,7 +343,11 @@ func (u *Updater) checkAndUpdateWithNotify(ctx context.Context, isBackground boo
 	// Bug 修复：旧代码在函数开头 if locked { return } 导致此处解锁代码永远不会执行，
 	// 锁定状态一旦设置就永久有效。正确做法是先查询远端版本，再决定是否跳过或解锁。
 	if u.state.Locked {
-		if u.state.LockedVersion == targetVersion {
+		lockedVer := strings.TrimSpace(u.state.LockedVersion)
+		if lockedVer != "" && !strings.HasPrefix(lockedVer, "v") {
+			lockedVer = "v" + lockedVer
+		}
+		if lockedVer == targetVersion {
 			// 最新版本与锁定版本相同，仍在锁定范围内，跳过
 			log.Printf("[Updater] 版本 %s 更新已锁定（曾导致崩溃），跳过本次更新", targetVersion)
 			return UpdateOutcomeLocked, targetVersion, nil
@@ -402,22 +410,27 @@ func (u *Updater) checkAndUpdateWithNotify(ctx context.Context, isBackground boo
 
 	bakPath := u.selfPath + ".bak"
 	// 清理可能存在的旧 .bak
-	os.Remove(bakPath)
+	_ = os.Remove(bakPath)
 
-	// agent → agent.bak
-	if err := os.Rename(u.selfPath, bakPath); err != nil {
-		log.Printf("[Updater] 备份当前版本失败: %v", err)
-		// 恢复 .new 文件
-		os.Rename(newPath, tmpPath)
-		os.Remove(tmpPath)
-		return UpdateOutcomeFailed, targetVersion, fmt.Errorf("备份当前版本失败: %w", err)
+	// 优先使用硬链接备份，再用单次原子 rename 替换目标二进制，消除 selfPath 消失窗口
+	usedLink := false
+	if err := os.Link(u.selfPath, bakPath); err == nil {
+		usedLink = true
+	} else if renameErr := os.Rename(u.selfPath, bakPath); renameErr != nil {
+		log.Printf("[Updater] 备份当前版本失败: %v", renameErr)
+		_ = os.Remove(newPath)
+		return UpdateOutcomeFailed, targetVersion, fmt.Errorf("备份当前版本失败: %w", renameErr)
 	}
 
-	// agent.new → agent
+	// agent.new → agent（原子替换）
 	if err := os.Rename(newPath, u.selfPath); err != nil {
 		log.Printf("[Updater] 切换新版本失败: %v", err)
-		// 回滚
-		os.Rename(bakPath, u.selfPath)
+		if usedLink {
+			_ = os.Remove(bakPath)
+		} else {
+			_ = os.Rename(bakPath, u.selfPath)
+		}
+		_ = os.Remove(newPath)
 		return UpdateOutcomeFailed, targetVersion, fmt.Errorf("切换新版本失败: %w", err)
 	}
 

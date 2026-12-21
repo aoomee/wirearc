@@ -120,11 +120,15 @@ func installComponent(staged, dest, versionKey, version string) error {
 }
 
 func writeComponentFile(path string, r io.Reader) error {
+	const maxComponentBytes = 256 << 20
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(f, r)
+	n, err := io.Copy(f, io.LimitReader(r, maxComponentBytes+1))
+	if err == nil && n > maxComponentBytes {
+		err = fmt.Errorf("组件文件体积超过限制 (%d bytes)", maxComponentBytes)
+	}
 	return errors.Join(err, f.Close())
 }
 

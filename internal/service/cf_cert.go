@@ -251,15 +251,19 @@ func (u *acmeUser) GetEmail() string                        { return u.Email }
 func (u *acmeUser) GetRegistration() *registration.Resource { return u.Registration }
 func (u *acmeUser) GetPrivateKey() crypto.PrivateKey        { return u.key }
 
+var certAutoRenewOnce sync.Once
+
 // startAutoRenewalTask 启动后台静默定时续期任务
 func startAutoRenewalTask() {
-	go func() {
-		for {
-			// 每天检查一次
-			time.Sleep(24 * time.Hour)
-			checkAndRenewCert()
-		}
-	}()
+	certAutoRenewOnce.Do(func() {
+		go func() {
+			for {
+				// 每天检查一次
+				time.Sleep(24 * time.Hour)
+				checkAndRenewCert()
+			}
+		}()
+	})
 }
 
 // checkAndRenewCert 检查证书有效期，并在不足 7 天时触发自动续期
@@ -356,8 +360,12 @@ func (w *legoLogWriter) Write(p []byte) (n int, err error) {
 	return len(p), nil
 }
 
+var certApplyMu sync.Mutex
+
 // ApplyCloudflareCert 使用 Cloudflare DNS 验证申请 Let's Encrypt 证书
 func ApplyCloudflareCert(email, apiKey, domain string) error {
+	certApplyMu.Lock()
+	defer certApplyMu.Unlock()
 	ClearCertLogs()
 	AddCertLog(fmt.Sprintf("开始申请证书，域名 [%s] 申请方式 [DNS 自动] 通信邮箱 [%s] 厂商 [CloudFlare]", domain, email))
 	legolog.Logger = log.New(&legoLogWriter{}, "", 0)

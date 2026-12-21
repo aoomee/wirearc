@@ -337,12 +337,20 @@ func GenerateRawNodesYAML(routingType int, useFlag bool) (string, error) {
 
 	yamlStr := buf.String()
 
-	// 正则匹配 \U0001F1ED 这种 8 位的 Unicode 逃义符并将其转换回真实的 Emoji
-	re := regexp.MustCompile(`\\U([0-9A-Fa-f]{8})`)
+	// 正则匹配 \U0001F1ED 这类非 BMP Emoji 转义符并将其还原为真实字符。
+	// 严禁还原 ASCII / 控制字符 / BMP 标点（< 0x10000），防止后置替换引发 YAML 注入。
+	re := regexp.MustCompile(`(\\*)\\U([0-9A-Fa-f]{8})`)
 	yamlStr = re.ReplaceAllStringFunc(yamlStr, func(s string) string {
-		// s 格式为 "\U0001F1ED"，提取后面的 16 进制部分
-		code, _ := strconv.ParseInt(s[2:], 16, 32)
-		return string(rune(code))
+		idx := strings.Index(s, `\U`)
+		if idx < 0 || idx%2 != 0 {
+			// 前导反斜杠为奇数表示字面量反斜杠，保持原样
+			return s
+		}
+		code, err := strconv.ParseInt(s[idx+2:], 16, 32)
+		if err != nil || code < 0x10000 || code > 0x10FFFF {
+			return s
+		}
+		return s[:idx] + string(rune(code))
 	})
 
 	return yamlStr, nil

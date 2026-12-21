@@ -106,11 +106,8 @@ func (r *Reporter) SetCommandHandler(handler CommandHandler) {
 	r.commandHandler = handler
 }
 
-// Connect 建立 WebSocket 连接（带超时）
+// Connect 建立 WebSocket 连接（带超时；不在锁内阻塞 Dial）
 func (r *Reporter) Connect(ctx context.Context) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
@@ -131,9 +128,16 @@ func (r *Reporter) Connect(ctx context.Context) error {
 		HTTPClient:   &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	})
 	if err != nil {
-		r.connected = false
+		r.mu.Lock()
+		if r.conn == nil {
+			r.connected = false
+		}
+		r.mu.Unlock()
 		return fmt.Errorf("WebSocket 连接失败 [%s]: %w", r.cfg.WSURL, err)
 	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
 
 	// 关闭旧连接和读协程，防止泄漏
 	if r.readCtxCancel != nil {
@@ -141,8 +145,9 @@ func (r *Reporter) Connect(ctx context.Context) error {
 		r.readCtxCancel = nil
 	}
 	if r.conn != nil {
-		r.conn.Close(websocket.StatusGoingAway, "reconnecting")
+		oldConn := r.conn
 		r.conn = nil
+		go oldConn.Close(websocket.StatusGoingAway, "reconnecting")
 	}
 
 	conn.SetReadLimit(1 << 20)
@@ -352,7 +357,9 @@ func (r *Reporter) SendMessage(ctx context.Context, msg *reporter.Message) error
 
 	if err := conn.Write(writeCtx, websocket.MessageText, data); err != nil {
 		r.mu.Lock()
-		r.connected = false
+		if r.conn == conn {
+			r.connected = false
+		}
 		r.mu.Unlock()
 		return fmt.Errorf("WebSocket 写入失败: %w", err)
 	}
@@ -394,7 +401,9 @@ func (r *Reporter) sendTrafficJSON(ctx context.Context, msg TrafficMessage) erro
 	if err := conn.Write(writeCtx, websocket.MessageText, payload); err != nil {
 		r.putBuf(buf)
 		r.mu.Lock()
-		r.connected = false
+		if r.conn == conn {
+			r.connected = false
+		}
 		r.mu.Unlock()
 		return fmt.Errorf("WebSocket 写入失败: %w", err)
 	}

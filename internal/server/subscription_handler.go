@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,8 +24,13 @@ import (
 func verifySubToken(r *http.Request) bool {
 	token := r.URL.Query().Get("token")
 	var config database.SysConfig
-	database.DB.Where("key = ?", "sub_token").First(&config)
-	return token != "" && token == config.Value
+	if err := database.DB.Where("key = ?", "sub_token").First(&config).Error; err != nil {
+		return false
+	}
+	if token == "" || config.Value == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(token), []byte(config.Value)) == 1
 }
 
 func getBaseURL(r *http.Request) string {
@@ -76,6 +82,7 @@ func apiSubClash(w http.ResponseWriter, r *http.Request) {
 
 	logger.Log.Info("成功下发 Clash 订阅模板", "ip", clientIP, "path", reqPath)
 	w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("profile-title", subName)
 
 	if userinfo := service.GetSubscriptionUserinfo(); userinfo != "" {
@@ -118,6 +125,7 @@ func loadSubDisplayPrefs() (useFlag bool, subName string) {
 
 func writeSubHeaders(w http.ResponseWriter, contentType, subName, filename string) {
 	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("profile-title", subName)
 	if userinfo := service.GetSubscriptionUserinfo(); userinfo != "" {
 		w.Header().Set("Subscription-Userinfo", userinfo)
@@ -330,6 +338,7 @@ func apiSubRaw(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	w.Write([]byte(yamlContent))
 }
 

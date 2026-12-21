@@ -178,19 +178,23 @@ func RenderClashConfig(relayURL, exitURL, baseURL, token string) (string, error)
 		}
 	}
 
-	// 获取 Clash 更新间隔
+	// 获取 Clash 更新间隔（严格校验为正整数，防止模板 YAML 注入）
 	var proxiesIntervalConf database.SysConfig
 	database.DB.Where("key = ?", "clash_proxies_update_interval").First(&proxiesIntervalConf)
-	proxiesInterval := proxiesIntervalConf.Value
-	if proxiesInterval == "" {
+	proxiesInterval := strings.TrimSpace(proxiesIntervalConf.Value)
+	if v, err := strconv.Atoi(proxiesInterval); err != nil || v <= 0 {
 		proxiesInterval = "3600"
+	} else {
+		proxiesInterval = strconv.Itoa(v)
 	}
 
 	var rulesIntervalConf database.SysConfig
 	database.DB.Where("key = ?", "clash_rules_update_interval").First(&rulesIntervalConf)
-	rulesInterval := rulesIntervalConf.Value
-	if rulesInterval == "" {
+	rulesInterval := strings.TrimSpace(rulesIntervalConf.Value)
+	if v, err := strconv.Atoi(rulesInterval); err != nil || v <= 0 {
 		rulesInterval = "300"
+	} else {
+		rulesInterval = strconv.Itoa(v)
 	}
 
 	var publicRulesIntervalConf database.SysConfig
@@ -242,7 +246,32 @@ func RenderClashConfig(relayURL, exitURL, baseURL, token string) (string, error)
 		PublicRulesInterval:     publicRulesInterval,
 	}
 
-	tmpl, err := template.New("clash").Parse(ClashTemplateStr)
+	funcMap := template.FuncMap{
+		"yamlq": func(s string) string {
+			cleaned := strings.NewReplacer("\r", "", "\n", "", "\x00", "").Replace(s)
+			return strconv.Quote(cleaned)
+		},
+		"safePath": func(s string) string {
+			cleaned := strings.Map(func(r rune) rune {
+				switch {
+				case r == '/' || r == '\\' || r == ':' || r == '*' || r == '?' || r == '"' || r == '<' || r == '>' || r == '|' || r < 0x20 || r == 0x7f:
+					return '_'
+				default:
+					return r
+				}
+			}, strings.TrimSpace(s))
+			cleaned = strings.ReplaceAll(cleaned, "..", "_")
+			if cleaned == "" || cleaned == "." {
+				return "custom"
+			}
+			return cleaned
+		},
+		"cleanRule": func(s string) string {
+			return strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "", "\x00", "").Replace(s))
+		},
+	}
+
+	tmpl, err := template.New("clash").Funcs(funcMap).Parse(ClashTemplateStr)
 	if err != nil {
 		return "", fmt.Errorf("解析 Clash 模板失败: %v", err)
 	}

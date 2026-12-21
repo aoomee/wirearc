@@ -3,11 +3,67 @@
 package server
 
 import (
+	"errors"
 	"fmt"
+	"net"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"wirearc/internal/version"
 )
+
+// validateSafePanelURL validates a panel URL for settings storage and shell
+// script generation, rejecting shell metacharacters, control chars, and invalid hosts.
+func validateSafePanelURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	for _, r := range trimmed {
+		if r <= 0x20 || r == 0x7f || strings.ContainsRune("\"'`$\\;|&<>(){}*?!#~", r) {
+			return "", errors.New("面板地址包含非法字符")
+		}
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return "", errors.New("面板地址格式无效")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", errors.New("面板地址仅支持 http 或 https 协议")
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("面板地址不允许包含查询参数或片段")
+	}
+	host := u.Hostname()
+	if host == "" {
+		return "", errors.New("面板地址缺少主机名")
+	}
+	if net.ParseIP(host) == nil {
+		for _, r := range host {
+			if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-') {
+				return "", errors.New("面板主机名包含非法字符")
+			}
+		}
+	}
+	if portStr := u.Port(); portStr != "" {
+		port, convErr := strconv.Atoi(portStr)
+		if convErr != nil || port < 1 || port > 65535 {
+			return "", errors.New("面板端口无效")
+		}
+	}
+	for _, r := range u.Path {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '/' || r == '.' || r == '-' || r == '_') {
+			return "", errors.New("面板路径包含非法字符")
+		}
+	}
+	return strings.TrimRight(trimmed, "/"), nil
+}
+
+func shellSingleQuoteValue(v string) string {
+	return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
+}
 
 // generateMinimalInstallScript 🆕 生成新版极简安装脚本
 // 负责：检测系统环境 → 安装依赖 → 下载 agent → 写配置 → 注册系统服务 → 注册 na 快捷命令
@@ -33,10 +89,10 @@ func generateMinimalInstallScript(installID, panelURL string, enableBBR bool) st
 set -euo pipefail
 
 # ========== 面板生成时自动填充 ==========
-INSTALL_ID="%s"
-PANEL_URL="%s"
-CHANNEL="%s"
-ENABLE_BBR="%s"
+INSTALL_ID=%s
+PANEL_URL=%s
+CHANNEL=%s
+ENABLE_BBR=%s
 # =========================================
 
 # 彩色输出
@@ -461,12 +517,16 @@ main() {
     # 4. 生成最小化配置
     # 如果指定了 --report-url，则使用该地址作为回调地址；否则使用面板地址
     local CALLBACK_URL="${REPORT_URL:-$PANEL_URL}"
+    local JSON_INSTALL_ID="${INSTALL_ID//\\/\\\\}"
+    JSON_INSTALL_ID="${JSON_INSTALL_ID//\"/\\\"}"
+    local JSON_CALLBACK_URL="${CALLBACK_URL//\\/\\\\}"
+    JSON_CALLBACK_URL="${JSON_CALLBACK_URL//\"/\\\"}"
 
     umask 077
     cat > "${CONFIG_DIR}/config.json" <<EOF
 {
-  "install_id": "$INSTALL_ID",
-  "panel_url": "$CALLBACK_URL",
+  "install_id": "$JSON_INSTALL_ID",
+  "panel_url": "$JSON_CALLBACK_URL",
   "interface": "auto",
   "log_level": "info"
 }
@@ -564,7 +624,7 @@ SVCEOF
 }
 
 main
-`, installID, panelURL, channel, bbrFlag)
+`, shellSingleQuoteValue(installID), shellSingleQuoteValue(panelURL), shellSingleQuoteValue(channel), shellSingleQuoteValue(bbrFlag))
 }
 
 // getPanelURLForScript 获取面板 URL 用于安装脚本生成

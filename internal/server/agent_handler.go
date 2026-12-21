@@ -166,7 +166,7 @@ func apiDownloadAgent(w http.ResponseWriter, r *http.Request) {
 			"error", err,
 			"ip", getClientIP(r),
 		)
-		http.Error(w, fmt.Sprintf("unable to find agent binary: %v", err), http.StatusInternalServerError)
+		http.Error(w, "unable to find agent binary", http.StatusBadGateway)
 		return
 	}
 
@@ -197,16 +197,22 @@ func apiNewInstallScript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 获取面板 URL
+	// 获取并严格校验面板 URL（防止 Host 头或配置注入 Shell 命令）
 	panelURL := loadSysConfigValue("panel_url")
 	isSecure := requestmeta.IsSecure(r)
 	panelURL = getPanelURLForScript(panelURL, r.Host, isSecure)
+	safePanelURL, err := validateSafePanelURL(panelURL)
+	if err != nil || safePanelURL == "" {
+		logger.Log.Warn("新版安装脚本请求被拦截: 面板 URL 非法", "panel_url", panelURL, "ip", getClientIP(r))
+		http.Error(w, "Invalid panel URL", http.StatusBadRequest)
+		return
+	}
 
 	// 读取 BBR 优化开关
 	enableBBR := loadSysConfigValue("proxy_enable_bbr") == "true"
 
 	// 生成新版极简安装脚本
-	script := generateMinimalInstallScript(installID, panelURL, enableBBR)
+	script := generateMinimalInstallScript(node.InstallID, safePanelURL, enableBBR)
 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Write([]byte(script))
@@ -408,15 +414,25 @@ var agentAssetCache = struct {
 func findAgentAssetURL(repo, tag, prefix string) (string, error) {
 	cacheKey := repo + "|" + tag + "|" + prefix
 
-	// 1. 检查缓存
+	// 1. 检查缓存（空字符串表示短期负缓存，避免未认证请求放大 GitHub API 调用）
 	agentAssetCache.RLock()
-	if url, ok := agentAssetCache.data[cacheKey]; ok {
+	if cachedURL, ok := agentAssetCache.data[cacheKey]; ok {
 		if time.Now().Before(agentAssetCache.expiry[cacheKey]) {
 			agentAssetCache.RUnlock()
-			return url, nil
+			if cachedURL == "" {
+				return "", fmt.Errorf("cached lookup failure for %s (%s)", tag, prefix)
+			}
+			return cachedURL, nil
 		}
 	}
 	agentAssetCache.RUnlock()
+
+	cacheMiss := func() {
+		agentAssetCache.Lock()
+		agentAssetCache.data[cacheKey] = ""
+		agentAssetCache.expiry[cacheKey] = time.Now().Add(60 * time.Second)
+		agentAssetCache.Unlock()
+	}
 
 	// 2. 调用 GitHub API 查询 Release
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/tags/%s", repo, tag)
@@ -435,11 +451,13 @@ func findAgentAssetURL(repo, tag, prefix string) (string, error) {
 
 	resp, err := client.Do(req)
 	if err != nil {
+		cacheMiss()
 		return "", fmt.Errorf("GitHub API 请求失败: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		cacheMiss()
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return "", fmt.Errorf("GitHub API 返回 %d: %s", resp.StatusCode, string(body))
 	}
@@ -451,7 +469,8 @@ func findAgentAssetURL(repo, tag, prefix string) (string, error) {
 			BrowserDownloadURL string `json:"browser_download_url"`
 		} `json:"assets"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&release); err != nil {
+		cacheMiss()
 		return "", fmt.Errorf("解析 Release JSON 失败: %w", err)
 	}
 
@@ -468,6 +487,7 @@ func findAgentAssetURL(repo, tag, prefix string) (string, error) {
 		}
 	}
 
+	cacheMiss()
 	return "", fmt.Errorf("Release %s 中未找到匹配 %s* 的 agent 文件", tag, prefix)
 }
 

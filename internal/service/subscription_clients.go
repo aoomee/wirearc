@@ -27,9 +27,84 @@ func collectClientNodes(useFlag bool, includeLandingOverride *bool) ([]*ClashNod
 		if n == nil || strings.TrimSpace(n.Server) == "" || n.Port <= 0 {
 			continue
 		}
+		sanitizeClashNodeForClient(n)
+		if strings.TrimSpace(n.Server) == "" {
+			continue
+		}
 		nodes = append(nodes, n)
 	}
 	return nodes, nil
+}
+
+func stripClientControlChars(s string) string {
+	if s == "" {
+		return ""
+	}
+	return strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == 0 || r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+func stripClientParamToken(s string) string {
+	s = stripClientControlChars(strings.TrimSpace(s))
+	return strings.NewReplacer(",", "", "=", "").Replace(s)
+}
+
+func sanitizeClashNodeForClient(n *ClashNode) {
+	if n == nil {
+		return
+	}
+	n.Name = stripClientControlChars(n.Name)
+	n.Type = stripClientParamToken(n.Type)
+	n.Server = stripClientParamToken(n.Server)
+	n.UUID = stripClientParamToken(n.UUID)
+	n.Password = stripClientControlChars(n.Password)
+	n.Username = stripClientControlChars(n.Username)
+	n.Cipher = stripClientParamToken(n.Cipher)
+	n.Network = stripClientParamToken(n.Network)
+	n.Flow = stripClientParamToken(n.Flow)
+	n.SNI = stripClientParamToken(n.SNI)
+	n.ServerName = stripClientParamToken(n.ServerName)
+	n.Obfs = stripClientParamToken(n.Obfs)
+	n.ObfsPassword = stripClientControlChars(n.ObfsPassword)
+	n.ClientFingerprint = stripClientParamToken(n.ClientFingerprint)
+	n.CongestionController = stripClientParamToken(n.CongestionController)
+	n.UDPRelayMode = stripClientParamToken(n.UDPRelayMode)
+	for i := range n.ALPN {
+		n.ALPN[i] = stripClientParamToken(n.ALPN[i])
+	}
+	if n.WSOpts != nil {
+		if p, ok := n.WSOpts["path"].(string); ok {
+			n.WSOpts["path"] = stripClientControlChars(p)
+		}
+		switch h := n.WSOpts["headers"].(type) {
+		case map[string]string:
+			for k, v := range h {
+				h[k] = stripClientControlChars(v)
+			}
+		case map[string]interface{}:
+			for k, v := range h {
+				if sv, ok := v.(string); ok {
+					h[k] = stripClientControlChars(sv)
+				}
+			}
+		}
+	}
+	if n.GRPCOpts != nil {
+		if svc, ok := n.GRPCOpts["grpc-service-name"].(string); ok {
+			n.GRPCOpts["grpc-service-name"] = stripClientControlChars(svc)
+		}
+	}
+	if n.RealityOpts != nil {
+		for k, v := range n.RealityOpts {
+			if sv, ok := v.(string); ok {
+				n.RealityOpts[k] = stripClientParamToken(sv)
+			}
+		}
+	}
 }
 
 func sanitizeClientName(name string, stripINI bool) string {
@@ -122,14 +197,16 @@ func extractRealityOpts(n *ClashNode) (publicKey, shortID string, enabled bool) 
 }
 
 func formatSurgeValue(v string) string {
+	v = stripClientControlChars(v)
 	if strings.ContainsAny(v, ",=\" ") {
-		return `"` + strings.ReplaceAll(v, `"`, `\"`) + `"`
+		return `"` + strings.ReplaceAll(strings.ReplaceAll(v, `\`, `\\`), `"`, `\"`) + `"`
 	}
 	return v
 }
 
 func formatQuotedParam(v string) string {
-	return `"` + strings.ReplaceAll(v, `"`, `\"`) + `"`
+	v = stripClientControlChars(v)
+	return `"` + strings.ReplaceAll(strings.ReplaceAll(v, `\`, `\\`), `"`, `\"`) + `"`
 }
 
 func formatSurgeProxyLine(name string, n *ClashNode, surfboard bool) (string, bool) {
