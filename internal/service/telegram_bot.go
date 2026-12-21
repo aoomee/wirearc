@@ -22,6 +22,8 @@ import (
 )
 
 var (
+	tgBotMu     sync.Mutex
+	tgBotDone   chan struct{}
 	tgBotCancel context.CancelFunc
 
 	offlineNotifyMu       sync.Mutex
@@ -982,15 +984,19 @@ func StartTelegramBot() {
 
 // RestartTelegramBot 重启 Telegram Bot 服务，用于热更新配置
 func RestartTelegramBot() {
+	tgBotMu.Lock()
+	defer tgBotMu.Unlock()
 	if tgBotCancel != nil {
 		tgBotCancel()
-		tgBotCancel = nil
+		<-tgBotDone
 	}
-
 	ctx, cancel := context.WithCancel(context.Background())
-	tgBotCancel = cancel
-
-	go runTelegramBot(ctx)
+	done := make(chan struct{})
+	tgBotCancel, tgBotDone = cancel, done
+	go func() {
+		defer close(done)
+		runTelegramBot(ctx)
+	}()
 }
 
 func runTelegramBot(ctx context.Context) {
@@ -1010,7 +1016,7 @@ func runTelegramBot(ctx context.Context) {
 	whitelist := sanitizeTgWhitelist(strings.TrimSpace(whitelistConfig.Value))
 	registerCommands := strings.TrimSpace(registerConfig.Value) == "true"
 
-	if !botEnabled {
+	if !botEnabled || ctx.Err() != nil {
 		return
 	}
 
@@ -1052,6 +1058,9 @@ func runTelegramBot(ctx context.Context) {
 	u := tgbotapi.NewUpdate(0)
 	u.Timeout = 60
 
+	if ctx.Err() != nil {
+		return
+	}
 	updates := bot.GetUpdatesChan(u)
 
 	for {

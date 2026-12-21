@@ -148,6 +148,14 @@ func apiUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	sort.Strings(keys)
 	settingsUpdateMu.Lock()
 	defer settingsUpdateMu.Unlock()
+	if raw := normalized["panel_url"]; raw != "" {
+		release, err := service.ReservePanelHost(raw)
+		if err != nil {
+			settingsError(w, http.StatusConflict, "面板域名冲突或无法确认域名归属")
+			return
+		}
+		defer release()
+	}
 	// SQL errors and slow-query traces can include bound credentials. Only log
 	// whitelisted key names and error types for this sensitive settings operation.
 	db := database.DB.Session(&gorm.Session{Logger: database.DB.Logger.LogMode(gormlogger.Silent)})

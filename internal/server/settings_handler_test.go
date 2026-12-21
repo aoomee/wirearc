@@ -18,6 +18,9 @@ import (
 func settingsTest(t *testing.T) *bytes.Buffer {
 	t.Helper()
 	wgTestDB(t)
+	if err := database.DB.AutoMigrate(&database.ForwardGroup{}); err != nil {
+		t.Fatal(err)
+	}
 	previousLevel := logger.CurrentLevel()
 	logger.SetLevel("info")
 	t.Cleanup(func() { logger.SetLevel(previousLevel) })

@@ -104,15 +104,22 @@ func apiCFTokenSave(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 保存 Token 和自动发现的信息
-	service.SetCFConfigPublic("cf_api_key", req.Token)
+	values := map[string]string{"cf_api_key": req.Token}
 	if result.AccountID != "" {
-		service.SetCFConfigPublic("cf_account_id", result.AccountID)
+		values["cf_account_id"] = result.AccountID
 	}
 	if email := service.PickBestCFEmail(result.Email, result.AccountName); email != "" {
-		service.SetCFConfigPublic("cf_email", email)
+		values["cf_email"] = email
 	}
 	if len(result.Zones) > 0 {
-		service.SetCFConfigPublic("cf_domain", result.Zones[0])
+		values["cf_domain"] = result.Zones[0]
+	}
+	nodeTunnelMu.Lock()
+	err = service.SaveCFTunnelSettings(values)
+	nodeTunnelMu.Unlock()
+	if err != nil {
+		sendJSON(w, "error", "保存 Cloudflare 凭据失败")
+		return
 	}
 	service.SaveTokenVerifyRecord(result)
 
@@ -147,6 +154,8 @@ func apiCFTunnelSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		nodeTunnelMu.Lock()
+		defer nodeTunnelMu.Unlock()
 		if err := service.SaveCFTunnelSettings(data); err != nil {
 			logger.Log.Warn("保存 CF Tunnel 配置失败", "error", err, "ip", getClientIP(r))
 			sendJSON(w, "error", err.Error())
@@ -204,6 +213,8 @@ func apiCFCertSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		nodeTunnelMu.Lock()
+		defer nodeTunnelMu.Unlock()
 		validKeys := map[string]bool{
 			"cf_domain":       true,
 			"cf_auto_renew":   true,
@@ -482,6 +493,8 @@ func apiCFTunnelCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	nodeTunnelMu.Lock()
+	defer nodeTunnelMu.Unlock()
 	tunnelID, err := service.CreateCFTunnel()
 	if err != nil {
 		logger.Log.Error("创建 Tunnel 失败", "error", err, "ip", getClientIP(r))
@@ -504,6 +517,8 @@ func apiCFTunnelDNS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	nodeTunnelMu.Lock()
+	defer nodeTunnelMu.Unlock()
 	if err := service.BindTunnelDNS(); err != nil {
 		logger.Log.Error("绑定 DNS 失败", "error", err, "ip", getClientIP(r))
 		sendJSON(w, "error", err.Error())
@@ -567,6 +582,8 @@ func apiCFTunnelRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	nodeTunnelMu.Lock()
+	defer nodeTunnelMu.Unlock()
 	if err := service.StartCFTunnel(); err != nil {
 		logger.Log.Error("启动 Tunnel 失败", "error", err, "ip", getClientIP(r))
 		sendJSON(w, "error", err.Error())
@@ -773,6 +790,8 @@ func apiCFTunnelOneClick(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 	}
 
+	nodeTunnelMu.Lock()
+	defer nodeTunnelMu.Unlock()
 	err := service.OneClickSetupCFTunnel(req.Token, req.Subdomain, req.Domain, req.TunnelName,
 		func(p service.OneClickSetupProgress) {
 			data, _ := json.Marshal(p)

@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 	"wirearc/internal/database"
 	"wirearc/internal/logger"
 	"wirearc/internal/service"
@@ -1101,8 +1103,13 @@ func apiUpdateTunnelNodeSetting(w http.ResponseWriter, r *http.Request) {
 	}
 
 	updates := map[string]interface{}{}
-	if strings.TrimSpace(req.TunnelID) != "" {
-		updates["tunnel_id"] = strings.TrimSpace(req.TunnelID)
+	var createdID string
+	if id := strings.TrimSpace(req.TunnelID); id != "" {
+		if id != strings.TrimSpace(node.TunnelID) && strings.TrimSpace(node.TunnelToken) != "" {
+			sendJSON(w, "error", "请先解绑原 Tunnel，再更换 Tunnel ID")
+			return
+		}
+		updates["tunnel_id"] = id
 	}
 	domain := strings.TrimSpace(req.TunnelDomain)
 	if req.TunnelEnabled != nil {
@@ -1149,6 +1156,7 @@ func apiUpdateTunnelNodeSetting(w http.ResponseWriter, r *http.Request) {
 					sendJSON(w, "error", "创建节点专属 Tunnel 失败: "+createErr.Error())
 					return
 				}
+				createdID = newTunnelID
 				updates["tunnel_id"] = newTunnelID
 				updates["tunnel_token"] = newToken
 				updates["tunnel_name"] = newName
@@ -1161,16 +1169,21 @@ func apiUpdateTunnelNodeSetting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res := database.DB.Model(&database.NodePool{}).Where("uuid = ?", req.UUID).Updates(updates)
-	if res.Error != nil {
+	res := database.DB.Session(&gorm.Session{Logger: database.DB.Logger.LogMode(gormlogger.Silent)}).Model(&database.NodePool{}).Where("uuid = ?", req.UUID).Updates(updates)
+	if res.Error != nil || res.RowsAffected != 1 {
+		// Commit errors can be ambiguous. Check every reference, including
+		// this node and the panel, before compensating a fresh allocation.
+		if createdID != "" {
+			used, err := isTunnelUsedByOtherNodes("", createdID)
+			if err != nil || used || service.DeleteNodeDedicatedTunnel(createdID) != nil {
+				logger.Log.Warn("节点绑定失败，请核查新建 Tunnel", "tunnel_id", createdID)
+				sendJSON(w, "error", "更新失败，请核查新建 Tunnel "+createdID)
+				return
+			}
+		}
 		sendJSON(w, "error", "更新失败")
 		return
 	}
-	if res.RowsAffected == 0 {
-		sendJSON(w, "error", "节点不存在")
-		return
-	}
-
 	if err := database.DB.Where("uuid = ?", req.UUID).First(&node).Error; err != nil {
 		sendJSON(w, "success", "设置已更新")
 		return
@@ -1231,6 +1244,8 @@ func apiNodeControlTunnelStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	nodeTunnelMu.Lock()
+	defer nodeTunnelMu.Unlock()
 	var node database.NodePool
 	if err := database.DB.Where("uuid = ?", strings.TrimSpace(req.UUID)).First(&node).Error; err != nil {
 		sendJSON(w, "error", "节点不存在")
@@ -1341,12 +1356,15 @@ func apiDeleteTunnelNode(w http.ResponseWriter, r *http.Request) {
 		"tunnel_name":    "",
 		"tunnel_domain":  "",
 	}
-	if err := database.DB.Model(&database.NodePool{}).Where("uuid = ?", node.UUID).Updates(updates).Error; err != nil {
+	if res := database.DB.Model(&database.NodePool{}).Where("uuid = ?", node.UUID).Updates(updates); res.Error != nil || res.RowsAffected != 1 {
 		sendJSON(w, "error", "清理节点 tunnel 设置失败")
 		return
 	}
 
 	resp := map[string]interface{}{}
+	if cleanupResult.finishDeletion != nil {
+		cleanupResult.finishDeletion()
+	}
 	if cleanupResult.StopCommandID != "" {
 		resp["command_id"] = cleanupResult.StopCommandID
 	}
@@ -1650,7 +1668,7 @@ func cleanupNodeTunnelDNSRecords(node database.NodePool) (int, error) {
 	removed := 0
 	var firstErr error
 	for _, host := range hosts {
-		if err := service.DeleteCFTunnelDNSHost(host); err != nil {
+		if err := service.DeleteCFTunnelDNSHost(host, strings.TrimSpace(node.TunnelID)); err != nil {
 			logger.Log.Warn("删除 Tunnel DNS 记录失败，继续清理其余记录", "host", host, "error", err)
 			if firstErr == nil {
 				firstErr = fmt.Errorf("删除 DNS 记录失败(%s): %w", host, err)
@@ -1666,6 +1684,7 @@ type nodeTunnelCleanupResult struct {
 	RemovedDNSCount int
 	SharedTunnel    bool
 	DeletedTunnel   bool
+	finishDeletion  func()
 	StopCommandID   string
 }
 
@@ -1706,11 +1725,13 @@ func cleanupNodeTunnelResources(node database.NodePool) (nodeTunnelCleanupResult
 	}
 
 	// 使用节点专属 Tunnel 删除函数（不影响面板全局配置）
-	if err := service.DeleteNodeDedicatedTunnel(tunnelID); err != nil {
+	finish, err := service.DeleteBoundTunnel(tunnelID)
+	if err != nil {
 		logger.Log.Warn("删除节点专属 Tunnel 失败", "tunnel_id", tunnelID, "error", err)
 		return result, fmt.Errorf("远端 Tunnel 删除失败，本地绑定已保留，请检查后重试: %w", err)
 	} else {
 		result.DeletedTunnel = true
+		result.finishDeletion = finish
 	}
 	return result, nil
 }
@@ -1891,8 +1912,8 @@ func apiDeleteNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// ── 防并发：同一节点同时只允许一个删除操作 ──
-	unlockWG := service.WGAcquireNodeLocks(req.UUID)
+	// Reserve only this node while waiting for remote cleanup.
+	unlockWG := service.WGReserveNodeDeletion(req.UUID)
 	defer unlockWG()
 	if err := service.WGNodeMutationAllowed(req.UUID); err != nil {
 		sendJSON(w, "error", "请先停用 WG 配对并等待清理完成，再删除节点")
@@ -1965,12 +1986,15 @@ func apiDeleteNode(w http.ResponseWriter, r *http.Request) {
 
 	// 2. 删除节点记录
 	result := database.DB.Where("uuid = ?", req.UUID).Delete(&database.NodePool{})
-	if result.Error != nil {
+	if result.Error != nil || result.RowsAffected != 1 {
 		logger.Log.Error("删除节点失败", "error", result.Error, "uuid", req.UUID, "ip", clientIP, "path", reqPath)
 		sendJSON(w, "error", "数据库删除失败")
 		return
 	}
 
+	if cleanupResult.finishDeletion != nil {
+		cleanupResult.finishDeletion()
+	}
 	// 3. 清理内存中的实时状态（Agent 连接、流量缓存、前端订阅）
 	service.CleanupNodeState(targetNode.InstallID, targetNode.UUID)
 	// 清理内存中可能残存的离线通知配置数据
