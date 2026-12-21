@@ -1425,6 +1425,11 @@ func buildNodeTunnelCommandPayload(node database.NodePool) (map[string]interface
 		return nil, fmt.Errorf("该节点未配置 Tunnel Token，请重新启用 Tunnel 以创建专属隧道")
 	}
 
+	tunnelID := strings.TrimSpace(node.TunnelID)
+	if tunnelID == "" {
+		return nil, fmt.Errorf("该节点未配置 Tunnel ID，请重新启用 Tunnel 以创建专属隧道")
+	}
+
 	portMap := loadProxyPortMap()
 	routes := make([]map[string]string, 0)
 
@@ -1442,8 +1447,7 @@ func buildNodeTunnelCommandPayload(node database.NodePool) (map[string]interface
 
 		host := buildTunnelHostForProtocol(baseDomain, proto)
 		// 传入节点专属的 TunnelID，确保 DNS CNAME 指向节点自己的 Tunnel 而非面板全局 Tunnel
-		nodeTunnelID := strings.TrimSpace(node.TunnelID)
-		if err := service.EnsureCFTunnelDNSHost(host, nodeTunnelID); err != nil {
+		if err := service.EnsureCFTunnelDNSHost(host, tunnelID); err != nil {
 			return nil, fmt.Errorf("绑定 tunnel DNS 失败(%s): %w", host, err)
 		}
 
@@ -1464,11 +1468,6 @@ func buildNodeTunnelCommandPayload(node database.NodePool) (map[string]interface
 
 	if len(routes) == 0 {
 		return nil, fmt.Errorf("该节点暂无可通过 Tunnel 加速的协议。")
-	}
-
-	tunnelID := strings.TrimSpace(node.TunnelID)
-	if tunnelID == "" {
-		return nil, fmt.Errorf("该节点未配置 Tunnel ID，请重新启用 Tunnel 以创建专属隧道")
 	}
 
 	payload := map[string]interface{}{
@@ -1707,6 +1706,13 @@ func cleanupNodeTunnelResources(node database.NodePool) (nodeTunnelCleanupResult
 		}
 		defer release()
 	}
+	var deletion *service.BoundTunnelDeletion
+	if !shared && tunnelID != "" {
+		deletion, err = service.PrepareBoundTunnelDeletion(tunnelID)
+		if err != nil {
+			return result, err
+		}
+	}
 	if service.IsNodeOnline(node.InstallID) && (node.TunnelEnabled || strings.TrimSpace(node.TunnelID) != "" || strings.TrimSpace(node.TunnelDomain) != "") {
 		if commandID, err := service.FireCommandToNode(node.InstallID, "tunnel-stop", map[string]interface{}{}); err == nil {
 			result.StopCommandID = commandID
@@ -1720,18 +1726,17 @@ func cleanupNodeTunnelResources(node database.NodePool) (nodeTunnelCleanupResult
 		return result, err
 	}
 	result.RemovedDNSCount = removedDNSCount
-	if tunnelID == "" || result.SharedTunnel {
+	if deletion == nil {
 		return result, nil
 	}
 
 	// 使用节点专属 Tunnel 删除函数（不影响面板全局配置）
-	finish, err := service.DeleteBoundTunnel(tunnelID)
-	if err != nil {
+	if err := deletion.Delete(); err != nil {
 		logger.Log.Warn("删除节点专属 Tunnel 失败", "tunnel_id", tunnelID, "error", err)
 		return result, fmt.Errorf("远端 Tunnel 删除失败，本地绑定已保留，请检查后重试: %w", err)
 	} else {
 		result.DeletedTunnel = true
-		result.finishDeletion = finish
+		result.finishDeletion = deletion.Finish
 	}
 	return result, nil
 }
@@ -1906,6 +1911,7 @@ func apiDeleteNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	req.UUID = strings.TrimSpace(req.UUID)
 	if req.UUID == "" {
 		logger.Log.Warn("请求缺少节点 UUID", "ip", clientIP, "path", reqPath)
 		sendJSON(w, "error", "缺少节点 ID")

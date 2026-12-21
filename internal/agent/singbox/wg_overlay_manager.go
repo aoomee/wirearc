@@ -10,9 +10,9 @@ import (
 	"time"
 )
 
-// ApplyWGRoute validates with the installed binary before replacing the config
-// and stopping the owned process. The runtime must serialize this operation with
-// its command mutex and own the topology lease. Success verifies process liveness
+// ApplyWGRoute validates with the installed binary before replacing the config.
+// Blocking first stops the owned process. The runtime serializes all route
+// changes with the lease timer. Success verifies process liveness
 // only, not end-to-end connectivity through the remote Shadowsocks server.
 func (m *Manager) ApplyWGRoute(ctx context.Context, route WGRoute) error {
 	// A delayed command must not stop or fence a newer authorized configuration
@@ -28,6 +28,13 @@ func (m *Manager) ApplyWGRoute(ctx context.Context, route WGRoute) error {
 	}
 	if err := m.config.SetWGRoute(route); err != nil {
 		return errors.Join(err, m.failClosedWGRoute(route))
+	}
+	// The old child still has the active rules loaded. Stop it before
+	// validating the replacement so slow config checks cannot extend a lease.
+	if route.Mode == "blocked" {
+		if err := m.Stop(); err != nil {
+			return errors.Join(err, m.failClosedWGRoute(route))
+		}
 	}
 	if err := m.applyWGConfig(ctx); err != nil {
 		return errors.Join(err, m.failClosedWGRoute(route))

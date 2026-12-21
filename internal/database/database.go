@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -25,6 +26,12 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 	"gorm.io/gorm/schema"
 )
+
+// Never expand bound values (keys, credentials, subscription links) in
+// SQL traces. Sensitive writes additionally silence driver error details.
+var sqlLogger = gormlogger.New(log.New(os.Stderr, "", log.LstdFlags), gormlogger.Config{
+	SlowThreshold: 200 * time.Millisecond, LogLevel: gormlogger.Warn, ParameterizedQueries: true,
+})
 
 // DB 全局数据库实例
 var DB *gorm.DB
@@ -81,13 +88,26 @@ func LoadDBConfigStrict() (DBConfig, error) {
 	return loadDBConfigStrictFrom(dbConfigPath)
 }
 
-func loadDBConfigStrictFrom(path string) (DBConfig, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
+// A dangling symlink is an existing configuration whose backing file is
+// unavailable. Only an absent directory entry denotes a first installation.
+func readConfigFile(path string) ([]byte, bool, error) {
+	if _, err := os.Lstat(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return DBConfig{Type: "sqlite"}, nil
+			return nil, true, nil
 		}
+		return nil, false, err
+	}
+	data, err := os.ReadFile(path)
+	return data, false, err
+}
+
+func loadDBConfigStrictFrom(path string) (DBConfig, error) {
+	data, missing, err := readConfigFile(path)
+	if err != nil {
 		return DBConfig{}, fmt.Errorf("读取数据库配置文件 %s 失败: %w", path, err)
+	}
+	if missing {
+		return DBConfig{Type: "sqlite"}, nil
 	}
 	return parseDBConfig(path, data)
 }
@@ -138,6 +158,21 @@ func saveDBConfig(cfg DBConfig) ([]byte, error) {
 	return data, saveDBConfigBytes(data)
 }
 
+// Renaming over a symlink would disconnect the external configuration.
+func checkDBConfigDestination() error {
+	info, err := os.Lstat(dbConfigPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("数据库配置文件为软链接，请在配置源修改，未覆盖链接")
+	}
+	return nil
+}
+
 func saveDBConfigBytes(data []byte) error {
 	dir := filepath.Dir(dbConfigPath)
 	if dir == "" || dir == "." {
@@ -170,6 +205,10 @@ func saveDBConfigBytes(data []byte) error {
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpName)
 		return fmt.Errorf("关闭临时配置文件失败: %w", err)
+	}
+	if err := checkDBConfigDestination(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
 	}
 	if err := os.Rename(tmpName, dbConfigPath); err != nil {
 		_ = os.Remove(tmpName)
@@ -487,7 +526,7 @@ func openSQLite() (*gorm.DB, error) {
 	// 通过 DSN 绑定 PRAGMA，确保连接池重建连接后外键、WAL 与锁超时设置不丢失。
 	dsn := dbPath + "?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-16000)"
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{
-		Logger: gormlogger.Default.LogMode(gormlogger.Warn),
+		Logger: sqlLogger,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("连接 SQLite 失败: %w", err)
@@ -524,7 +563,7 @@ func buildPostgresDSN(cfg DBConfig) string {
 func openPostgres(cfg DBConfig) (*gorm.DB, error) {
 	dsn := buildPostgresDSN(cfg)
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
-		Logger: gormlogger.Default.LogMode(gormlogger.Warn),
+		Logger: sqlLogger,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("连接 PostgreSQL 失败: %w", err)

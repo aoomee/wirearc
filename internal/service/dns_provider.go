@@ -124,7 +124,7 @@ func CreateDNSProvider(req DNSProviderRequest) (DNSProviderView, error) {
 		KeyID:     req.KeyID,
 		KeySecret: req.KeySecret,
 	}
-	if err := database.DB.Create(&item).Error; err != nil {
+	if err := requireSingleWrite(sensitiveDB(database.DB).Create(&item)); err != nil {
 		return DNSProviderView{}, err
 	}
 	usesGlobal := item.Provider == ddns.ProviderCloudflare && item.KeySecret == "" && HasGlobalCFToken()
@@ -174,7 +174,7 @@ func UpdateDNSProvider(req DNSProviderRequest) (DNSProviderView, error) {
 		if cur.Provider == ddns.ProviderCloudflare && cur.KeySecret == "" && !hasGlobalCFTokenWithDB(tx) {
 			return errors.New("请填写 Cloudflare API Token")
 		}
-		if err := tx.Save(&cur).Error; err != nil {
+		if err := requireSingleWrite(sensitiveDB(tx).Select("*").Updates(&cur)); err != nil {
 			return err
 		}
 		// Keep denormalized provider type on referencing groups in sync and force re-sync if provider/credentials changed.
@@ -229,6 +229,6 @@ func DeleteDNSProvider(id string) error {
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		return tx.Delete(&cur).Error
+		return requireSingleWrite(tx.Delete(&cur))
 	})
 }

@@ -41,12 +41,14 @@ type Runtime struct {
 	bootID    string
 
 	// 🆕 sing-box 管理模块
-	singboxMgr        *singbox.Manager
-	linkGen           *links.Generator
-	commandMu         sync.Mutex
-	publicForwards    wgrelay.PublicForwards
-	wgManager         wgRelayManager
-	commandCtx        context.Context
+	singboxMgr     *singbox.Manager
+	linkGen        *links.Generator
+	commandMu      sync.Mutex
+	publicForwards wgrelay.PublicForwards
+	wgManager      wgRelayManager
+	commandCtx     context.Context
+	// Timer callbacks take only wgRouteMu. Never wait for command replies or relay probes under it.
+	wgRouteMu         sync.Mutex
 	wgRouteLease      wgLeaseTimer
 	wgLeaseGeneration uint64
 	wgLeaseDeadline   time.Time
@@ -830,7 +832,9 @@ func (rt *Runtime) shutdown() {
 		rt.cancel()
 	}
 	rt.commandMu.Lock()
+	rt.wgRouteMu.Lock()
 	rt.stopWGRouteLease()
+	rt.wgRouteMu.Unlock()
 	rt.publicForwards.Close()
 	if rt.wgManager != nil {
 		_ = rt.wgManager.Close()

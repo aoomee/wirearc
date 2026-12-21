@@ -88,11 +88,11 @@ func validatePostgresConfig(cfg DBConfig) error {
 }
 
 func configUnchanged(original []byte, missing bool) error {
-	latest, readErr := os.ReadFile(dbConfigPath)
-	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+	latest, absent, readErr := readConfigFile(dbConfigPath)
+	if readErr != nil {
 		return fmt.Errorf("保存配置文件失败: %w", readErr)
 	}
-	if missing != errors.Is(readErr, os.ErrNotExist) || !bytes.Equal(latest, original) {
+	if missing != absent || !bytes.Equal(latest, original) {
 		return errors.New("切换期间数据库配置已被修改，未覆盖配置")
 	}
 	return nil
@@ -146,8 +146,10 @@ func SwitchDatabase(cfg DBConfig, migrate bool, activate func() error) error {
 	if DB == nil || activate == nil {
 		return errors.New("数据库未就绪")
 	}
-	original, readErr := os.ReadFile(dbConfigPath)
-	missing := errors.Is(readErr, os.ErrNotExist)
+	if err := checkDBConfigDestination(); err != nil {
+		return err
+	}
+	original, missing, readErr := readConfigFile(dbConfigPath)
 	current := DBConfig{Type: "sqlite"}
 	var err error
 	if !missing {

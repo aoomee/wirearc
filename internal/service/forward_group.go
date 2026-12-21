@@ -293,6 +293,7 @@ func checkForwardDomainConflict(tx *gorm.DB, domain, excludeGroupID string) erro
 }
 
 func CreateForwardGroup(req ForwardGroupRequest) (database.ForwardGroup, error) {
+	req.PeerUUID = strings.TrimSpace(req.PeerUUID)
 	unlock := WGAcquireNodeLocks(req.PeerUUID)
 	defer unlock()
 	domainAssignmentMu.Lock()
@@ -325,13 +326,16 @@ func CreateForwardGroup(req ForwardGroupRequest) (database.ForwardGroup, error) 
 			DDNSKeyID:         strings.TrimSpace(req.DDNSKeyID),
 			DDNSKeySecret:     strings.TrimSpace(req.DDNSKeySecret),
 		}
-		if err := tx.Create(&g).Error; err != nil {
+		if g.DDNSProviderID != "" {
+			g.DDNSKeyID, g.DDNSKeySecret = "", ""
+		}
+		if err := requireSingleWrite(sensitiveDB(tx).Create(&g)); err != nil {
 			return err
 		}
 		// GORM omits zero-value booleans on fields tagged `default:true` during INSERT;
 		// explicitly persist false inside the same transaction when requested.
 		if !switchback {
-			if err := tx.Model(&database.ForwardGroup{}).Where("id = ?", g.ID).Update("switchback", false).Error; err != nil {
+			if err := requireSingleWrite(tx.Model(&database.ForwardGroup{}).Where("id = ?", g.ID).Update("switchback", false)); err != nil {
 				return err
 			}
 			g.Switchback = false
@@ -353,6 +357,7 @@ func UpdateForwardGroup(req ForwardGroupRequest) (database.ForwardGroup, error) 
 	if id == "" {
 		return database.ForwardGroup{}, errors.New("缺少中转组 ID")
 	}
+	req.PeerUUID = strings.TrimSpace(req.PeerUUID)
 	unlock := WGAcquireNodeLocks(req.PeerUUID)
 	defer unlock()
 	domainAssignmentMu.Lock()
@@ -434,7 +439,7 @@ func UpdateForwardGroup(req ForwardGroupRequest) (database.ForwardGroup, error) 
 			cur.DDNSSyncedSpec = ""
 		}
 		cur.LastDDNSError = ""
-		if err := tx.Save(&cur).Error; err != nil {
+		if err := requireSingleWrite(sensitiveDB(tx).Select("*").Updates(&cur)); err != nil {
 			return err
 		}
 		updated = cur
@@ -467,7 +472,7 @@ func DeleteForwardGroup(id string) error {
 		}).Error; err != nil {
 			return err
 		}
-		return tx.Delete(&cur).Error
+		return requireSingleWrite(tx.Delete(&cur))
 	})
 	if err != nil {
 		return err
@@ -660,9 +665,9 @@ func publishForwardSelection(ctx context.Context, g database.ForwardGroup, r dat
 				}
 				// A timeout may occur after the provider has already changed DNS.
 				// Withdraw the old confirmation before starting this request.
-				return tx.Model(&latest).UpdateColumn("ddns_synced_spec", "").Error
+				return requireSingleWrite(tx.Model(&latest).UpdateColumn("ddns_synced_spec", ""))
 			}
-			return tx.Model(&latest).Updates(values).Error
+			return requireSingleWrite(tx.Model(&latest).Updates(values))
 		})
 	}
 	if writeDNS {
@@ -683,7 +688,7 @@ func publishForwardSelection(ctx context.Context, g database.ForwardGroup, r dat
 				if !latest.UpdatedAt.Equal(g.UpdatedAt) {
 					return nil
 				}
-				return tx.Model(&latest).Update("last_ddns_error", truncateRunes(err.Error(), 255)).Error
+				return requireSingleWrite(tx.Model(&latest).Update("last_ddns_error", truncateRunes(err.Error(), 255)))
 			})
 			return errors.Join(err, saveErr)
 		}
@@ -897,7 +902,7 @@ func reconcileOneForwardGroup(ctx context.Context, snapshot database.ForwardGrou
 				if !latest.UpdatedAt.Equal(g.UpdatedAt) || latest.AllDown {
 					return nil
 				}
-				if err := tx.Model(&latest).Updates(updates).Error; err != nil {
+				if err := requireSingleWrite(tx.Model(&latest).Updates(updates)); err != nil {
 					return err
 				}
 				markedAllDown = true
