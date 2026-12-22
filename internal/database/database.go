@@ -1134,26 +1134,26 @@ func migrateTableTx[T any](srcTx, dstTx *gorm.DB, tableName string, required boo
 	if err := stmt.Parse(&records[0]); err != nil {
 		return 0, fmt.Errorf("解析目标表 %s 结构失败: %w", tableName, err)
 	}
-	if stmt.Schema != nil {
-		// PostgreSQL strictly enforces varchar(N) column widths whereas SQLite does not.
-		// Truncate over-long non-key string values before insertion to keep migrations atomic.
-		if dstTx.Dialector != nil && dstTx.Dialector.Name() == "postgres" {
+	// SQLite accepts oversized values. Reject the whole migration instead of
+	// silently modifying a domain, reference or other configuration value.
+	if stmt.Schema != nil && dstTx.Dialector.Name() == "postgres" {
+		for _, f := range stmt.Schema.Fields {
+			if f.DBName == "" || f.FieldType.Kind() != reflect.String {
+				continue
+			}
+			limit := f.Size
+			if typ := strings.ToLower(string(f.DataType)); strings.HasPrefix(typ, "varchar(") && strings.HasSuffix(typ, ")") {
+				limit, _ = strconv.Atoi(typ[len("varchar(") : len(typ)-1])
+			} else if f.DataType != schema.String {
+				continue
+			}
+			if limit <= 0 {
+				continue
+			}
 			for i := range records {
-				rv := reflect.ValueOf(&records[i]).Elem()
-				for _, f := range stmt.Schema.Fields {
-					if f.DBName == "" || f.PrimaryKey || f.Unique || f.Size <= 0 || f.DataType != schema.String {
-						continue
-					}
-					val, isZero := f.ValueOf(ctx, rv)
-					if isZero {
-						continue
-					}
-					s, ok := val.(string)
-					if !ok || utf8.RuneCountInString(s) <= f.Size {
-						continue
-					}
-					truncated := string([]rune(s)[:f.Size])
-					_ = f.Set(ctx, rv, truncated)
+				val, _ := f.ValueOf(ctx, reflect.ValueOf(&records[i]).Elem())
+				if s, ok := val.(string); ok && len(s) > limit && utf8.RuneCountInString(s) > limit {
+					return 0, fmt.Errorf("迁移失败，%s.%s 第 %d 条记录超过 %d 个字符，请修正源数据后重试", tableName, f.DBName, i+1, limit)
 				}
 			}
 		}

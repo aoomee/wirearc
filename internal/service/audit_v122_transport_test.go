@@ -5,6 +5,8 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -90,7 +92,8 @@ func auditBind(t *testing.T, ctx context.Context, h *TrafficHub, id, identity, s
 	t.Cleanup(func() { client.CloseNow(); <-end })
 }
 
-func TestV122WGColdStartRevision(t *testing.T) {
+func auditForwardAgents(t *testing.T, port int) (context.Context, *TrafficHub, *wgrelay.Manager, database.PortForward) {
+	t.Helper()
 	h := identityTestDB(t)
 	secret := enrollTestAgent(t)
 	db := database.DB
@@ -113,20 +116,27 @@ func TestV122WGColdStartRevision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := CreateForward(ForwardRequest{EntryUUID: "node-a", PeerUUID: landing.UUID, EntryPort: 18421, Mode: "wireguard", Protocol: "reality"}); err != nil {
+	if err := CreateForward(ForwardRequest{EntryUUID: "node-a", PeerUUID: landing.UUID, EntryPort: port, Mode: "wireguard", Protocol: "reality"}); err != nil {
 		t.Fatal(err)
 	}
 	var r database.PortForward
 	if err := db.First(&r).Error; err != nil {
 		t.Fatal(err)
 	}
-	defer forwardHealth.Delete(r.ID)
+	t.Cleanup(func() { forwardHealth.Delete(r.ID); forgetForwardStops(r.ID) })
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	t.Cleanup(cancel)
 	a, b := wgrelay.AuditManager(t.TempDir()), wgrelay.AuditManager(t.TempDir())
 	t.Cleanup(func() { a.Close(); b.Close() })
 	auditBind(t, ctx, h, r.EntryInstallID, r.EntryIdentity, secret, a)
 	auditBind(t, ctx, h, r.PeerInstallID, r.PeerIdentity, peerSecret, b)
+	return ctx, h, a, r
+}
+
+func TestV122WGColdStartRevision(t *testing.T) {
+	t.Run("restore_confirmed_stop", auditRestoredStop)
+	ctx, h, a, r := auditForwardAgents(t, 18421)
+	db := database.DB
 	orig, err := forwardNodes(db, r)
 	if err != nil {
 		t.Fatal(err)
@@ -137,6 +147,7 @@ func TestV122WGColdStartRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	// During a panel restart, the landing's target port changes.
+	landing := orig.peer
 	landing.Links["reality"] = strings.Replace(landing.Links["reality"], ":443?", ":8443?", 1)
 	if err := db.Model(&landing).Select("Links").Updates(&landing).Error; err != nil {
 		t.Fatal(err)
@@ -158,6 +169,38 @@ func TestV122WGColdStartRevision(t *testing.T) {
 			if err != nil || status.Phase != "prepared" {
 				t.Fatalf("new revision was not accepted: %v phase=%s", err, status.Phase)
 			}
+			t.Run("cleanup_after_emergency_rebind", func(t *testing.T) {
+				// The panel's restored copy predates the last successful prepare.
+				fresh.Revision += 7
+				status, err := forwardCommand(ctx, sendBoundCommand, r.EntryInstallID, r.EntryIdentity, "prepare", fresh)
+				if err != nil || status.Phase != "prepared" {
+					t.Fatalf("cannot stage newer agent revision: %v phase=%s", err, status.Phase)
+				}
+				// Keep the same manager and prepared interface across re-enrollment.
+				must23(t, RevokeAgentIdentity(r.EntryUUID))
+				token, _, err := IssueAgentEnrollment(r.EntryUUID, true)
+				must23(t, err)
+				replacement, err := RedeemAgentEnrollment(r.EntryInstallID, token)
+				must23(t, err)
+				auditBind(t, ctx, h, r.EntryInstallID, wgHash(agentHash(replacement)), replacement, a)
+				must23(t, RequestForwardRemoval(r.ID))
+				must23(t, db.First(&r).Error)
+				runForward(ctx, r)
+				if !PortForwardNodeInUse(r.EntryUUID) {
+					t.Fatal("cleanup bypassed identity confirmation")
+				}
+				list, err := ForwardList()
+				must23(t, err)
+				if len(list) != 1 || list[0].Healthy || list[0].CleanupConfirmation == "" {
+					t.Fatal("missing cleanup confirmation")
+				}
+				must23(t, ConfirmForwardCleanup(r.ID, list[0].CleanupConfirmation))
+				must23(t, db.First(&r).Error)
+				runForward(ctx, r)
+				if PortForwardNodeInUse(r.EntryUUID) {
+					t.Fatal("authenticated cleanup did not release the entry")
+				}
+			})
 			return
 		}
 	}
@@ -165,4 +208,308 @@ func TestV122WGColdStartRevision(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	t.Errorf("four real WSS attempts after target port change: revision %d -> %d, stuck on prepare", entry.Revision, r.Revision)
+}
+
+// Restore a snapshot taken while disabled, after a later setup opened the
+// socket. A genuine removal must release both the TCP port and WG ownership.
+func auditRestoredStop(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	must23(t, err)
+	addr := ln.Addr().String()
+	port := ln.Addr().(*net.TCPAddr).Port
+	must23(t, ln.Close())
+	ctx, _, _, route := auditForwardAgents(t, port)
+	load := func() database.PortForward {
+		var row database.PortForward
+		must23(t, database.DB.First(&row).Error)
+		return row
+	}
+	toggle := func(on bool) {
+		must23(t, UpdateForwardMember(ForwardMemberUpdate{ID: route.ID, Enabled: &on}))
+		runForward(ctx, load())
+	}
+	checkEcho := func() {
+		c, err := net.DialTimeout("tcp4", addr, time.Second)
+		must23(t, err)
+		defer c.Close()
+		must23(t, c.SetDeadline(time.Now().Add(time.Second)))
+		_, err = c.Write([]byte("echo"))
+		must23(t, err)
+		buf := make([]byte, 4)
+		_, err = io.ReadFull(c, buf)
+		must23(t, err)
+		if string(buf) != "echo" {
+			t.Fatalf("wrong target response %q", buf)
+		}
+	}
+	runForward(ctx, route)
+	toggle(false)
+	snapshot := load()
+	if !forwardDisabledConfirmed(snapshot) {
+		t.Fatal("stop not confirmed before snapshot")
+	}
+	toggle(true)
+	checkEcho()
+	forwardHealth.Delete(route.ID)
+	must23(t, database.DB.Save(&snapshot).Error)
+	if forwardDisabledConfirmed(snapshot) {
+		t.Fatal("reused receipts after reactivation")
+	}
+	runForward(ctx, load())
+	if !forwardDisabledConfirmed(load()) {
+		t.Fatal("did not confirm both agents again")
+	}
+	must23(t, RequestForwardRemoval(route.ID))
+	runForward(ctx, load())
+	if PortForwardNodeInUse(route.EntryUUID) {
+		t.Fatal("old route not released")
+	}
+	if c, err := net.DialTimeout("tcp4", addr, time.Second); err == nil {
+		c.Close()
+		t.Fatal("listener still open after removal")
+	}
+	must23(t, CreateForward(ForwardRequest{EntryUUID: route.EntryUUID, PeerUUID: route.PeerUUID, EntryPort: port, Mode: route.Mode, Protocol: route.Protocol}))
+	next := load()
+	defer forwardHealth.Delete(next.ID)
+	defer forgetForwardStops(next.ID)
+	runForward(ctx, next)
+	checkEcho()
+}
+
+func TestForwardPreCreationBackup(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	must23(t, err)
+	addr := ln.Addr().String()
+	port := ln.Addr().(*net.TCPAddr).Port
+	must23(t, ln.Close())
+	t.Helper()
+	h := identityTestDB(t)
+	secret := enrollTestAgent(t)
+	db := database.DB
+	if err := db.AutoMigrate(&database.PortForward{}, &database.WGPair{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&database.NodePool{}).Where("uuid = ?", "node-a").Update("ipv4", "198.51.100.1").Error; err != nil {
+		t.Fatal(err)
+	}
+	landing := database.NodePool{UUID: "target", Name: "landing", InstallID: "cccccccccccc", IPV4: "198.51.100.3", RoutingType: 2, Links: map[string]string{"reality": "vless://11111111-1111-4111-8111-111111111111@198.51.100.3:443?security=reality"}}
+	if err := db.Create(&landing).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	token, _, err := IssueAgentEnrollment(landing.UUID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peerSecret, err := RedeemAgentEnrollment(landing.InstallID, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := CreateForward(ForwardRequest{EntryUUID: "node-a", PeerUUID: landing.UUID, EntryPort: port, Mode: "wireguard", Protocol: "reality"}); err != nil {
+		t.Fatal(err)
+	}
+	var r database.PortForward
+	if err := db.First(&r).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { forwardHealth.Delete(r.ID); forgetForwardStops(r.ID) })
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	t.Cleanup(cancel)
+	a, b := wgrelay.AuditManager(t.TempDir()), wgrelay.AuditManager(t.TempDir())
+	t.Cleanup(func() { a.Close(); b.Close() })
+	auditBind(t, ctx, h, r.EntryInstallID, r.EntryIdentity, secret, a)
+	auditBind(t, ctx, h, r.PeerInstallID, r.PeerIdentity, peerSecret, b)
+	runForward(ctx, r)
+	check := func() bool { views, err := ForwardList(); must23(t, err); return len(views) == 1 && views[0].Healthy }
+	if !check() {
+		t.Fatal("failed to set up healthy original")
+	}
+	q := ForwardRecoveryRequest{EntryUUID: r.EntryUUID, PeerUUID: r.PeerUUID, EntryPort: port}
+	items, err := RecoverForward(ctx, q)
+	must23(t, err)
+	if len(items) != 0 {
+		t.Fatal("live panel route offered for cleanup")
+	}
+	must23(t, db.Exec("delete from port_forwards").Error)
+
+	forwardHealth.Delete(r.ID)
+	forgetForwardStops(r.ID)
+	if PortForwardNodeInUse(r.EntryUUID) {
+		t.Fatal("old panel did not reload")
+	}
+	a2, err := wgrelay.AuditReopen(a)
+	must23(t, err)
+	b2, err := wgrelay.AuditReopen(b)
+	must23(t, err)
+	t.Cleanup(func() { a2.Close(); b2.Close() })
+	auditBind(t, ctx, h, r.EntryInstallID, r.EntryIdentity, secret, a2)
+	auditBind(t, ctx, h, r.PeerInstallID, r.PeerIdentity, peerSecret, b2)
+	testListen, err := net.Listen("tcp4", addr)
+	must23(t, err)
+	must23(t, testListen.Close())
+	t.Log("after restarting both managers the old TCP port is available")
+	must23(t, CreateForward(ForwardRequest{EntryUUID: r.EntryUUID, PeerUUID: r.PeerUUID, Mode: r.Mode, EntryPort: port, Protocol: r.Protocol}))
+	var replacement database.PortForward
+	must23(t, db.First(&replacement).Error)
+	defer forwardHealth.Delete(replacement.ID)
+	defer forgetForwardStops(replacement.ID)
+	runForward(ctx, replacement)
+	if check() {
+		t.Fatal("test requires a conflicting agent record")
+	}
+	items, err = RecoverForward(ctx, q)
+	must23(t, err)
+	if len(items) != 1 || items[0].ID != r.ID || !items[0].Entry || !items[0].Peer {
+		t.Fatalf("wrong candidates: %+v", items)
+	}
+	q.ID = r.ID
+	q.Confirmation = "outdated"
+	if _, err = RecoverForward(ctx, q); err == nil {
+		t.Fatal("invalid confirmation accepted")
+	}
+	q.Confirmation = items[0].Confirmation
+	// A route restored between inspection and confirmation is protected.
+	must23(t, db.Delete(&replacement).Error)
+	must23(t, db.Create(&r).Error)
+	if _, err = RecoverForward(ctx, q); err == nil {
+		t.Fatal("deleted restored route")
+	}
+	must23(t, db.Delete(&r).Error)
+	must23(t, db.Create(&replacement).Error)
+	_, err = RecoverForward(ctx, q)
+	must23(t, err)
+	if _, err = RecoverForward(ctx, q); err == nil {
+		t.Fatal("replayed cleanup confirmation")
+	}
+	must23(t, db.First(&replacement).Error)
+	runForward(ctx, replacement)
+	if !check() {
+		t.Fatal("same-port replacement failed after cleanup")
+	}
+	c, err := net.DialTimeout("tcp4", addr, time.Second)
+	must23(t, err)
+	c.Close()
+
+}
+
+func TestForwardQuotaAndDeletionOverWSS(t *testing.T) {
+	for _, quotaSide := range []string{"entry", "peer"} {
+		for _, after := range []string{"resume", "delete"} {
+			t.Run(quotaSide+"/"+after, func(t *testing.T) {
+				ln, e := net.Listen("tcp4", "127.0.0.1:0")
+				must23(t, e)
+				addr := ln.Addr().String()
+				port := ln.Addr().(*net.TCPAddr).Port
+				must23(t, ln.Close())
+				ctx, _, _, r := auditForwardAgents(t, port)
+				db := database.DB
+				tick := func() { var row database.PortForward; must23(t, db.First(&row).Error); runForward(ctx, row) }
+				connected := func() bool {
+					c, e := net.DialTimeout("tcp4", addr, time.Second)
+					if e != nil {
+						return false
+					}
+					c.Close()
+					return true
+				}
+				tick()
+				if !connected() {
+					t.Fatal("initial listener missing")
+				}
+				forwardHealth.Delete(r.ID)
+				forgetForwardStops(r.ID)
+				must23(t, db.Model(&r).Updates(map[string]any{"entry_removed": true, "peer_removed": true}).Error)
+				node := r.EntryUUID
+				if quotaSide == "peer" {
+					node = r.PeerUUID
+				}
+				setQuota := func(block bool) {
+					must23(t, db.Model(&database.NodePool{}).Where("uuid=?", node).Update("traffic_threshold_reached", block).Error)
+				}
+				setQuota(true)
+				tick()
+				v, ok := forwardHealth.Load(r.ID)
+				if !ok || v.(forwardObservation).quotaStop == nil {
+					t.Fatal("no stop")
+				}
+				stop := v.(forwardObservation).quotaStop
+				stop.mu.Lock()
+				done := stop.entryDone && stop.peerDone
+				stop.mu.Unlock()
+				if !done || connected() || len(forwardSubscriptions(SubscriptionVisibilityConfig{})) != 0 {
+					t.Fatal("quota did not revoke forwarding")
+				}
+				if after == "delete" {
+					must23(t, RequestForwardRemoval(r.ID))
+				}
+				setQuota(false)
+				tick()
+				if after == "delete" {
+					if PortForwardNodeInUse(r.EntryUUID) || connected() {
+						t.Fatal("route not deleted")
+					}
+				} else if !connected() {
+					t.Fatal("route not resumed")
+				}
+			})
+		}
+	}
+}
+
+// A lost reply between the two removals must neither replay the old approval
+// nor prevent the administrator from finishing the remaining side.
+func TestForwardRecoveryPartial(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	must23(t, err)
+	port := ln.Addr().(*net.TCPAddr).Port
+	must23(t, ln.Close())
+	ctx, h, _, r := auditForwardAgents(t, port)
+	db := database.DB
+	must23(t, db.AutoMigrate(&database.WGPair{}))
+	runForward(ctx, r)
+	must23(t, db.Delete(&r).Error)
+	q := ForwardRecoveryRequest{EntryUUID: r.EntryUUID, PeerUUID: r.PeerUUID, EntryPort: port}
+	items, err := RecoverForward(ctx, q)
+	must23(t, err)
+	if len(items) != 1 || !items[0].Entry || !items[0].Peer {
+		t.Fatal("missing orphan")
+	}
+	// A second entry sharing this landing and port must not see its peer record.
+	other := database.NodePool{UUID: "other", InstallID: "dddddddddddd", RoutingType: 1, IPV4: "198.51.100.9"}
+	must23(t, db.Create(&other).Error)
+	token, _, err := IssueAgentEnrollment(other.UUID, false)
+	must23(t, err)
+	secret, err := RedeemAgentEnrollment(other.InstallID, token)
+	must23(t, err)
+	mgr := wgrelay.AuditManager(t.TempDir())
+	defer mgr.Close()
+	auditBind(t, ctx, h, other.InstallID, wgHash(agentHash(secret)), secret, mgr)
+	foreign := q
+	foreign.EntryUUID = other.UUID
+	wrong, err := RecoverForward(ctx, foreign)
+	must23(t, err)
+	if len(wrong) != 0 {
+		t.Fatal("unrelated landing record exposed")
+	}
+	prev := q
+	prev.ID, prev.Confirmation = r.ID, items[0].Confirmation
+	_, err = forwardCommand(ctx, sendBoundCommand, r.EntryInstallID, r.EntryIdentity, "remove", wgrelay.Payload{PairID: r.ID, Revision: r.Revision})
+	must23(t, err)
+	if _, err = RecoverForward(ctx, prev); err == nil {
+		t.Fatal("accepted obsolete approval")
+	}
+	items, err = RecoverForward(ctx, q)
+	must23(t, err)
+	if len(items) != 1 || items[0].Entry || !items[0].Peer {
+		t.Fatal("expected only landing")
+	}
+	prev.Confirmation = items[0].Confirmation
+	_, err = RecoverForward(ctx, prev)
+	must23(t, err)
+	after, err := RecoverForward(ctx, q)
+	must23(t, err)
+	if len(after) != 0 {
+		t.Fatal("partial cleanup did not converge")
+	}
 }

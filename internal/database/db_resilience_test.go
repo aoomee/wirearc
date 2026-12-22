@@ -583,6 +583,72 @@ func TestMigrateSQLiteToTargetIdempotentDNSProviders(t *testing.T) {
 	}
 }
 
+// Exercise the same conversion and rollback checks on every run, then repeat
+// with the real PostgreSQL driver in the integration test below.
+type postgresWidthFixture struct{ gorm.Dialector }
+
+func (postgresWidthFixture) Name() string { return "postgres" }
+
+func TestMigrationRejectsOversizedFields(t *testing.T) {
+	src := openIsolatedSQLite(t, filepath.Join(t.TempDir(), "src.db"))
+	dst := openIsolatedSQLite(t, filepath.Join(t.TempDir(), "dst.db"))
+	seedMigrationSourceAndTarget(t, src, dst)
+	dst.Config.Dialector = postgresWidthFixture{dst.Config.Dialector}
+	verifyMigrationWidths(t, src, dst)
+}
+
+func verifyMigrationWidths(t *testing.T, src, dst *gorm.DB) {
+	t.Helper()
+	oversized := strings.Repeat("d", 256)
+	group := ForwardGroup{ID: "width-group", Name: "relay", PeerUUID: "src-land", EntryPort: 4000, Protocol: "reality", DDNSDomain: oversized}
+	if err := src.Create(&group).Error; err != nil {
+		t.Fatal(err)
+	}
+	sub := AirportSub{ID: "width-sub", Name: strings.Repeat("界", 65), URL: "https://example.org/sub"}
+	if err := src.Create(&sub).Error; err != nil {
+		t.Fatal(err)
+	}
+	var original SysConfig
+	if err := dst.First(&original, "key = ?", "panel_url").Error; err != nil {
+		t.Fatal(err)
+	}
+	reject := func(field, value string) {
+		t.Helper()
+		err := migrateSQLiteToTarget(src, dst, 5)
+		if err == nil || !strings.Contains(err.Error(), field) || strings.Contains(err.Error(), value) {
+			t.Fatalf("expected safe field-specific rejection of %s, got %v", field, err)
+		}
+		var current SysConfig
+		if err := dst.First(&current, "key = ?", "panel_url").Error; err != nil || current.Value != original.Value {
+			t.Fatalf("target changed on error: %v", err)
+		}
+		var count int64
+		if err := dst.Model(&ForwardGroup{}).Where("id = ?", group.ID).Count(&count).Error; err != nil || count != 0 {
+			t.Fatalf("target retained partial group: %d, %v", count, err)
+		}
+	}
+	reject("forward_groups.ddns_domain", oversized)
+	if err := src.Model(&group).Update("ddns_domain", "relay.example.org").Error; err != nil {
+		t.Fatal(err)
+	}
+	reject("airport_subs.name", sub.Name)
+	if _, simulated := dst.Dialector.(postgresWidthFixture); simulated {
+		// The full retry also calls PostgreSQL's sequence functions.
+		return
+	}
+	boundary := strings.Repeat("界", 64)
+	if err := src.Model(&sub).Update("name", boundary).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateSQLiteToTarget(src, dst, 5); err != nil {
+		t.Fatal(err)
+	}
+	var out AirportSub
+	if err := dst.First(&out, "id = ?", sub.ID).Error; err != nil || out.Name != boundary {
+		t.Fatalf("unicode boundary changed: %v", err)
+	}
+}
+
 func TestMigrateToRealPostgresIfConfigured(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("WIREARC_TEST_PG_DSN"))
 	if dsn == "" {
@@ -603,6 +669,7 @@ func TestMigrateToRealPostgresIfConfigured(t *testing.T) {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
 	verifyRollbackAndRetry(t, srcDB, dstDB)
+	verifyMigrationWidths(t, srcDB, dstDB)
 }
 
 func TestAirportNodeLegacyUpgrade(t *testing.T) {

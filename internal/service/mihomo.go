@@ -433,8 +433,12 @@ func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []databa
 		}
 		return
 	}
-	processExit := make(chan error, 1)
-	go func() { processExit <- cmd.Wait() }()
+	// Both startup and deferred cleanup can observe the same process exit.
+	processExit := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(processExit)
+	}()
 	defer func() {
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()

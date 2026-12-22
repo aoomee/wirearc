@@ -215,17 +215,16 @@ func wgSS(n database.NodePool) (string, int, error) {
 func (c *wgPairCoordinator) identity(db *gorm.DB, n database.NodePool) (string, error) {
 	return c.identityState(db, n, true)
 }
+func (c *wgPairCoordinator) agentReady(db *gorm.DB, installID string) bool {
+	if c.readyDB != nil {
+		return c.readyDB(db, installID)
+	}
+	return c.ready != nil && c.ready(installID)
+}
+
 func (c *wgPairCoordinator) identityState(db *gorm.DB, n database.NodePool, online bool) (string, error) {
-	if online {
-		isReady := false
-		if c.readyDB != nil {
-			isReady = c.readyDB(db, n.InstallID)
-		} else if c.ready != nil {
-			isReady = c.ready(n.InstallID)
-		}
-		if !isReady {
-			return "", ErrWGUnavailable
-		}
+	if online && !c.agentReady(db, n.InstallID) {
+		return "", ErrWGUnavailable
 	}
 	var i database.AgentIdentity
 	err := db.Where("node_uuid = ? AND install_id = ?", n.UUID, n.InstallID).First(&i).Error
@@ -321,9 +320,7 @@ func ListWGPairNodeSummaries() map[string]WGPairNodeSummary {
 	}
 	return out
 }
-func (c *wgPairCoordinator) dependencies(db *gorm.DB, aID, bID string) (a, b database.NodePool, ah, bh, link string, port int, err error) {
-	return c.dependencyState(db, aID, bID, true)
-}
+
 func (c *wgPairCoordinator) dependencyState(db *gorm.DB, aID, bID string, online bool) (a, b database.NodePool, ah, bh, link string, port int, err error) {
 	err = ErrWGUnavailable
 	if aID == bID || db.First(&a, "uuid = ?", aID).Error != nil || db.First(&b, "uuid = ?", bID).Error != nil || !wgNodeEligible(a, "entry") || !wgNodeEligible(b, "landing") || a.InstallID == b.InstallID || a.IPV4 == b.IPV4 {
@@ -379,9 +376,21 @@ func (c *wgPairCoordinator) save(ctx context.Context, r WGPairPush) (WGPairDTO, 
 	if c.database() == nil || r.UUID == "" || len(r.UUID) > 36 || r.Revision < 1 || r.Revision > 1<<63-1 {
 		return WGPairDTO{}, ErrWGConflict
 	}
+	db := c.database().WithContext(ctx)
+	// Readiness takes the Agent identity lock, whose holders may be waiting
+	// for SQLite's only connection. Never take that lock inside the transaction.
+	// Snapshot both bindings before checking either live session.
+	type bindings struct{ entryID, peerID, entryHash, peerHash string }
+	var checked bindings
+	if r.Enabled {
+		a, b, ah, bh, _, _, err := c.dependencyState(db, r.UUID, r.PeerUUID, false)
+		if err == nil && c.agentReady(db, a.InstallID) && c.agentReady(db, b.InstallID) {
+			checked = bindings{a.InstallID, b.InstallID, ah, bh}
+		}
+	}
 	var p database.WGPair
 	changed := false
-	err := c.database().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := db.Transaction(func(tx *gorm.DB) error {
 		e := tx.First(&p, "entry_uuid = ?", r.UUID).Error
 		exists := e == nil
 		if e != nil && !errors.Is(e, gorm.ErrRecordNotFound) {
@@ -439,9 +448,14 @@ func (c *wgPairCoordinator) save(ctx context.Context, r WGPairPush) (WGPairDTO, 
 		if r.EntryPort < 0 || r.EntryPort > 65535 || r.PeerUUID == "" || len(r.PeerUUID) > 36 {
 			return ErrWGConflict
 		}
-		a, b, ah, bh, link, port, e := c.dependencies(tx, r.UUID, r.PeerUUID)
+		// Re-read the authoritative configuration after handling idempotent
+		// requests and disables, which must also work with offline agents.
+		a, b, ah, bh, link, port, e := c.dependencyState(tx, r.UUID, r.PeerUUID, false)
 		if e != nil {
 			return e
+		}
+		if checked != (bindings{a.InstallID, b.InstallID, ah, bh}) {
+			return ErrWGUnavailable
 		}
 		source, entryPort, e := wgReality(a)
 		if e != nil {

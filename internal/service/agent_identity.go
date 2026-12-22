@@ -26,6 +26,7 @@ const WGRelayV2Capability = "wg-reality-ss-v2"
 const AgentCapabilityHeader = "X-WireArc-Capabilities"
 const AgentInstallIDHeader = "X-WireArc-Install-ID"
 
+var ErrForwardRotation = errors.New("请先移除该节点绑定的转发线路并等待清理完成，再换绑 Agent")
 var ErrAgentIdentity = errors.New("invalid or revoked agent credentials")
 
 // Serializes credential changes with connection replacement in this process.
@@ -43,6 +44,10 @@ func agentHash(s string) string { h := sha256.Sum256([]byte(s)); return hex.Enco
 // IssueAgentEnrollment replaces any outstanding token. Rotation revokes the old
 // secret immediately; a durable Bound tombstone is retained until re-enrollment.
 func IssueAgentEnrollment(nodeUUID string, rotate bool) (string, time.Time, error) {
+	// Serialize with CreateForward so rotation cannot slip between reading
+	// the endpoint credentials and committing a new route.
+	unlock := WGAcquireNodeLocks(nodeUUID)
+	defer unlock()
 	agentIdentityMu.Lock()
 	defer agentIdentityMu.Unlock()
 	token, err := agentSecret()
@@ -60,20 +65,31 @@ func IssueAgentEnrollment(nodeUUID string, rotate bool) (string, time.Time, erro
 			return err
 		}
 		updates := map[string]interface{}{"enrollment_hash": agentHash(token), "enrollment_expires_at": expires}
+		var current database.AgentIdentity
+		if err := tx.Where("node_uuid = ? AND install_id = ?", node.UUID, node.InstallID).First(&current).Error; err != nil {
+			return err
+		}
+		if !rotate && current.Bound {
+			return errors.New("agent already bound; explicit rotation required")
+		}
 		if rotate {
+			// A revoked agent must still be able to enroll for explicit cleanup.
+			// Public forwarding binds only the entry, WG binds both endpoints.
+			if current.Bound && current.SecretHash != "" {
+				var count int64
+				if err := tx.Model(&database.PortForward{}).
+					Where("entry_uuid = ? OR (mode = ? AND peer_uuid = ?)", node.UUID, "wireguard", node.UUID).
+					Count(&count).Error; err != nil {
+					return err
+				}
+				if count > 0 {
+					return ErrForwardRotation
+				}
+			}
 			updates["secret_hash"] = ""
 			updates["bound"] = true
 		}
-		if !rotate {
-			var current database.AgentIdentity
-			if err := tx.Where("node_uuid = ?", node.UUID).First(&current).Error; err != nil {
-				return err
-			}
-			if current.Bound {
-				return errors.New("agent already bound; explicit rotation required")
-			}
-		}
-		return tx.Model(&database.AgentIdentity{}).Where("node_uuid = ? AND install_id = ?", node.UUID, node.InstallID).Updates(updates).Error
+		return requireSingleWrite(tx.Model(&database.AgentIdentity{}).Where("node_uuid = ? AND install_id = ?", node.UUID, node.InstallID).Updates(updates))
 	})
 	if err != nil {
 		return "", time.Time{}, err
@@ -359,6 +375,10 @@ func SendWGCommand(ctx context.Context, installID, action string, payload interf
 
 func sendBoundCommand(ctx context.Context, installID, identity, action string, payload interface{}) (json.RawMessage, error) {
 	switch action {
+	case "wg-forward-inspect", "wg-forward-retire":
+		if identity == "" {
+			return nil, ErrAgentIdentity
+		}
 	case "wg-forward-public", "wg-forward-stop", "wg-forward-prepare", "wg-forward-configure", "wg-forward-verify", "wg-forward-activate", "wg-forward-remove", "wg-prepare", "wg-configure", "wg-verify", "wg-activate", "wg-remove", "wg-status", "wg-v2-guard", "wg-v2-block", "wg-v2-direct", "wg-v2-ss", "wg-v2-route", "wg-v2-status":
 	default:
 		return nil, errors.New("invalid WireGuard action")
@@ -429,9 +449,8 @@ func sendBoundCommand(ctx context.Context, installID, identity, action string, p
 				if strings.HasPrefix(action, "wg-forward-") && result.ErrorCode == wgrelay.ForwardRevisionCode {
 					return nil, wgrelay.ErrRevisionConflict
 				}
-				// Older panels could leave the agent's stop revision ahead of
-				// the database. Only expose known public-forward rejections.
-				if action == "wg-forward-public" {
+				// Public forwarding reports the exact error text for both start and stop.
+				if action == "wg-forward-public" || action == "wg-forward-stop" {
 					switch result.Message {
 					case wgrelay.ErrStaleRevision.Error():
 						return nil, wgrelay.ErrStaleRevision

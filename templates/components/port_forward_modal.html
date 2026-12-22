@@ -183,6 +183,9 @@
         to { opacity: 1; transform: translateY(0); }
     }
     .pf-drawer[hidden] { display: none !important; }
+    #pfRecovery > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: #334155; }
+    #pfRecoveryResult { font-size: 12px; color: #475569; overflow-wrap: anywhere; }
+    #pfRecoveryResult:not(:empty), #pfRecoveryResult .pf-row + .pf-row { margin-top: 10px; }
     .pf-drawer-title {
         display: flex;
         align-items: center;
@@ -842,6 +845,28 @@
                     </form>
                 </div>
 
+                <details id="pfRecovery" class="pf-drawer">
+                    <summary>检查 WG 转发残留</summary>
+                    <p class="pf-row-meta">恢复备份后，如端口仍被旧线路占用，请选择原前置和落地节点。两端 Agent 均需升级并在线。检查不会停止转发。</p>
+                    <form id="pfRecoveryForm" class="pf-form">
+                        <div class="pf-field">
+                            <label for="pfRecoveryEntry">原前置节点</label>
+                            <select required id="pfRecoveryEntry"></select>
+                        </div>
+                        <div class="pf-field">
+                            <label for="pfRecoveryPeer">原落地节点</label>
+                            <select required id="pfRecoveryPeer"></select>
+                        </div>
+                        <div class="pf-field">
+                            <label for="pfRecoveryPort">原监听端口</label>
+                            <input type="number" required min="1" max="65535" id="pfRecoveryPort" placeholder="18443">
+                        </div>
+                        <div class="pf-form-actions">
+                            <button id="pfInspect" type="submit" class="pf-submit-btn">检查残留</button>
+                        </div>
+                    </form>
+                    <div id="pfRecoveryResult" role="status" aria-live="polite"></div>
+                </details>
                 <div id="pfRows" class="pf-list-wrap"></div>
             </div>
 
@@ -1406,23 +1431,7 @@
                         }
                     };
 
-                    const rmBtn = document.createElement('button');
-                    rmBtn.type = 'button';
-                    rmBtn.className = 'pf-mini-btn pf-mini-btn-danger';
-                    rmBtn.textContent = m.removing ? '清理中' : '移除';
-                    rmBtn.disabled = !!m.removing;
-                    rmBtn.onclick = async () => {
-                        if (!await confirmAction('移除前置', `确定移除 ${m.entry_name || m.entry_uuid}？`, '确认移除')) return;
-                        rmBtn.disabled = true;
-                        try {
-                            await post('/api/forwards/remove', { id: m.id });
-                            setMsg('已提交移除', 'info');
-                            await refresh(false);
-                        } catch (err) {
-                            setMsg(err.message, 'error');
-                            rmBtn.disabled = false;
-                        }
-                    };
+                    const rmBtn = removalButton(m, '移除前置', `确定移除 ${m.entry_name || m.entry_uuid}？`);
                     rActions.append(toggleBtn, rmBtn);
                     row.append(info, rActions);
                     memberList.append(row);
@@ -1497,6 +1506,106 @@
         wrap.replaceChildren(...cards);
     }
 
+    const recoveryResult = el('pfRecoveryResult');
+    let recoveryGeneration = 0;
+    function clearRecovery() {
+        ++recoveryGeneration;
+        recoveryResult.replaceChildren();
+        el('pfInspect').disabled = false;
+    }
+    el('pfRecoveryForm').addEventListener('input', clearRecovery);
+    el('pfRecoveryForm').addEventListener('submit', async event => {
+        event.preventDefault();
+        clearRecovery();
+        const generation = recoveryGeneration;
+        const query = {
+            entry_uuid: el('pfRecoveryEntry').value,
+            peer_uuid: el('pfRecoveryPeer').value,
+            entry_port: Number(el('pfRecoveryPort').value)
+        };
+        const nodeLabel = id => {
+            const n = nodes.find(n => n.uuid === id);
+            return n ? [n.name, n.ipv4].filter(Boolean).join(' · ') : id;
+        };
+        const entry = nodeLabel(query.entry_uuid);
+        const peer = nodeLabel(query.peer_uuid);
+        el('pfInspect').disabled = true;
+        recoveryResult.textContent = '正在核对两端记录…';
+        try {
+            const data = await post('/api/forwards/recover', query);
+            if (generation !== recoveryGeneration) return;
+            if (!Array.isArray(data.records)) throw new Error('检查结果无效，请重试');
+            recoveryResult.textContent = data.records.length ? '' : '所选节点和端口未发现残留记录';
+            for (const item of data.records) {
+                const sides = [item.entry && '前置 ' + entry, item.peer && '落地 ' + peer].filter(Boolean).join(' → ');
+                const label = sides + ' · 端口 ' + query.entry_port;
+                const row = document.createElement('div');
+                row.className = 'pf-row';
+                const info = document.createElement('div');
+                info.className = 'pf-row-info';
+                info.textContent = label + ' · 线路 ' + item.id;
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'pf-mini-btn pf-mini-btn-danger';
+                btn.textContent = '清理残留';
+                btn.onclick = async () => {
+                    const prompt = label + '\n线路 ' + item.id + '\n仅清理上述节点上的记录，仍在使用的连接将断开。请确认这条线路已废弃。';
+                    if (!await confirmAction('确认清理 WG 残留', prompt, '确认清理') || generation !== recoveryGeneration) return;
+                    clearRecovery();
+                    const pending = recoveryGeneration;
+                    el('pfInspect').disabled = true;
+                    recoveryResult.textContent = '正在等待 Agent 确认…';
+                    try {
+                        const reply = await post('/api/forwards/recover', { ...query, id: item.id, confirmation: item.confirmation });
+                        if (!reply.removed) throw new Error('清理未确认，请重新检查');
+                        if (pending === recoveryGeneration) recoveryResult.textContent = '已清理所选残留记录';
+                        await refresh(false);
+                    } catch (err) {
+                        if (pending === recoveryGeneration) recoveryResult.textContent = err.message;
+                    } finally {
+                        if (pending === recoveryGeneration) el('pfInspect').disabled = false;
+                    }
+                };
+                row.append(info, btn);
+                recoveryResult.append(row);
+            }
+        } catch (err) {
+            if (generation === recoveryGeneration) recoveryResult.textContent = err.message;
+        } finally {
+            if (generation === recoveryGeneration) el('pfInspect').disabled = false;
+        }
+    });
+
+    function removalButton(route, title, prompt) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pf-mini-btn pf-mini-btn-danger';
+        const confirmation = route.removing && route.cleanup_confirmation;
+        btn.textContent = confirmation ? '确认清理' : route.removing ? '清理中' : '移除';
+        btn.disabled = route.removing && !confirmation;
+        btn.onclick = async () => {
+            if (confirmation) {
+                const entry = route.entry_name || nodes.find(n => n.uuid === route.entry_uuid)?.name || route.entry_uuid;
+                const message = `「${entry}:${route.entry_port}」的 Agent 已换绑。请确认仍是原服务器。仅允许新凭据清理旧线路，不会恢复转发。`;
+                if (!await confirmAction('确认换绑后清理', message, '确认清理')) return;
+            } else if (!await confirmAction(title, prompt, '确认移除')) return;
+            btn.disabled = true;
+            try {
+                if (confirmation) {
+                    await post('/api/forwards/confirm-cleanup', { id: route.id, confirmation });
+                } else {
+                    await post('/api/forwards/remove', { id: route.id });
+                }
+                setMsg('已提交清理请求', 'info');
+                await refresh(false);
+            } catch (err) {
+                setMsg(err.message, 'error');
+                btn.disabled = false;
+            }
+        };
+        return btn;
+    }
+
     function renderStandaloneRoutes(force = false) {
         const rowsEl = el('pfRows');
         if (!rowsEl) return;
@@ -1545,23 +1654,7 @@
             meta.append(detail);
             info.append(title, meta);
 
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'pf-mini-btn pf-mini-btn-danger';
-            btn.textContent = r.removing ? '清理中' : '移除';
-            btn.disabled = !!r.removing;
-            btn.onclick = async () => {
-                if (!await confirmAction('移除转发', `确定停用「${nameOf(r.entry_uuid)}:${r.entry_port} → ${nameOf(r.peer_uuid)}」？`, '确认移除')) return;
-                btn.disabled = true;
-                try {
-                    await post('/api/forwards/remove', { id: r.id });
-                    setMsg('已提交移除', 'info');
-                    await refresh(false);
-                } catch (err) {
-                    setMsg(err.message, 'error');
-                    btn.disabled = false;
-                }
-            };
+            const btn = removalButton(r, '移除转发', `确定停用「${nameOf(r.entry_uuid)}:${r.entry_port} → ${nameOf(r.peer_uuid)}」？`);
             row.append(info, btn);
             return row;
         }));
@@ -1690,6 +1783,9 @@
 
             const entryOpts = nodes.filter(n => n.role === 1).map(n => [n.uuid, formatNodeLabel(n)]);
             const peerOpts = nodes.filter(n => n.role === 2 && n.protocols?.length).map(n => [n.uuid, formatNodeLabel(n)]);
+            const recoveryOptions = role => [['', '请选择节点'], ...nodes.filter(n => n.role === role).map(n => [n.uuid, [formatNodeLabel(n), n.ipv4].filter(Boolean).join(' · ')])];
+            setOptions(el('pfRecoveryEntry'), recoveryOptions(1));
+            setOptions(el('pfRecoveryPeer'), recoveryOptions(2));
             setOptions(el('pfEntry'), entryOpts, '暂无可用前置');
             setOptions(el('pfPeer'), peerOpts, '暂无可用落地');
             syncPeerProtos('pfPeer', 'pfProto');
@@ -1717,6 +1813,8 @@
     }
 
     function openModal() {
+        clearRecovery();
+        el('pfRecovery').open = false;
         setMsg('');
         el('pfGroupDrawer').hidden = true;
         el('pfRouteDrawer').hidden = true;
@@ -1731,6 +1829,7 @@
     }
 
     function closeModal() {
+        clearRecovery();
         modal.classList.remove('active');
         modal.setAttribute('aria-hidden', 'true');
         clearInterval(timer);

@@ -29,7 +29,7 @@ proxy-providers:
   forward-{{.Key}}:
     type: http
     url: {{yamlq (printf "%s/sub/forwards?group=%s&token=%s" $.BaseURL .Key $.Token)}}
-    path: ./proxy_providers/forward-{{safePath .Key}}.yaml
+    path: ./proxy_providers/forward-{{cacheKey .Key}}.yaml
     interval: 60
     health-check:
       enable: true
@@ -219,7 +219,7 @@ rule-providers:
     <<: *Classical
     interval: {{$.RulesInterval}}
     url: {{yamlq (printf "%s/sub/rules/proxy/%s?token=%s" $.BaseURL .ID $.Token)}}
-    path: ./rules/{{safePath .Name}}_Custom.list
+    path: ./rules/{{cacheKey (or .ID .Name)}}_Custom.list
 {{end}}
 
   WebRTC_端/域:
@@ -249,20 +249,20 @@ rule-providers:
   {{if .DomainURL}}
   {{yamlq (printf "%s_域" .Name)}}:
     <<: *Domain
-    path: ./rules/{{safePath .Name}}_Domain.mrs
+    path: ./rules/{{cacheKey .Name}}_Domain.mrs
     url: {{yamlq .DomainURL}}
   {{end}}
   {{if .IPURL}}
   {{yamlq (printf "%s_IP" .Name)}}:
     <<: *IPCIDR
-    path: ./rules/{{safePath .Name}}_IP.mrs
+    path: ./rules/{{cacheKey .Name}}_IP.mrs
     url: {{yamlq .IPURL}}
   {{end}}
   {{if .URL}}
   {{yamlq (printf "%s_用户自定义" .Name)}}:
     <<: *Classical
     interval: {{$.RulesInterval}}
-    path: ./rules/{{safePath .Name}}_User_Custom.yaml
+    path: ./rules/{{cacheKey .Name}}_User_Custom.yaml
     url: {{yamlq .URL}}
   {{end}}
 {{end}}

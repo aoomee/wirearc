@@ -31,6 +31,10 @@ type Manager struct {
 }
 
 func New(stateDir string) (*Manager, error) {
+	return openManager(stateDir, true)
+}
+
+func openManager(stateDir string, restore bool) (*Manager, error) {
 	if err := prerequisites(); err != nil {
 		return nil, err
 	}
@@ -59,7 +63,7 @@ func New(stateDir string) (*Manager, error) {
 	}
 	m := newManager(dir, execRunner{})
 	m.lock = lock
-	if err = m.load(); err == nil {
+	if err = m.load(); err == nil && restore {
 		err = m.restore()
 	}
 	if err != nil {

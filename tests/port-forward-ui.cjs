@@ -51,6 +51,8 @@ window.waConfirm = async (msg, opts) => {
 
     let groups = [];
     let routes = [];
+    const cleanupCalls = [];
+    const recoveries = [];
     let dnsProviders = [];
     const nodes = [
       { uuid: 'entry-1', name: '香港前置 A', role: 1, ipv4: '198.51.100.1', protocols: ['reality'], binding_status: 'bound' },
@@ -69,6 +71,19 @@ window.waConfirm = async (msg, opts) => {
           status: 200,
           json: { routes, groups, nodes, dns_providers: dnsProviders, global_cf_configured: false }
         });
+      }
+      if (url.pathname === '/api/forwards/recover') {
+        const body = route.request().postDataJSON();
+        recoveries.push(body);
+        return route.fulfill({ status: 200, json: body.confirmation ? { removed: true } :
+          { records: [{ id: 'd'.repeat(32), entry: true, peer: true, confirmation: 'recovery-proof' }] } });
+      }
+      if (url.pathname === '/api/forwards/confirm-cleanup' && route.request().method() === 'POST') {
+        cleanupCalls.push(route.request().postDataJSON());
+        for (const route of [...groups.flatMap(g => g.members), ...routes]) {
+          if (route.id === cleanupCalls.at(-1).id) delete route.cleanup_confirmation;
+        }
+        return route.fulfill({ status: 200, json: { removing: true } });
       }
       if (url.pathname === '/api/dns-providers' && route.request().method() === 'POST') {
         const body = route.request().postDataJSON();
@@ -281,6 +296,14 @@ window.waConfirm = async (msg, opts) => {
     await page.click('.pf-group-head .pf-mini-btn-accent');
     await page.waitForSelector('.pf-inline-add[hidden]', { state: 'attached' });
 
+    // Rotation never silently authorizes a new binding. Both list layouts
+    // must ask for confirmation and send only the selected route's challenge.
+    Object.assign(groups[0].members[0], {
+      removing: true, healthy: false, status: 'Agent 已换绑，请确认清理', cleanup_confirmation: 'group-proof'
+    });
+    routes = [{ ...groups[0].members[0], id: 'solo', group_id: '', cleanup_confirmation: 'solo-proof' }];
+    await page.click('#pfRefresh');
+    await page.waitForSelector('#pfGroupsList button:text-is("确认清理")');
     // Verify zero horizontal overflow across 1280px, 375px, and 320px viewports.
     for (const width of [1280, 375, 320]) {
       await page.setViewportSize({ width, height: 760 });
@@ -294,6 +317,43 @@ window.waConfirm = async (msg, opts) => {
       assert.ok(overflow.docOverflow <= 1, `document overflow at ${width}px: ${overflow.docOverflow}`);
       assert.ok(overflow.cardOverflow <= 1, `modal card overflow at ${width}px: ${overflow.cardOverflow}`);
     }
+
+    await page.evaluate(() => { window.origConfirm = window.waConfirm; window.waConfirm = async () => false; });
+    await page.click('#pfGroupsList button:text-is("确认清理")');
+    assert.equal(cleanupCalls.length, 0);
+    await page.evaluate(() => { window.waConfirm = window.origConfirm; });
+    await page.click('#pfGroupsList button:text-is("确认清理")');
+    await page.waitForSelector('#pfGroupsList button:disabled:text-is("清理中")');
+    await page.click('#pfTabRoutes');
+    await page.click('#pfRows button:text-is("确认清理")');
+    await page.waitForSelector('#pfRows button:disabled:text-is("清理中")');
+    assert.deepEqual(cleanupCalls, [{id: 'pf-1', confirmation: 'group-proof'}, {id: 'solo', confirmation: 'solo-proof'}]);
+    const prompts = await page.evaluate(() => window.__waConfirmCalls.splice(0));
+    assert.equal(prompts.length, 2);
+    assert.ok(prompts.every(c => c.msg.includes('不会恢复转发')));
+    await page.click('#pfRecovery summary');
+    await page.selectOption('#pfRecoveryEntry','entry-1');
+    await page.selectOption('#pfRecoveryPeer','land-1');
+    await page.fill('#pfRecoveryPort','18443');
+    await page.click('#pfInspect');
+    await page.waitForSelector('#pfRecoveryResult button');
+    for (const width of [320,375,1280]) {
+      await page.setViewportSize({width,height:800});
+      assert.ok(await page.locator('#pfRecovery').evaluate(x=>x.scrollWidth<=x.clientWidth+1));
+    }
+    await page.evaluate(() => { window.waConfirm = async () => false; });
+    await page.click('#pfRecoveryResult button');
+    assert.equal(recoveries.length,1);
+    await page.fill('#pfRecoveryPort','18444');
+    assert.equal(await page.locator('#pfRecoveryResult button').count(),0);
+    await page.evaluate(() => { window.waConfirm = window.origConfirm; });
+    await page.click('#pfInspect');
+    await page.click('#pfRecoveryResult button');
+    await page.waitForSelector('#pfRecoveryResult:text-is("已清理所选残留记录")');
+    assert.deepEqual(recoveries.at(-1), {entry_uuid:'entry-1', peer_uuid:'land-1', entry_port:18444, id:'d'.repeat(32), confirmation:'recovery-proof'});
+    const recoveryPrompt = await page.evaluate(()=>window.__waConfirmCalls.splice(0)[0].msg);
+    assert.ok(recoveryPrompt.includes('18444') && recoveryPrompt.includes('日本落地'));
+    await page.click('#pfTabGroups');
 
     // Delete group uses waConfirm (never native confirm).
     await page.setViewportSize({ width: 1280, height: 800 });
