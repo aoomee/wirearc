@@ -88,6 +88,30 @@ func apiForwards(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]bool{"updated": true})
+	case r.URL.Path == "/api/forwards/recover":
+		var q service.ForwardRecoveryRequest
+		if !agentIdentityRequest(w, r, true, &q) {
+			return
+		}
+		items, err := service.RecoverForward(r.Context(), q)
+		if err != nil {
+			wgPairError(w, http.StatusConflict, err.Error())
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"records": items, "removed": q.ID != ""})
+	case r.URL.Path == "/api/forwards/confirm-cleanup":
+		var q struct {
+			ID           string `json:"id"`
+			Confirmation string `json:"confirmation"`
+		}
+		if !agentIdentityRequest(w, r, true, &q) {
+			return
+		}
+		if err := service.ConfirmForwardCleanup(q.ID, q.Confirmation); err != nil {
+			wgPairError(w, http.StatusConflict, "线路或 Agent 绑定状态已变化，请刷新后重新确认")
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]bool{"removing": true})
 	case r.URL.Path == "/api/forwards/remove":
 		var q struct {
 			ID string `json:"id"`

@@ -74,6 +74,20 @@ func (rt *Runtime) executeWGCommand(cmd ServerCommand, reply func(CommandResult)
 	forward := strings.HasPrefix(cmd.Action, "wg-forward-")
 	if forward {
 		action := strings.TrimPrefix(cmd.Action, "wg-forward-")
+		if action == "inspect" || action == "retire" {
+			mgr, ok := rt.wgManager.(*wgrelay.Manager)
+			if rt.wgManager != nil && !ok {
+				fail("WG 管理器不支持残留检查")
+				return
+			}
+			data, err := wgrelay.RecoverForward(ctx, mgr, rt.wgRelayStateDir(), action, cmd.Payload)
+			if err != nil {
+				fail("WG 转发记录已变化或无法读取，请重新检查")
+				return
+			}
+			reply(CommandResult{Type: "result", Status: "ok", Data: data})
+			return
+		}
 		if action == "public" || action == "stop" {
 			probeCtx, done := context.WithTimeout(ctx, 4*time.Second)
 			defer done()

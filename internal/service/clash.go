@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -251,20 +252,10 @@ func RenderClashConfig(relayURL, exitURL, baseURL, token string) (string, error)
 			cleaned := strings.NewReplacer("\r", "", "\n", "", "\x00", "").Replace(s)
 			return strconv.Quote(cleaned)
 		},
-		"safePath": func(s string) string {
-			cleaned := strings.Map(func(r rune) rune {
-				switch {
-				case r == '/' || r == '\\' || r == ':' || r == '*' || r == '?' || r == '"' || r == '<' || r == '>' || r == '|' || r < 0x20 || r == 0x7f:
-					return '_'
-				default:
-					return r
-				}
-			}, strings.TrimSpace(s))
-			cleaned = strings.ReplaceAll(cleaned, "..", "_")
-			if cleaned == "" || cleaned == "." {
-				return "custom"
-			}
-			return cleaned
+		// Fixed-width ASCII keys avoid filename collisions after sanitizing or case folding.
+		"cacheKey": func(key string) string {
+			sum := sha256.Sum256([]byte(key))
+			return fmt.Sprintf("%x", sum[:16])
 		},
 		"cleanRule": func(s string) string {
 			return strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "", "\x00", "").Replace(s))

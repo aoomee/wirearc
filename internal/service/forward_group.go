@@ -114,6 +114,9 @@ func validateForwardGroupReq(tx *gorm.DB, req *ForwardGroupRequest) error {
 	}
 
 	req.DDNSDomain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(req.DDNSDomain), "."))
+	if len(req.DDNSDomain) > 253 {
+		return errors.New("DDNS 入口域名不能超过 253 字节")
+	}
 	req.DDNSProviderID = strings.TrimSpace(req.DDNSProviderID)
 	req.DDNSProvider = strings.ToLower(strings.TrimSpace(req.DDNSProvider))
 	if req.DDNSProviderID != "" {

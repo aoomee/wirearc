@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"net/url"
@@ -153,7 +154,8 @@ func CreateForward(q ForwardRequest) error {
 	}
 	unlock := WGAcquireNodeLocks(q.EntryUUID, q.PeerUUID)
 	defer unlock()
-	return database.DB.Transaction(func(tx *gorm.DB) error {
+	var createdID string
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
 		if q.GroupID != "" {
 			var grp database.ForwardGroup
 			if err := lockForwardGroupRow(tx, q.GroupID, &grp); err != nil {
@@ -217,8 +219,19 @@ func CreateForward(q ForwardRequest) error {
 		if err = tx.Create(&r).Error; err != nil {
 			return errors.New("保存失败，请确认前置监听端口未被其他线路占用")
 		}
+		// Publish before commit so a worker cannot dispatch before we record
+		// that these newly allocated endpoints have never been touched.
+		createdID = r.ID
+		recordForwardStop(r, false)
+		if r.Mode == "wireguard" {
+			recordForwardStop(r, true)
+		}
 		return nil
 	})
+	if err != nil && createdID != "" {
+		forgetForwardStops(createdID)
+	}
+	return err
 }
 
 func UpdateForwardMember(u ForwardMemberUpdate) error {
@@ -229,7 +242,8 @@ func UpdateForwardMember(u ForwardMemberUpdate) error {
 	var wake bool
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
 		var cur database.PortForward
-		if err := tx.Where("id = ? AND removing = ?", id, false).First(&cur).Error; err != nil {
+		// Serialize enable/disable with revision advances from cleanup workers.
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND removing = ?", id, false).First(&cur).Error; err != nil {
 			return errors.New("线路不存在或正在清理")
 		}
 		updates := map[string]interface{}{}
@@ -341,10 +355,51 @@ func (obs forwardObservation) fresh(now time.Time) bool {
 	return obs.link != "" && !obs.confirmedAt.IsZero() && now.Sub(obs.confirmedAt) <= forwardFreshnessTTL
 }
 
+// A backup can say "removed" even though the agent was activated later.
+// Only skip a side we created or confirmed in this process, on the same
+// installation and binding, with no subsequent setup attempt.
+type forwardSide struct {
+	id   string
+	peer bool
+}
+
+type forwardStopReceipt struct {
+	install, identity string
+	revision          uint64
+}
+
+var forwardStops sync.Map // forwardSide -> forwardStopReceipt
+
+func recordForwardStop(r database.PortForward, peer bool) {
+	install, identity := r.EntryInstallID, r.EntryIdentity
+	if peer {
+		install, identity = r.PeerInstallID, r.PeerIdentity
+	}
+	forwardStops.Store(forwardSide{r.ID, peer}, forwardStopReceipt{install, identity, forwardRevision(r)})
+}
+
+func forgetForwardStops(id string) {
+	forwardStops.Delete(forwardSide{id, false})
+	forwardStops.Delete(forwardSide{id, true})
+}
+
+func forwardStoppedSides(r database.PortForward) (entry, peer bool) {
+	confirmed := func(peer bool, install, identity string) bool {
+		v, ok := forwardStops.Load(forwardSide{r.ID, peer})
+		if !ok || install == "" || identity == "" {
+			return false
+		}
+		s := v.(forwardStopReceipt)
+		// A conflict on the other side can advance the shared revision.
+		return s.install == install && s.identity == identity && s.revision <= forwardRevision(r)
+	}
+	return r.EntryRemoved && confirmed(false, r.EntryInstallID, r.EntryIdentity),
+		r.Mode == "public" || r.PeerRemoved && confirmed(true, r.PeerInstallID, r.PeerIdentity)
+}
+
 func forwardDisabledConfirmed(r database.PortForward) bool {
-	entryDone := r.EntryRemoved || r.EntryInstallID == ""
-	peerDone := r.Mode == "public" || r.PeerRemoved || r.PeerInstallID == ""
-	return entryDone && peerDone
+	entry, peer := forwardStoppedSides(r)
+	return entry && peer
 }
 
 var forwardHealth sync.Map // id -> forwardObservation; a process restart requires fresh confirmation.
@@ -518,23 +573,144 @@ func RequestForwardRemoval(id string) error {
 	return nil
 }
 
-func removeForward(ctx context.Context, r database.PortForward) {
-	ref := wgrelay.Payload{PairID: r.ID, Revision: forwardRevision(r) + 1}
-	remove := func(id, identity, action, field string) bool {
-		if strings.TrimSpace(id) == "" {
+// cleanupPins only considers outstanding shutdowns on the original nodes and
+// installations. The opaque confirmation changes if either binding changes.
+func cleanupPins(db *gorm.DB, r database.PortForward) (map[string]any, string, error) {
+	updates := make(map[string]any)
+	check := func(nodeID, installID, pin, column string) error {
+		if nodeID == "" || installID == "" || pin == "" {
+			return ErrAgentIdentity
+		}
+		var node database.NodePool
+		if err := db.Select("uuid", "install_id").Where("uuid = ? AND install_id = ?", nodeID, installID).First(&node).Error; err != nil {
+			return err
+		}
+		current, err := wgDefault.identityState(db, node, false)
+		if err != nil {
+			return err
+		}
+		if current != pin {
+			updates[column] = current
+		}
+		return nil
+	}
+	entryDone, peerDone := forwardStoppedSides(r)
+	if !entryDone {
+		if err := check(r.EntryUUID, r.EntryInstallID, r.EntryIdentity, "entry_identity"); err != nil {
+			return nil, "", err
+		}
+	}
+	if !peerDone {
+		if err := check(r.PeerUUID, r.PeerInstallID, r.PeerIdentity, "peer_identity"); err != nil {
+			return nil, "", err
+		}
+	}
+	if len(updates) == 0 {
+		return nil, "", nil
+	}
+	return updates, wgHash(fmt.Sprintf("cleanup:%s:%d:%v:%v", r.ID, r.Revision, updates["entry_identity"], updates["peer_identity"])), nil
+}
+
+// ConfirmForwardCleanup changes only a terminal, removing route. The worker
+// still requires a matching authenticated session and a verified removal reply.
+func ConfirmForwardCleanup(id, confirmation string) error {
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		var r database.PortForward
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND removing = ?", id, true).First(&r).Error; err != nil {
+			return err
+		}
+		updates, expected, err := cleanupPins(tx, r)
+		if err != nil {
+			return err
+		}
+		if expected == "" || confirmation != expected {
+			return ErrAgentIdentity
+		}
+		return requireSingleWrite(tx.Model(&r).Where("removing = ? AND revision = ?", true, r.Revision).Updates(updates))
+	})
+	if err == nil {
+		select {
+		case forwardWakeCh <- struct{}{}:
+		default:
+		}
+	}
+	return err
+}
+
+func forwardStopConflict(err error) bool {
+	return errors.Is(err, wgrelay.ErrStaleRevision) || errors.Is(err, wgrelay.ErrRevisionConflict)
+}
+
+// A restored panel may lag behind the agent's last acknowledged stop. Persist
+// each advance before sending it, so a restart or re-enable cannot reuse it.
+// Deletion uses N+1, whereas disabling has already reserved N for the stop.
+func stopForwardSides(ctx context.Context, r *database.PortForward) bool {
+	if r.Enabled && !r.Removing {
+		return false
+	}
+	stop := func(id, identity, action, field string) bool {
+		if strings.TrimSpace(id) == "" || strings.TrimSpace(identity) == "" {
 			return false
 		}
-		s, err := forwardCommand(ctx, forwardSendFn, id, identity, action, ref)
-		return err == nil && s.Phase == "removed" && database.DB.Model(&r).Update(field, true).Error == nil
+		peer := field == "peer_removed"
+		pending := func() *gorm.DB {
+			q := database.DB.WithContext(ctx).Model(&database.PortForward{}).
+				Where("id = ? AND revision = ? AND enabled = ? AND removing = ?", r.ID, r.Revision, r.Enabled, r.Removing)
+			if peer {
+				return q.Where("peer_install_id = ? AND peer_identity = ?", id, identity)
+			}
+			return q.Where("entry_install_id = ? AND entry_identity = ?", id, identity)
+		}
+		// Invalidate a restored flag even if the agent is currently offline.
+		if (peer && r.PeerRemoved) || (!peer && r.EntryRemoved) {
+			if requireSingleWrite(pending().Where(field+" = ?", true).Update(field, false)) != nil {
+				return false
+			}
+		}
+		// Bound work per agent per tick. Larger gaps resume at the saved revision.
+		for step := uint64(1); step <= 8 && ctx.Err() == nil; step *= 2 {
+			rev := forwardRevision(*r)
+			ref := wgrelay.Payload{PairID: r.ID, Revision: rev}
+			if r.Removing {
+				ref.Revision++
+			}
+			status, err := forwardCommand(ctx, forwardSendFn, id, identity, action, ref)
+			conflict := forwardStopConflict(err)
+			if !conflict && (err != nil || status.Phase != "removed") {
+				return false
+			}
+			// Older snapshots may store NULL for an unconfirmed side.
+			q := pending().Where(field + " IS NOT TRUE")
+			if !conflict {
+				if requireSingleWrite(q.Update(field, true)) != nil {
+					return false
+				}
+				recordForwardStop(*r, peer)
+				return true
+			}
+			if rev > math.MaxInt64-step || requireSingleWrite(q.Update("revision", rev+step)) != nil {
+				return false
+			}
+			r.Revision = rev + step
+		}
+		return false
 	}
 	action := "stop"
 	if r.Mode == "wireguard" {
 		action = "remove"
 	}
-	entryDone := r.EntryRemoved || remove(r.EntryInstallID, r.EntryIdentity, action, "entry_removed")
-	peerDone := r.Mode == "public" || r.PeerRemoved || remove(r.PeerInstallID, r.PeerIdentity, "remove", "peer_removed")
-	if entryDone && peerDone {
-		database.DB.Delete(&r)
+	entryDone, peerDone := forwardStoppedSides(*r)
+	entryDone = entryDone || stop(r.EntryInstallID, r.EntryIdentity, action, "entry_removed")
+	peerDone = peerDone || stop(r.PeerInstallID, r.PeerIdentity, "remove", "peer_removed")
+	return entryDone && peerDone
+}
+
+func removeForward(ctx context.Context, r database.PortForward) {
+	if r.Removing && stopForwardSides(ctx, &r) {
+		res := database.DB.WithContext(ctx).Where("removing = ? AND revision = ? AND entry_removed = ? AND (mode = ? OR peer_removed = ?)", true, r.Revision, true, "public", true).Delete(&r)
+		if res.Error == nil && res.RowsAffected == 1 {
+			forgetForwardStops(r.ID)
+		}
 	}
 }
 
@@ -605,8 +781,10 @@ func reserveForwardStop(r database.PortForward) bool {
 	if res.Error != nil || res.RowsAffected != 1 {
 		return false
 	}
+	r.EntryRemoved, r.PeerRemoved = touched.EntryRemoved, touched.PeerRemoved
+	entryDone, peerDone := forwardStoppedSides(r)
 	r.Revision = rev + 2
-	stop := &forwardQuotaStop{entryDone: touched.EntryRemoved, peerDone: r.Mode == "public" || touched.PeerRemoved}
+	stop := &forwardQuotaStop{entryDone: entryDone, peerDone: peerDone}
 	forwardHealth.Store(r.ID, forwardObservation{activeRev: r.Revision, at: time.Now(), message: "节点已触发流量阈值停机，已暂停转发", quotaStop: stop})
 	stop.dispatch(r)
 	return true
@@ -630,6 +808,13 @@ func (s *forwardQuotaStop) dispatch(r database.PortForward) {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
 			status, err := forwardCommand(ctx, send, id, identity, action, ref)
+			if forwardStopConflict(err) {
+				// Let the next quota check reserve a newer stop/recovery pair.
+				// Never discard a newer observation after quota recovery.
+				if v, ok := forwardHealth.Load(r.ID); ok && v.(forwardObservation).quotaStop == s {
+					forwardHealth.CompareAndDelete(r.ID, v)
+				}
+			}
 			return err == nil && status.Phase == "removed"
 		}
 		if entry {
@@ -655,29 +840,8 @@ func forwardStillCurrent(r database.PortForward, spec string) bool {
 }
 
 func stopDisabledForward(ctx context.Context, r database.PortForward) {
-	rev := forwardRevision(r)
-	ref := wgrelay.Payload{PairID: r.ID, Revision: rev}
-	stopSide := func(id, hash, action, field string) bool {
-		if id == "" {
-			return true
-		}
-		s, err := forwardCommand(ctx, forwardSendFn, id, hash, action, ref)
-		if err != nil || s.Phase != "removed" {
-			return false
-		}
-		res := database.DB.Model(&database.PortForward{}).
-			Where("id = ? AND enabled = ? AND removing = ? AND revision = ?", r.ID, false, false, r.Revision).
-			Update(field, true)
-		return res.Error == nil && res.RowsAffected == 1
-	}
-	action := "stop"
-	if r.Mode == "wireguard" {
-		action = "remove"
-	}
-	entryDone := r.EntryRemoved || stopSide(r.EntryInstallID, r.EntryIdentity, action, "entry_removed")
-	peerDone := r.Mode == "public" || r.PeerRemoved || stopSide(r.PeerInstallID, r.PeerIdentity, "remove", "peer_removed")
 	msg := "停用中，等待 Agent 停止监听"
-	if entryDone && peerDone {
+	if stopForwardSides(ctx, &r) {
 		msg = "已手动停用"
 	}
 	forwardHealth.Store(r.ID, forwardObservation{
@@ -771,6 +935,7 @@ func runForward(ctx context.Context, r database.PortForward) {
 						return nil, errors.New("线路或节点状态已变更")
 					}
 				}
+				forwardStops.Delete(forwardSide{r.ID, id != r.EntryInstallID})
 				return forwardSendFn(c, id, hash, action, p)
 			}
 			canFastPath := !specChanged && prev.activeRev == rev && prev.link != "" && prev.link == linkHash && prev.specHash == specHash
@@ -872,19 +1037,20 @@ func RunPortForwards(ctx context.Context) {
 
 type ForwardView struct {
 	database.PortForward
-	Status          string  `json:"status"`
-	Healthy         bool    `json:"healthy"`
-	LatencyMs       int64   `json:"latency_ms,omitempty"`
-	ActiveConns     int64   `json:"active_conns,omitempty"`
-	WGPort          int     `json:"wg_port,omitempty"`
-	WGTarget        string  `json:"wg_target,omitempty"`
-	EntryName       string  `json:"entry_name,omitempty"`
-	EntryIP         string  `json:"entry_ip,omitempty"`
-	PeerName        string  `json:"peer_name,omitempty"`
-	UsedPercent     float64 `json:"used_percent,omitempty"`
-	HasTrafficLimit bool    `json:"has_traffic_limit,omitempty"`
-	DaysUntilReset  int     `json:"days_until_reset"`
-	IsGroupActive   bool    `json:"is_group_active,omitempty"`
+	CleanupConfirmation string  `json:"cleanup_confirmation,omitempty"`
+	Status              string  `json:"status"`
+	Healthy             bool    `json:"healthy"`
+	LatencyMs           int64   `json:"latency_ms,omitempty"`
+	ActiveConns         int64   `json:"active_conns,omitempty"`
+	WGPort              int     `json:"wg_port,omitempty"`
+	WGTarget            string  `json:"wg_target,omitempty"`
+	EntryName           string  `json:"entry_name,omitempty"`
+	EntryIP             string  `json:"entry_ip,omitempty"`
+	PeerName            string  `json:"peer_name,omitempty"`
+	UsedPercent         float64 `json:"used_percent,omitempty"`
+	HasTrafficLimit     bool    `json:"has_traffic_limit,omitempty"`
+	DaysUntilReset      int     `json:"days_until_reset"`
+	IsGroupActive       bool    `json:"is_group_active,omitempty"`
 }
 
 func ForwardList() ([]ForwardView, error) {
@@ -929,6 +1095,12 @@ func ForwardList() ([]ForwardView, error) {
 		if r.Removing {
 			v.Status = "等待 Agent 清理"
 			v.Healthy = false
+			if _, confirmation, err := cleanupPins(database.DB, r); err != nil {
+				v.Status = "等待原节点重新绑定 Agent"
+			} else if confirmation != "" {
+				v.CleanupConfirmation = confirmation
+				v.Status = "Agent 已换绑，请确认清理"
+			}
 		}
 		out = append(out, v)
 	}

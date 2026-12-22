@@ -1025,26 +1025,31 @@ func TestDDNSSubscriptionWithholdsStaleDomainWhileFailingOver(t *testing.T) {
 	}
 }
 
-// Audit 2026-12-03: ForwardList must reflect actual persisted stop confirmations (offline, partial, full, restart).
+// ForwardList must distinguish a prior snapshot from live stop confirmations.
 func TestForwardListDisabledStatusReflectsStopConfirmation(t *testing.T) {
 	db := openSingleConnSQLite(t)
 	slot := 2
 	wgPF := database.PortForward{
 		ID: "pf-dis-wg", EntryUUID: "e1", EntryPort: 18940, PeerUUID: "p1", Mode: "wireguard", Protocol: "reality",
 		Enabled: true, Revision: 2, Slot: &slot, EntryInstallID: "inst-e1", PeerInstallID: "inst-p1",
-		EntryRemoved: false, PeerRemoved: false,
+		EntryIdentity: "entry1", PeerIdentity: "peer1",
 	}
 	pubPF := database.PortForward{
 		ID: "pf-dis-pub", EntryUUID: "e2", EntryPort: 18941, PeerUUID: "p1", Mode: "public", Protocol: "reality",
 		Enabled: true, Revision: 2, EntryInstallID: "inst-e2", PeerInstallID: "inst-p1",
-		EntryRemoved: false, PeerRemoved: false,
+		EntryIdentity: "entry2",
 	}
 	db.Create(&wgPF)
 	db.Create(&pubPF)
 	db.Model(&database.PortForward{}).Where("id IN ?", []string{wgPF.ID, pubPF.ID}).Update("enabled", false)
-	// Simulate cold restart (no in-memory forwardHealth entries).
-	forwardHealth.Delete(wgPF.ID)
-	forwardHealth.Delete(pubPF.ID)
+	prev := forwardSendFn
+	t.Cleanup(func() {
+		forwardSendFn = prev
+		for _, id := range []string{wgPF.ID, pubPF.ID} {
+			forwardHealth.Delete(id)
+			forgetForwardStops(id)
+		}
+	})
 
 	statusOf := func(id string) string {
 		list, err := ForwardList()
@@ -1068,15 +1073,34 @@ func TestForwardListDisabledStatusReflectsStopConfirmation(t *testing.T) {
 		t.Fatalf("unconfirmed public disabled status = %q", got)
 	}
 
-	// Partial confirmation (only entry confirmed on WG) -> still pending landing stop.
-	db.Model(&database.PortForward{}).Where("id = ?", wgPF.ID).Update("entry_removed", true)
+	// Old flags alone cannot prove that no later setup reached the agents.
+	must23(t, db.Model(&database.PortForward{}).Where("id IN ?", []string{wgPF.ID, pubPF.ID}).
+		Updates(map[string]any{"entry_removed": true, "peer_removed": true}).Error)
+	if statusOf(wgPF.ID) == "已停用" || statusOf(pubPF.ID) == "已停用" {
+		t.Fatal("trusted stop flags from an older snapshot")
+	}
+	offline := true
+	forwardSendFn = func(_ context.Context, id, _, _ string, payload any) (json.RawMessage, error) {
+		if offline && id == wgPF.PeerInstallID {
+			return nil, errWGTransient
+		}
+		ref := payload.(wgrelay.Payload)
+		return json.Marshal(wgrelay.Status{PairID: ref.PairID, Revision: ref.Revision, Phase: "removed"})
+	}
+	tick := func(id string) {
+		var row database.PortForward
+		must23(t, db.First(&row, "id = ?", id).Error)
+		runForward(context.Background(), row)
+		forwardHealth.Delete(id)
+	}
+	tick(wgPF.ID)
+	tick(pubPF.ID)
 	if got := statusOf(wgPF.ID); got != "停用中，等待 Agent 停止监听" {
 		t.Fatalf("partially confirmed WG disabled status = %q", got)
 	}
 
-	// Full confirmation (entry + peer on WG; entry on public) -> 已停用 even with empty forwardHealth.
-	db.Model(&database.PortForward{}).Where("id = ?", wgPF.ID).Update("peer_removed", true)
-	db.Model(&database.PortForward{}).Where("id = ?", pubPF.ID).Update("entry_removed", true)
+	offline = false
+	tick(wgPF.ID)
 	if got := statusOf(wgPF.ID); got != "已停用" {
 		t.Fatalf("fully confirmed WG disabled status = %q", got)
 	}

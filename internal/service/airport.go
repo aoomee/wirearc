@@ -94,7 +94,8 @@ func newAirportHTTPClient(timeout time.Duration) *http.Client {
 	} else {
 		dialer := &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}
 		tr = &http.Transport{
-			Proxy: nil,
+			IdleConnTimeout: 30 * time.Second,
+			Proxy:           nil,
 			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 				if !airportBlockPrivateIPs {
 					return dialer.DialContext(ctx, network, address)
@@ -150,6 +151,7 @@ func SyncAirportSubscription(subID string) error {
 	}
 
 	client := newAirportHTTPClient(15 * time.Second)
+	defer client.CloseIdleConnections()
 
 	// 1. 第一次请求：伪装成 Clash，专门骗取流量信息 Header
 	var clashUsage string
@@ -445,6 +447,7 @@ func FetchSubscriptionName(subURL string) string {
 		return ""
 	}
 	client := newAirportHTTPClient(8 * time.Second)
+	defer client.CloseIdleConnections()
 	req, err := http.NewRequest("GET", subURL, nil)
 	if err != nil {
 		return ""

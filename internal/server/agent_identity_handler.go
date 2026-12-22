@@ -73,6 +73,10 @@ func apiNodeAgentEnrollment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token, expires, err := service.IssueAgentEnrollment(body.NodeUUID, body.Rotate)
+	if err == service.ErrForwardRotation {
+		agentIdentityError(w, http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		agentIdentityError(w, 409, "cannot issue enrollment; verify node and rotation choice")
 		return

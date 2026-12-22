@@ -360,6 +360,8 @@ func Start(tmplFS embed.FS) {
 	mux.HandleFunc("/api/forwards", withAuthAndSecure(apiForwards))
 	mux.HandleFunc("/api/forwards/update", withAuthAndSecure(apiForwards))
 	mux.HandleFunc("/api/forwards/remove", withAuthAndSecure(apiForwards))
+	mux.HandleFunc("/api/forwards/recover", withAuthAndSecure(apiForwards))
+	mux.HandleFunc("/api/forwards/confirm-cleanup", withAuthAndSecure(apiForwards))
 	mux.HandleFunc("/api/forward-groups", withAuthAndSecure(apiForwardGroups))
 	mux.HandleFunc("/api/forward-groups/update", withAuthAndSecure(apiForwardGroups))
 	mux.HandleFunc("/api/forward-groups/delete", withAuthAndSecure(apiForwardGroups))

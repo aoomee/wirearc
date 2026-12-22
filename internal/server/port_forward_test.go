@@ -207,3 +207,70 @@ func TestForwardGroupCRUDAndSecretIsolation(t *testing.T) {
 		t.Fatalf("expected delete guard for ForwardGroup landing node, got: %s", delNodeRec.Body.String())
 	}
 }
+
+func TestForwardCleanupConfirmationAPI(t *testing.T) {
+	wgTestDB(t)
+	db := database.DB
+	if err := db.AutoMigrate(&database.AgentIdentity{}, &database.PortForward{}); err != nil {
+		t.Fatal(err)
+	}
+	node := database.NodePool{UUID: "entry", InstallID: "entry0000001", Name: "entry"}
+	id := database.AgentIdentity{NodeUUID: node.UUID, InstallID: node.InstallID, Bound: true, SecretHash: strings.Repeat("a", 64)}
+	route := database.PortForward{ID: "pending", Mode: "public", EntryUUID: node.UUID, EntryInstallID: node.InstallID, EntryPort: 18000, EntryIdentity: "previous", Removing: true}
+	for _, record := range []any{&node, &id, &route} {
+		if err := db.Create(record).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	views, err := service.ForwardList()
+	if err != nil || len(views) != 1 || views[0].CleanupConfirmation == "" {
+		t.Fatal("no approval available", err)
+	}
+	body, _ := json.Marshal(map[string]string{"id": route.ID, "confirmation": views[0].CleanupConfirmation})
+	post := func(url string, data []byte) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", url, bytes.NewReader(data))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-WireArc-WG", "1")
+		rec := httptest.NewRecorder()
+		apiForwards(rec, req)
+		return rec
+	}
+	const path = "panel.test/api/forwards/confirm-cleanup"
+	if resp := post("http://"+path, body); resp.Code != http.StatusBadRequest {
+		t.Fatalf("insecure confirmation: %d", resp.Code)
+	}
+	if resp := post("https://"+path, []byte(`{"id":"pending"}`)); resp.Code != http.StatusConflict {
+		t.Fatalf("missing confirmation: %d", resp.Code)
+	}
+	if resp := post("https://"+path, body); resp.Code != http.StatusOK || resp.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("confirmation: %d %s", resp.Code, resp.Body.String())
+	}
+	if resp := post("https://"+path, body); resp.Code != http.StatusConflict {
+		t.Fatalf("confirmation replay: %d", resp.Code)
+	}
+	var after database.PortForward
+	if err := db.First(&after).Error; err != nil || !after.Removing || after.EntryRemoved || after.EntryIdentity == route.EntryIdentity {
+		t.Fatalf("pending cleanup changed incorrectly: %v", err)
+	}
+}
+
+func TestForwardRecoveryRequestGuards(t *testing.T) {
+	for _, tc := range []struct {
+		url, header, body string
+		code              int
+	}{
+		{"http://panel.test/api/forwards/recover", "1", "{}", 400},
+		{"https://panel.test/api/forwards/recover", "", "{}", 403},
+		{"https://panel.test/api/forwards/recover", "1", `{"pin":"forged"}`, 400},
+		{"https://panel.test/api/forwards/recover", "1", `{"entry_port":443,"id":"only-id"}`, 409},
+	} {
+		req := httptest.NewRequest(http.MethodPost, tc.url, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-WireArc-WG", tc.header)
+		rec := httptest.NewRecorder()
+		apiForwards(rec, req)
+		if rec.Code != tc.code || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s: %d", tc.url, rec.Code)
+		}
+	}
+}

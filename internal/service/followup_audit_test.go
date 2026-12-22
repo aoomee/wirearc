@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -161,6 +162,10 @@ func testPublicQuotaRecovery(t *testing.T, legacy bool) {
 		}
 		if legacy {
 			// Simulate an upgrade with the database still behind the agent.
+			ref := wgrelay.Payload{PairID: r.ID, Revision: r.Revision}
+			if _, err := forwardCommand(ctx, sendBoundCommand, r.EntryInstallID, r.EntryIdentity, "stop", ref); !errors.Is(err, wgrelay.ErrStaleRevision) {
+				t.Fatalf("public stop lost the revision rejection: %v", err)
+			}
 			if err := db.Model(&current).Update("revision", r.Revision).Error; err != nil {
 				t.Fatal(err)
 			}
