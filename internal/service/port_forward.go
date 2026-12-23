@@ -738,15 +738,22 @@ func PortForwardNodeInUse(nodeUUID string) bool {
 // TriggerPortForwardQuotaStop immediately withdraws subscriptions and stops entry
 // forwarding for routes touching a quota-exceeded node without mutating landing VLESS links.
 func TriggerPortForwardQuotaStop(nodeUUID string) bool {
+	_, reserved := stopQuotaForwards(nodeUUID)
+	return reserved
+}
+
+// Use one snapshot for both the shared-credential decision and the stops.
+// A failed lookup is not evidence that it is safe to reset direct credentials.
+func stopQuotaForwards(nodeUUID string) (matched, reserved bool) {
 	nodeUUID = strings.TrimSpace(nodeUUID)
-	if nodeUUID == "" || database.DB == nil || !database.DB.Migrator().HasTable(&database.PortForward{}) {
-		return false
+	if nodeUUID == "" || database.DB == nil {
+		return false, false
 	}
 	var rows []database.PortForward
 	if err := database.DB.Where("(entry_uuid = ? OR peer_uuid = ?) AND enabled = ? AND removing = ?", nodeUUID, nodeUUID, true, false).Find(&rows).Error; err != nil {
-		return false
+		return false, false
 	}
-	reserved := true
+	reserved = true
 	for _, r := range rows {
 		if v, ok := forwardHealth.Load(r.ID); ok {
 			obs := v.(forwardObservation)
@@ -759,7 +766,7 @@ func TriggerPortForwardQuotaStop(nodeUUID string) bool {
 			reserved = false
 		}
 	}
-	return reserved
+	return len(rows) > 0, reserved
 }
 
 // A stop may be triggered by the websocket reader itself, so never wait for

@@ -187,6 +187,7 @@ func setupQuotaTestEnv(t *testing.T) (*wgPairCoordinator, *wgFake, WGPairDTO) {
 		logger.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	c, f := newWGTest(t)
+	must23(t, c.db.AutoMigrate(&database.PortForward{}))
 	oldDB, oldWG := database.DB, wgDefault
 	database.DB = c.db
 	wgDefault = c
