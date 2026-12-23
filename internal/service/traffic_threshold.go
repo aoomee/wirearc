@@ -187,12 +187,13 @@ func CheckAndHandleNodeTrafficThreshold(node *database.NodePool, usedBytes int64
 		return true
 	}
 
-	// 2b. 若节点参与了透明端口转发（公网或 WG），同样不得发 reset-links 破坏共享落地凭据，
-	//     立即停止该节点相关转发线路并从订阅撤下。
-	if PortForwardNodeInUse(node.UUID) {
-		if !TriggerPortForwardQuotaStop(node.UUID) {
-			return true
-		}
+	// Only enabled routes need shared credentials. Disabled and removing
+	// rows still protect node identity, but cannot satisfy a direct stop.
+	matched, reserved := stopQuotaForwards(node.UUID)
+	if !reserved {
+		return true
+	}
+	if matched {
 		setNodeTrafficThresholdState(node, true, false)
 		logger.Log.Info("端口转发节点达到流量阈值，已持久化超限状态并暂停关联转发线路",
 			"uuid", node.UUID, "install_id", node.InstallID, "source", source,

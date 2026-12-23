@@ -11,7 +11,7 @@ import (
 )
 
 const maxSessions = 128
-const sessionLifetime = 30 * time.Minute
+const sessionIdleTimeout = 30 * time.Minute
 
 type dialFunc func(context.Context, string, string, string) (net.Conn, error)
 
@@ -69,12 +69,16 @@ func startProxy(listener net.Listener, dial func(context.Context) (net.Conn, err
 					return
 				}
 				defer p.release(upstream)
-				deadline := time.Now().Add(sessionLifetime)
-				_ = client.SetDeadline(deadline)
-				_ = upstream.SetDeadline(deadline)
+				// A one-way transfer keeps the whole session alive. This timer
+				// is independent of the controller lease and cannot renew it.
+				idle := time.AfterFunc(sessionIdleTimeout, func() {
+					_ = client.Close()
+					_ = upstream.Close()
+				})
+				defer idle.Stop()
 				done := make(chan struct{})
-				go func() { copyHalf(upstream, client); close(done) }()
-				copyHalf(client, upstream)
+				go func() { copyHalf(upstream, client, idle); close(done) }()
+				copyHalf(client, upstream, idle)
 				<-done
 			}()
 		}
@@ -100,8 +104,21 @@ func (p *proxy) renew() bool {
 	return true
 }
 
-func copyHalf(dst, src net.Conn) {
-	_, err := io.Copy(dst, src)
+type activityWriter struct {
+	dst  io.Writer
+	idle *time.Timer
+}
+
+func (w activityWriter) Write(b []byte) (int, error) {
+	n, err := w.dst.Write(b)
+	if n > 0 {
+		w.idle.Reset(sessionIdleTimeout)
+	}
+	return n, err
+}
+
+func copyHalf(dst, src net.Conn, idle *time.Timer) {
+	_, err := io.Copy(activityWriter{dst, idle}, src)
 	if err != nil {
 		_ = dst.Close()
 		_ = src.Close()

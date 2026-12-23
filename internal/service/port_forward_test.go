@@ -292,3 +292,23 @@ func TestPortForwardQuotaDoesNotSendResetLinksAndWithdrawsHealth(t *testing.T) {
 		t.Fatalf("expected forwardHealth link cleared on quota breach, got %+v", v)
 	}
 }
+
+func TestQuotaSharedLandingWithInactiveRoutes(t *testing.T) {
+	db, r := auditRelay(t, "wireguard")
+	defer forgetForwardStops(r.ID)
+	old := database.PortForward{ID: "inactive", EntryUUID: "b", PeerUUID: r.PeerUUID, EntryPort: r.EntryPort, Mode: "public", Protocol: r.Protocol}
+	must23(t, db.Create(&old).Error)
+	must23(t, db.Model(&old).Update("enabled", false).Error)
+	auditBreach(t)
+	var n database.NodePool
+	must23(t, db.First(&n, "uuid = ?", r.PeerUUID).Error)
+	if !n.TrafficThresholdReached || n.TrafficThresholdActionPending || n.ThresholdCommandID != "" {
+		t.Fatal("inactive sibling interfered with shared landing protection")
+	}
+	var stopped, untouched database.PortForward
+	must23(t, db.First(&stopped, "id = ?", r.ID).Error)
+	must23(t, db.First(&untouched, "id = ?", old.ID).Error)
+	if stopped.Revision != r.Revision+2 || untouched.Revision != old.Revision {
+		t.Fatal("expected only the enabled route to receive a stop")
+	}
+}

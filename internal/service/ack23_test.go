@@ -14,9 +14,32 @@ import (
 )
 
 func TestRecheckQuotaRefusal(t *testing.T) {
+	for _, state := range []string{"ordinary", "disabled-entry", "disabled-landing", "removing"} {
+		t.Run(state, func(t *testing.T) { checkQuotaRefusal(t, state) })
+	}
+}
+
+func checkQuotaRefusal(t *testing.T, state string) {
 	c, _, _ := setupQuotaTestEnv(t)
 	n := database.NodePool{UUID: "ordinary", InstallID: "cccccccccccc", Name: "ordinary", RoutingType: 1, TrafficLimit: 100, TrafficThresholdEnabled: true, TrafficThresholdPercent: 80, Links: map[string]string{"reality": "fixture"}}
+	if state == "disabled-landing" {
+		n.RoutingType = 2
+	}
 	must23(t, c.db.Create(&n).Error)
+	if state != "ordinary" {
+		r := database.PortForward{ID: "old", EntryUUID: n.UUID, PeerUUID: "other", EntryPort: 18443, Mode: "public", Protocol: "reality", Removing: state == "removing"}
+		if state == "disabled-landing" {
+			r.EntryUUID, r.PeerUUID = r.PeerUUID, r.EntryUUID
+			r.Mode = "wireguard"
+		}
+		must23(t, c.db.Create(&r).Error)
+		if !r.Removing {
+			must23(t, c.db.Model(&r).Update("enabled", false).Error)
+		}
+		if !PortForwardNodeInUse(n.UUID) {
+			t.Fatal("must retain node dependency until removal")
+		}
+	}
 	h := GetTrafficHub()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -55,6 +78,11 @@ func TestRecheckQuotaRefusal(t *testing.T) {
 	if !CheckAndHandleNodeTrafficThresholdRealtime(n.InstallID, 90, 0) {
 		t.Fatal("breach not detected")
 	}
+	var stored database.NodePool
+	must23(t, c.db.First(&stored, "uuid = ?", n.UUID).Error)
+	if !stored.TrafficThresholdActionPending || stored.ThresholdCommandID == "" {
+		t.Fatal("direct credential reset skipped before agent confirmation")
+	}
 	_, data, err := client.Read(ctx)
 	must23(t, err)
 	var cmd AgentCommand
@@ -75,7 +103,6 @@ func TestRecheckQuotaRefusal(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		CheckAndHandleNodeTrafficThresholdRealtime(n.InstallID, int64(91+i), 0)
 	}
-	var stored database.NodePool
 	must23(t, c.db.First(&stored, "uuid = ?", n.UUID).Error)
 	h.logMu.Lock()
 	sent := len(h.cmdLogs)
