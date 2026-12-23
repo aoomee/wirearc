@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -187,21 +188,15 @@ func CheckAndHandleNodeTrafficThreshold(node *database.NodePool, usedBytes int64
 		return true
 	}
 
-	// Only enabled routes need shared credentials. Disabled and removing
-	// rows still protect node identity, but cannot satisfy a direct stop.
-	matched, reserved := stopQuotaForwards(node.UUID)
+	// Only enabled landing routes protect their forwarded protocol credentials.
+	// Entry nodes and landing nodes with additional direct protocols must still
+	// reset their direct credentials so old direct subscriptions cannot bypass quota.
+	protectedProtocols, matched, reserved := stopQuotaForwards(node.UUID)
 	if !reserved {
 		return true
 	}
-	if matched {
-		setNodeTrafficThresholdState(node, true, false)
-		logger.Log.Info("端口转发节点达到流量阈值，已持久化超限状态并暂停关联转发线路",
-			"uuid", node.UUID, "install_id", node.InstallID, "source", source,
-			"percent", node.TrafficThresholdPercent, "used", usedBytes, "threshold", thresholdBytes, "limit", node.TrafficLimit)
-		return true
-	}
 
-	// 3. 普通非 WG 节点继续使用原有的 reset-links 限额停机方式。
+	// 3. 查询节点协议列表，排除共享转发落地的受保护协议后，对剩余直连协议执行 reset-links 停机。
 	var fullNode database.NodePool
 	if err := database.DB.Select("links", "tunnel_enabled", "tunnel_id", "tunnel_domain", "tunnel_token", "disabled_links").Where("uuid = ?", node.UUID).First(&fullNode).Error; err != nil {
 		logger.Log.Warn("阈值停机查询节点协议失败", "uuid", node.UUID, "error", err)
@@ -209,11 +204,21 @@ func CheckAndHandleNodeTrafficThreshold(node *database.NodePool, usedBytes int64
 	}
 	protocols := make([]string, 0, len(fullNode.Links))
 	for proto := range fullNode.Links {
+		if protectedProtocols[proto] {
+			continue
+		}
 		protocols = append(protocols, proto)
 	}
+	sort.Strings(protocols)
 	if len(protocols) == 0 {
 		setNodeTrafficThresholdState(node, true, false)
-		logger.Log.Warn("阈值停机: 节点无已知协议，跳过重置", "uuid", node.UUID)
+		if matched {
+			logger.Log.Info("端口转发节点达到流量阈值，已持久化超限状态并暂停关联转发线路",
+				"uuid", node.UUID, "install_id", node.InstallID, "source", source,
+				"percent", node.TrafficThresholdPercent, "used", usedBytes, "threshold", thresholdBytes, "limit", node.TrafficLimit)
+		} else {
+			logger.Log.Warn("阈值停机: 节点无已知协议，跳过重置", "uuid", node.UUID)
+		}
 		return true
 	}
 
@@ -439,7 +444,7 @@ func ReconcileNodeTrafficThresholdAfterConfigChange(nodeUUID string) {
 		hub.mu.RUnlock()
 		if !live.LastLiveAt.IsZero() && live.TotalTXBytes >= node.TrafficUp && live.TotalRXBytes >= node.TrafficDown &&
 			(live.TotalTXBytes > node.TrafficUp || live.TotalRXBytes > node.TrafficDown) {
-			if ok, err := SaveNodeTrafficTotalOnly(node.InstallID, live.TotalRXBytes, live.TotalTXBytes, live.LastLiveAt); err != nil {
+			if ok, err := saveNodeTrafficTotalWithCounter(node.InstallID, live.TotalRXBytes, live.TotalTXBytes, live.CounterBootID, live.LastCounterRX, live.LastCounterTX, live.CounterSeen, live.LastLiveAt); err != nil {
 				return
 			} else if ok {
 				node.TrafficUp, node.TrafficDown = live.TotalTXBytes, live.TotalRXBytes

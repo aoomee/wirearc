@@ -464,6 +464,9 @@ func Start(tmplFS embed.FS) {
 	mux.HandleFunc("/api/cf/ipopt/manual/toggle", withAuthAndSecure(apiCFIPOptManualToggle))     // 切换手动优选IP启用状态
 	mux.HandleFunc("/api/cf/ipopt/manual/priority", withAuthAndSecure(apiCFIPOptManualPriority)) // 设置手动优选IP优先级
 
+	// 在开放 HTTP/WS 监听前同步初始化节点通知/InstallID 缓存，避免重启后前 2 秒拒绝合法 Agent 重连。
+	service.InitNodeNotifyConfigCache()
+
 	// 启动 Telegram Bot 后台服务 (不阻塞 Web 线程)
 	go service.StartTelegramBot()
 

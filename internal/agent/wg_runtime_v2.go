@@ -198,7 +198,7 @@ func (rt *Runtime) executeWGV2(ctx context.Context, cmd ServerCommand) (json.Raw
 			return nil, err
 		}
 		next := singbox.WGRoute{PairID: p.PairID, Revision: p.Revision, Mode: "blocked"}
-		if route != nil && route.PairID == p.PairID {
+		if route != nil && route.PairID == p.PairID && route.Revision == p.Revision {
 			next = *route
 			next.Revision = p.Revision
 			next.Mode = "blocked"
@@ -280,9 +280,13 @@ func (rt *Runtime) executeWGV2(ctx context.Context, cmd ServerCommand) (json.Raw
 			if route.Mode != "active" {
 				return nil, errors.New("WG REALITY route inactive")
 			}
-			if !rt.nowTime().Before(rt.wgLeaseDeadline) || !cm.WGRouteAuthorized(p.PairID, p.Revision) || route.SourceDigest != cm.RealityConfigDigest() {
+			if route.SourceDigest != cm.RealityConfigDigest() {
 				rt.fenceAndStopWGRouteLease(ctx, cm, p.PairID, p.Revision)
 				return nil, errors.New("WG route lease or dependency invalid")
+			}
+			if !rt.nowTime().Before(rt.wgLeaseDeadline) || !cm.WGRouteAuthorized(p.PairID, p.Revision) {
+				rt.fenceAndStopWGRouteLease(ctx, cm, p.PairID, p.Revision)
+				return nil, fmt.Errorf("WG route lease or dependency invalid: %w", wgrelay.ErrLeaseInvalid)
 			}
 			if !rt.singboxMgr.Status().Running {
 				// Do not renew lease while sing-box is briefly restarting; let bounded

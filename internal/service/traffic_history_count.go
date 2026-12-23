@@ -162,6 +162,11 @@ func DeleteNodeWithTrafficHistory(nodeUUID string) error {
 				return err
 			}
 		}
+		if tx.Migrator().HasTable(&database.WGPair{}) {
+			if err := tx.Where("(entry_uuid = ? OR peer_uuid = ?) AND status = ?", nodeUUID, nodeUUID, "disabled").Delete(&database.WGPair{}).Error; err != nil {
+				return err
+			}
+		}
 		return requireSingleWrite(tx.Where("uuid = ?", nodeUUID).Delete(&database.NodePool{}))
 	})
 }

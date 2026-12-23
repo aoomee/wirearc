@@ -128,6 +128,7 @@ type ClashTemplateData struct {
 	GlobalDirectIcon        string
 	CustomProxies           []CustomProxyRule
 	NameserverPolicyRuleSet string // 用于存储动态生成的 DNS 策略字符串，例如 "CN_域,Apple_域"
+	HasGoogleFCM            bool   // 仅在启用 GoogleFCM 模块时才在 fake-ip-filter 引用 GoogleFCM_域
 	ProxiesInterval         string
 	RulesInterval           string
 	PublicRulesInterval     string
@@ -145,12 +146,15 @@ func RenderClashConfig(relayURL, exitURL, baseURL, token string) (string, error)
 	allModules := append(builtin, custom...)
 
 	var finalActiveMods []ClashModuleDef
+	seenModNames := make(map[string]bool)
 
 	// 初始化 dnsPolicyList，并包含基础规则 "CN_域"
 	dnsPolicyList := []string{"CN_域"}
+	hasGoogleFCM := false
 
 	for _, m := range allModules {
-		if activeMap[m.Name] {
+		if activeMap[m.Name] && !seenModNames[m.Name] {
+			seenModNames[m.Name] = true
 			finalActiveMods = append(finalActiveMods, m)
 
 			// 检查当前启用的模块是否是需要在 DNS 策略中特殊处理的模块
@@ -162,6 +166,9 @@ func RenderClashConfig(relayURL, exitURL, baseURL, token string) (string, error)
 			if m.Name == "Microsoft" {
 				dnsPolicyList = append(dnsPolicyList, "Microsoft_域")
 			}
+			if m.Name == "GoogleFCM" {
+				hasGoogleFCM = true
+			}
 		}
 	}
 
@@ -172,9 +179,22 @@ func RenderClashConfig(relayURL, exitURL, baseURL, token string) (string, error)
 	allCustomProxies := GetCustomProxyRulesForClash()
 	var validCustomProxies []CustomProxyRule
 
-	// 遍历检查，只有当解析后确实存在有效规则时，才加入到最终的渲染列表中
+	// Clash 策略组与内置规则集命名空间去重表
+	seen := map[string]int{
+		"DIRECT": 1, "REJECT": 1, "REJECT-DROP": 1, "PASS": 1, "GLOBAL": 1, "COMPATIBLE": 1,
+		"🇨🇳 大陆": 1, "⛔️ 拒绝连接": 1, "🌐 DNS_Hijack": 1,
+		"总模式": 1, "💠 中转选择": 1, "订阅更新": 1, "DNS连接": 1, "漏网之鱼": 1,
+	}
+	for _, m := range finalActiveMods {
+		if m.Type != "reject" {
+			seen[m.Name] = 1
+		}
+	}
+
+	// 遍历检查，只有当解析后确实存在有效规则时，才加入到最终的渲染列表中；并去重避免与内置/模块策略组重名。
 	for _, p := range allCustomProxies {
 		if strings.TrimSpace(ParseCustomRules(p.Content)) != "" {
+			p.Name = dedupeName(sanitizeClientName(p.Name, false), seen)
 			validCustomProxies = append(validCustomProxies, p)
 		}
 	}
@@ -216,19 +236,6 @@ func RenderClashConfig(relayURL, exitURL, baseURL, token string) (string, error)
 	}
 	// Forward groups share the Clash policy namespace with built-ins and
 	// user modules. Only change display names, never the provider keys.
-	seen := map[string]int{
-		"DIRECT": 1, "REJECT": 1, "REJECT-DROP": 1, "PASS": 1, "GLOBAL": 1, "COMPATIBLE": 1,
-		"🇨🇳 大陆": 1, "⛔️ 拒绝连接": 1, "🌐 DNS_Hijack": 1,
-		"总模式": 1, "💠 中转选择": 1, "订阅更新": 1, "DNS连接": 1, "漏网之鱼": 1,
-	}
-	for _, m := range finalActiveMods {
-		if m.Type != "reject" {
-			seen[m.Name] = 1
-		}
-	}
-	for _, p := range validCustomProxies {
-		seen[p.Name] = 1
-	}
 	for i := range groups {
 		groups[i].Name = dedupeName(groups[i].Name, seen)
 	}
@@ -242,6 +249,7 @@ func RenderClashConfig(relayURL, exitURL, baseURL, token string) (string, error)
 		GlobalDirectIcon:        getEmojiURL(GetCustomDirectIcon()),
 		CustomProxies:           validCustomProxies, // 替换为过滤后的有效分组
 		NameserverPolicyRuleSet: dnsPolicyStr,
+		HasGoogleFCM:            hasGoogleFCM,
 		ProxiesInterval:         proxiesInterval,
 		RulesInterval:           rulesInterval,
 		PublicRulesInterval:     publicRulesInterval,

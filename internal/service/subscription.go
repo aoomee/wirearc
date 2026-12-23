@@ -282,9 +282,15 @@ func GenerateRawNodesYAML(routingType int, useFlag bool) (string, error) {
 		for _, cnode := range customNodes {
 			proxyNode := ParseLinkToClashNode(cnode.Link, "")
 			if proxyNode != nil {
-				// 使用链接中解析出的原始名称（不做转化）
+				// 使用链接中解析出的原始名称；无名称时回退自定义节点名称，避免输出空 name
 				if cnode.Name != "" && cnode.Name != "自定义节点" {
 					proxyNode.Name = cnode.Name
+				} else if strings.TrimSpace(proxyNode.Name) == "" {
+					if strings.TrimSpace(cnode.Name) != "" {
+						proxyNode.Name = cnode.Name
+					} else {
+						proxyNode.Name = "自定义节点"
+					}
 				}
 				proxyList = append(proxyList, proxyNode)
 			}
@@ -303,6 +309,28 @@ func GenerateRawNodesYAML(routingType int, useFlag bool) (string, error) {
 			}
 			proxyList = append(proxyList, node)
 		}
+	}
+
+	// 过滤 Mihomo 不支持的代理组合（如 VMess + QUIC），并对全部代理名做去重与保留名保护，
+	// 防止同名节点或空名称导致 Clash/Mihomo 拒绝加载整个 proxy-provider。
+	if len(proxyList) > 0 {
+		seenProxyNames := map[string]int{
+			"DIRECT": 1, "REJECT": 1, "REJECT-DROP": 1, "PASS": 1, "GLOBAL": 1, "COMPATIBLE": 1,
+			"🇨🇳 大陆": 1, "⛔️ 拒绝连接": 1, "🌐 DNS_Hijack": 1,
+			"总模式": 1, "💠 中转选择": 1, "订阅更新": 1, "DNS连接": 1, "漏网之鱼": 1,
+		}
+		filtered := make([]*ClashNode, 0, len(proxyList))
+		for _, p := range proxyList {
+			if p == nil {
+				continue
+			}
+			if strings.EqualFold(strings.TrimSpace(p.Type), "vmess") && strings.EqualFold(strings.TrimSpace(p.Network), "quic") {
+				continue
+			}
+			p.Name = dedupeName(sanitizeClientName(p.Name, false), seenProxyNames)
+			filtered = append(filtered, p)
+		}
+		proxyList = filtered
 	}
 
 	// An unavailable WG pair must not turn an empty provider into a

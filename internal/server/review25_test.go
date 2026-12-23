@@ -59,7 +59,7 @@ func TestReview25DeleteOverlap(t *testing.T) {
 func TestReview25CertWrite(t *testing.T) {
 	wgTestDB(t)
 	db := database.DB
-	for _, k := range []string{"cf_domain", "cf_auto_renew"} {
+	for _, k := range []string{"cf_cert_domain", "cf_auto_renew"} {
 		check23(t, db.Create(&database.SysConfig{Key: k, Value: "original"}).Error)
 	}
 	check23(t, db.Exec("CREATE TRIGGER second_write BEFORE UPDATE ON sys_config WHEN (SELECT COUNT(*) FROM sys_config WHERE value <> 'original') > 0 BEGIN SELECT RAISE(ABORT,'second write refused'); END").Error)

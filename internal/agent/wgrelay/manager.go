@@ -101,34 +101,48 @@ func (m *Manager) restore() error {
 			continue
 		case "preparing", "configuring", "verifying", "activating", "removing", "failed":
 			if err := m.cleanup(ctx, r); err != nil {
-				return err
+				r.Phase = "failed"
+				r.TargetVerified = false
+				_ = m.save(r)
+				continue
 			}
 			if r.Phase == "removing" {
 				r.Phase = "removed"
 				if err := m.removeKey(r); err != nil {
-					return err
+					r.Phase = "failed"
+					r.TargetVerified = false
+					_ = m.save(r)
+					continue
 				}
 			} else {
 				r.Phase = "failed"
 			}
 			r.TargetVerified = false
 			if err := m.save(r); err != nil {
-				return err
+				r.Phase = "failed"
+				continue
 			}
 		default:
 			if _, err := m.owned(ctx, r); err != nil {
-				return err
+				// Never delete an unowned interface; isolate only this record so other routes on a shared exit still restore.
+				r.Phase = "failed"
+				r.TargetVerified = false
+				_ = m.save(r)
+				continue
 			}
 			if err := m.key(r); err != nil {
-				return err
+				_ = m.failed(r, err)
+				continue
 			}
 			if r.Phase == "prepared" {
 				if err := m.prepareKernel(ctx, r); err != nil {
-					return m.failed(r, err)
+					_ = m.failed(r, err)
+					continue
 				}
 			} else {
 				if err := m.configureKernel(ctx, r); err != nil {
-					return m.failed(r, err)
+					_ = m.failed(r, err)
+					continue
 				}
 				// A previous verification is not evidence about a restarted connection.
 				r.TargetVerified = false
@@ -139,7 +153,8 @@ func (m *Manager) restore() error {
 					r.Phase = "configured"
 				}
 				if err := m.save(r); err != nil {
-					return m.failed(r, err)
+					_ = m.failed(r, err)
+					continue
 				}
 			}
 		}

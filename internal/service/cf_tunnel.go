@@ -179,7 +179,14 @@ func SaveCFCertSettings(req map[string]string) error {
 	values := make(map[string]string)
 	for k, v := range req {
 		switch k {
-		case "cf_domain", "cf_auto_renew":
+		case "cf_domain":
+			// 证书域名单独存入 cf_cert_domain，避免覆盖 Cloudflare 根 Zone (cf_domain) 破坏 Tunnel DNS 操作。
+			certDomain := strings.TrimSpace(v)
+			values["cf_cert_domain"] = certDomain
+			if certDomain != "" && strings.TrimSpace(getCFConfig("cf_domain")) == "" {
+				values["cf_domain"] = certDomain
+			}
+		case "cf_auto_renew":
 			values[k] = v
 		case "cf_cert_enabled":
 			enabled := strings.EqualFold(strings.TrimSpace(v), "true") || strings.TrimSpace(v) == "1"
@@ -1056,21 +1063,32 @@ func BindTunnelDNS() error {
 	return EnsureCFTunnelDNSHost(getCFConfig("cf_tunnel_subdomain"))
 }
 
-// getZoneID 获取域名的 Zone ID
+// getZoneID 获取域名的 Zone ID；支持子域名向上逐级匹配 Cloudflare 根 Zone。
 func getZoneID(domain string) (string, error) {
-	endpoint := "https://api.cloudflare.com/client/v4/zones?name=" + url.QueryEscape(domain)
-	result, err := cfAPIRequest("GET", endpoint, nil)
-	if err != nil {
-		return "", err
+	cleaned := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+	if cleaned == "" {
+		return "", fmt.Errorf("域名不能为空")
 	}
-
-	if zones, ok := result["result"].([]interface{}); ok && len(zones) == 1 {
-		zone, _ := zones[0].(map[string]interface{})
-		if id, ok := zone["id"].(string); ok && id != "" {
-			return id, nil
+	labels := strings.Split(cleaned, ".")
+	var lastErr error
+	for i := 0; i <= len(labels)-2; i++ {
+		candidate := strings.Join(labels[i:], ".")
+		endpoint := "https://api.cloudflare.com/client/v4/zones?name=" + url.QueryEscape(candidate)
+		result, err := cfAPIRequest("GET", endpoint, nil)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if zones, ok := result["result"].([]interface{}); ok && len(zones) == 1 {
+			zone, _ := zones[0].(map[string]interface{})
+			if id, ok := zone["id"].(string); ok && id != "" {
+				return id, nil
+			}
 		}
 	}
-
+	if lastErr != nil {
+		return "", lastErr
+	}
 	return "", fmt.Errorf("未找到域名 %s 的 Zone", domain)
 }
 

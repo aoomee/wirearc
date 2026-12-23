@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -264,16 +265,35 @@ func loadTrafficPointPersistIntervalSec() int {
 	return normalizeTrafficPersistIntervalSec(parsed)
 }
 
-func loadNodeTrafficBase(installID string) (rxBase, txBase int64, err error) {
+type persistedTrafficBase struct {
+	rx            int64
+	tx            int64
+	counterBootID string
+	counterRX     int64
+	counterTX     int64
+	counterSeen   bool
+}
+
+func loadNodeTrafficBase(installID string) (persistedTrafficBase, error) {
 	db := database.DB
 	if db == nil {
-		return 0, 0, errors.New("traffic database unavailable")
+		return persistedTrafficBase{}, errors.New("traffic database unavailable")
 	}
 	var node database.NodePool
-	if err := db.Select("traffic_down", "traffic_up").Where("install_id = ?", installID).First(&node).Error; err != nil {
-		return 0, 0, err
+	if err := db.Select("traffic_down", "traffic_up", "traffic_counter_boot_id", "traffic_counter_rx", "traffic_counter_tx").Where("install_id = ?", installID).First(&node).Error; err != nil {
+		return persistedTrafficBase{}, err
 	}
-	return node.TrafficDown, node.TrafficUp, nil
+	base := persistedTrafficBase{
+		rx: node.TrafficDown,
+		tx: node.TrafficUp,
+	}
+	if bootID := strings.TrimSpace(node.TrafficCounterBootID); bootID != "" && node.TrafficCounterRX >= 0 && node.TrafficCounterTX >= 0 {
+		base.counterBootID = bootID
+		base.counterRX = node.TrafficCounterRX
+		base.counterTX = node.TrafficCounterTX
+		base.counterSeen = true
+	}
+	return base, nil
 }
 
 func (h *TrafficHub) runTotalPersistLoop() {
@@ -364,9 +384,13 @@ func (h *TrafficHub) persistTrafficPointUnlessSwitching() {
 }
 
 type dirtyTrafficItem struct {
-	installID string
-	rx        int64
-	tx        int64
+	installID     string
+	rx            int64
+	tx            int64
+	counterBootID string
+	counterRX     int64
+	counterTX     int64
+	counterSeen   bool
 }
 
 func (h *TrafficHub) collectDirtyNodeTrafficAndClear() ([]dirtyTrafficItem, time.Time) {
@@ -378,7 +402,15 @@ func (h *TrafficHub) collectDirtyNodeTrafficAndClear() ([]dirtyTrafficItem, time
 		if st == nil || !st.Dirty {
 			continue
 		}
-		items = append(items, dirtyTrafficItem{installID: iid, rx: st.TotalRXBytes, tx: st.TotalTXBytes})
+		items = append(items, dirtyTrafficItem{
+			installID:     iid,
+			rx:            st.TotalRXBytes,
+			tx:            st.TotalTXBytes,
+			counterBootID: st.CounterBootID,
+			counterRX:     st.LastCounterRX,
+			counterTX:     st.LastCounterTX,
+			counterSeen:   st.CounterSeen,
+		})
 		st.Dirty = false
 	}
 	h.mu.Unlock()
@@ -399,15 +431,19 @@ func (h *TrafficHub) flushCollectedTraffic(items []dirtyTrafficItem, now time.Ti
 	batch := make([]TrafficBatchItem, 0, len(items))
 	for _, item := range items {
 		batch = append(batch, TrafficBatchItem{
-			InstallID: item.installID,
-			RXBytes:   item.rx,
-			TXBytes:   item.tx,
+			InstallID:     item.installID,
+			RXBytes:       item.rx,
+			TXBytes:       item.tx,
+			CounterBootID: item.counterBootID,
+			CounterRX:     item.counterRX,
+			CounterTX:     item.counterTX,
+			CounterSeen:   item.counterSeen,
 		})
 	}
 	if err := SaveNodeTrafficTotalsBatch(batch, now); err != nil {
 		logger.Log.Error("批量实时累计流量写库失败，回退逐条重试", "count", len(batch), "error", err)
 		for _, item := range items {
-			if _, itemErr := SaveNodeTrafficTotalOnly(item.installID, item.rx, item.tx, now); itemErr != nil {
+			if _, itemErr := saveNodeTrafficTotalWithCounter(item.installID, item.rx, item.tx, item.counterBootID, item.counterRX, item.counterTX, item.counterSeen, now); itemErr != nil {
 				logger.Log.Error("实时累计流量写库失败", "install_id", item.installID, "error", itemErr)
 				h.mu.Lock()
 				if st, ok := h.nodes[item.installID]; ok && st != nil {
@@ -549,7 +585,7 @@ func (h *TrafficHub) ensureNodeLiveState(installID string) {
 
 	trafficCycleMu.RLock()
 	defer trafficCycleMu.RUnlock()
-	baseRX, baseTX, err := loadNodeTrafficBase(installID)
+	base, err := loadNodeTrafficBase(installID)
 	if err != nil {
 		// An absent state retries on the next report. A zero state would
 		// overwrite the previously persisted billing cycle on the next flush.
@@ -571,10 +607,14 @@ func (h *TrafficHub) ensureNodeLiveState(installID string) {
 		return
 	}
 	h.nodes[installID] = &NodeLiveState{
-		InstallID:    installID,
-		NodeUUID:     nodeUUID,
-		TotalRXBytes: baseRX,
-		TotalTXBytes: baseTX,
+		InstallID:     installID,
+		NodeUUID:      nodeUUID,
+		TotalRXBytes:  base.rx,
+		TotalTXBytes:  base.tx,
+		CounterBootID: base.counterBootID,
+		LastCounterRX: base.counterRX,
+		LastCounterTX: base.counterTX,
+		CounterSeen:   base.counterSeen,
 	}
 }
 
@@ -841,16 +881,18 @@ func HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 		if strings.TrimSpace(msg.BootID) != "" {
 			currRX := msg.CounterRX
 			currTX := msg.CounterTX
-			if !state.CounterSeen {
-				// 首次收到该节点的计数器数据：仅建立基线，不产生增量
+			if currRX < 0 || currTX < 0 {
+				logger.Log.Warn("Agent 上报负值流量计数器，已忽略", "install_id", installID, "counter_rx", currRX, "counter_tx", currTX)
+			} else if !state.CounterSeen {
+				// 首次收到该节点的计数器数据：仅建立基线，不产生增量；标记 Dirty 以便关机/落库持久化基线
 				state.LastCounterRX = currRX
 				state.LastCounterTX = currTX
 				state.CounterBootID = msg.BootID
 				state.CounterSeen = true
+				state.Dirty = true
 			} else if state.CounterBootID != msg.BootID {
 				// BootID 变更（机器重启 / Agent 重启导致 boot_id 变化）：
 				// 仅重置基线，不产生增量。
-				// 修复：旧逻辑将整个计数器值当作增量，导致一次性加入几百GB~几TB。
 				logger.Log.Info("Agent BootID 变更，重置计数器基线（不计入增量）",
 					"install_id", installID,
 					"old_boot_id", state.CounterBootID,
@@ -863,14 +905,15 @@ func HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 				state.LastCounterRX = currRX
 				state.LastCounterTX = currTX
 				state.CounterBootID = msg.BootID
+				state.Dirty = true
 			} else {
-				// 同一 BootID 下的正常增量计算
+				// 同一 BootID 下的单调计数器增量计算：
+				// 不按固定 100 GiB 上限丢弃长断线或高带宽累积流量，仅按方向处理计数器回绕并防止 int64 溢出。
 				deltaRX := currRX - state.LastCounterRX
 				deltaTX := currTX - state.LastCounterTX
 
-				// 计数器回绕/重置检测：当前值 < 上次值，跳过本次增量（仅更新基线）
 				if deltaRX < 0 || deltaTX < 0 {
-					logger.Log.Warn("Agent 计数器回绕/重置，跳过本次增量",
+					logger.Log.Warn("Agent 计数器回绕/重置，跳过对应方向本次增量",
 						"install_id", installID,
 						"delta_rx", deltaRX,
 						"delta_tx", deltaTX,
@@ -879,31 +922,28 @@ func HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 						"last_counter_rx", state.LastCounterRX,
 						"last_counter_tx", state.LastCounterTX,
 					)
-					deltaRX = 0
-					deltaTX = 0
+					if deltaRX < 0 {
+						deltaRX = 0
+					}
+					if deltaTX < 0 {
+						deltaTX = 0
+					}
 				}
 
-				// 单次增量合理性检测：单次增量超过 100GB 视为异常，跳过并告警
-				// 即使网卡速率 100Gbps，5秒间隔最多约 62.5GB，100GB 已是极端上限
-				const maxSingleDelta = 100 * 1024 * 1024 * 1024 // 100 GB
-				if deltaRX > maxSingleDelta || deltaTX > maxSingleDelta {
-					logger.Log.Warn("Agent 单次流量增量异常过大，已丢弃",
-						"install_id", installID,
-						"delta_rx_bytes", deltaRX,
-						"delta_tx_bytes", deltaTX,
-						"counter_rx", currRX,
-						"counter_tx", currTX,
-						"last_counter_rx", state.LastCounterRX,
-						"last_counter_tx", state.LastCounterTX,
-						"boot_id", msg.BootID,
-					)
-					deltaRX = 0
-					deltaTX = 0
+				if deltaRX > 0 {
+					if deltaRX > math.MaxInt64-state.TotalRXBytes {
+						state.TotalRXBytes = math.MaxInt64
+					} else {
+						state.TotalRXBytes += deltaRX
+					}
+					state.Dirty = true
 				}
-
-				if deltaRX > 0 || deltaTX > 0 {
-					state.TotalRXBytes += deltaRX
-					state.TotalTXBytes += deltaTX
+				if deltaTX > 0 {
+					if deltaTX > math.MaxInt64-state.TotalTXBytes {
+						state.TotalTXBytes = math.MaxInt64
+					} else {
+						state.TotalTXBytes += deltaTX
+					}
 					state.Dirty = true
 				}
 				state.LastCounterRX = currRX
@@ -1746,16 +1786,29 @@ func (h *TrafficHub) handleNodeOnline(msg wsMessage, clientIP string) {
 		if node.Links == nil {
 			node.Links = make(map[string]string)
 		}
+		if node.LinkPorts == nil {
+			node.LinkPorts = make(map[string]int)
+		}
 		changed := false
+		portsChanged := false
 		for proto, link := range payload.Links {
 			proto = strings.ToLower(strings.TrimSpace(proto))
 			link = strings.TrimSpace(link)
 			if link == "" || !isSupportedReportedProtocol(proto) {
 				continue // 跳过空链接或非白名单协议键名
 			}
+			livePort, validLink := inspectReportedLink(link)
+			if !validLink {
+				logger.Log.Warn("node_online: 忽略格式异常的协议链接", "install_id", installID, "protocol", proto)
+				continue
+			}
 			if node.Links[proto] != link {
 				node.Links[proto] = link
 				changed = true
+			}
+			if livePort > 0 && node.LinkPorts[proto] != livePort {
+				node.LinkPorts[proto] = livePort
+				portsChanged = true
 			}
 		}
 		if changed {
@@ -1765,6 +1818,12 @@ func (h *TrafficHub) handleNodeOnline(msg wsMessage, clientIP string) {
 				updates["links"] = string(linksJSON)
 			} else {
 				logger.Log.Warn("node_online: 序列化 links 失败", "error", err, "install_id", installID)
+			}
+		}
+		if portsChanged {
+			portsJSON, err := json.Marshal(node.LinkPorts)
+			if err == nil {
+				updates["link_ports"] = string(portsJSON)
 			}
 		}
 	}
@@ -1843,16 +1902,31 @@ func (h *TrafficHub) handleLinksUpdate(msg wsMessage, clientIP string) {
 		if node.Links == nil {
 			node.Links = make(map[string]string)
 		}
+		if node.LinkPorts == nil {
+			node.LinkPorts = make(map[string]int)
+		}
 		changed := false
+		portsChanged := false
 		for proto, link := range payload.Links {
 			proto = strings.ToLower(strings.TrimSpace(proto))
 			link = strings.TrimSpace(link)
 			if link == "" || !isSupportedReportedProtocol(proto) {
 				continue // 跳过空链接或非白名单协议键名
 			}
+			livePort, validLink := inspectReportedLink(link)
+			if !validLink {
+				if logger.Log != nil {
+					logger.Log.Warn("links_update: 忽略格式异常的协议链接", "install_id", installID, "protocol", proto)
+				}
+				continue
+			}
 			if node.Links[proto] != link {
 				node.Links[proto] = link
 				changed = true
+			}
+			if livePort > 0 && node.LinkPorts[proto] != livePort {
+				node.LinkPorts[proto] = livePort
+				portsChanged = true
 			}
 		}
 		if changed {
@@ -1863,6 +1937,12 @@ func (h *TrafficHub) handleLinksUpdate(msg wsMessage, clientIP string) {
 				return
 			}
 			updates["links"] = string(linksJSON)
+		}
+		if portsChanged {
+			portsJSON, err := json.Marshal(node.LinkPorts)
+			if err == nil {
+				updates["link_ports"] = string(portsJSON)
+			}
 		}
 	}
 
@@ -1888,6 +1968,27 @@ func (h *TrafficHub) handleLinksUpdate(msg wsMessage, clientIP string) {
 			}
 		}
 	}
+}
+
+// inspectReportedLink validates that an agent-reported share link is free of
+// HTML/control-character corruption and extracts its live port when present.
+func inspectReportedLink(raw string) (int, bool) {
+	if raw == "" || strings.ContainsAny(raw, "\r\n<>") {
+		return 0, false
+	}
+	if !strings.Contains(raw, "://") {
+		return 0, false
+	}
+	if parsed := ParseLinkToClashNode(raw, ""); parsed != nil {
+		host := strings.TrimSpace(strings.Trim(parsed.Server, "[]"))
+		if strings.ContainsAny(host, " \t\r\n<>/\\") {
+			return 0, false
+		}
+		if parsed.Port >= 1 && parsed.Port <= 65535 {
+			return parsed.Port, true
+		}
+	}
+	return 0, true
 }
 
 func sanitizeReportedIP(raw string, wantV4 bool) string {

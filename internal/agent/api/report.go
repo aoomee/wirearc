@@ -4,38 +4,64 @@ package api
 
 import (
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
 )
+
+const maxPublicIPResponseBytes = 256
+
+func fetchValidatedPublicIP(client *http.Client, urls []string, wantV6 bool) string {
+	for _, u := range urls {
+		resp, err := client.Get(u)
+		if err != nil {
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxPublicIPResponseBytes))
+			resp.Body.Close()
+			continue
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxPublicIPResponseBytes))
+		resp.Body.Close()
+		if err != nil {
+			continue
+		}
+		raw := strings.TrimSpace(strings.Trim(string(body), "[]"))
+		if raw == "" {
+			continue
+		}
+		parsed := net.ParseIP(raw)
+		if parsed == nil {
+			continue
+		}
+		if wantV6 {
+			if parsed.To4() == nil {
+				return parsed.String()
+			}
+		} else if v4 := parsed.To4(); v4 != nil {
+			return v4.String()
+		}
+	}
+	return ""
+}
+
+// ValidatePublicIPForTest exposes fetchValidatedPublicIP for cross-package tests.
+func ValidatePublicIPForTest(client *http.Client, urls []string, wantV6 bool) string {
+	return fetchValidatedPublicIP(client, urls, wantV6)
+}
 
 // GetPublicIP 获取节点公网 IPv4 地址
 func GetPublicIP() string {
 	urls := []string{
 		"https://api.ipify.org",
 		"https://ipinfo.io/ip",
-		"https://ifconfig.me",
+		"https://ifconfig.me/ip",
 	}
 
 	client := &http.Client{Timeout: 5 * time.Second}
-
-	for _, u := range urls {
-		resp, err := client.Get(u)
-		if err != nil {
-			continue
-		}
-		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			continue
-		}
-		ip := strings.TrimSpace(string(body))
-		if ip != "" {
-			return ip
-		}
-	}
-
-	return ""
+	return fetchValidatedPublicIP(client, urls, false)
 }
 
 // GetPublicIPv6 获取节点公网 IPv6 地址
@@ -44,29 +70,9 @@ func GetPublicIPv6() string {
 	urls := []string{
 		"https://api6.ipify.org",
 		"https://v6.ident.me",
-		"https://ifconfig.co",
+		"https://ifconfig.co/ip",
 	}
 
 	client := &http.Client{Timeout: 5 * time.Second}
-
-	for _, u := range urls {
-		resp, err := client.Get(u)
-		if err != nil {
-			continue
-		}
-		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			continue
-		}
-		ip := strings.TrimSpace(string(body))
-		// 去除可能存在的方括号（某些 API 可能返回 [::1] 格式）
-		ip = strings.Trim(ip, "[]")
-		// 简单校验是否包含冒号（IPv6 地址特征）且长度合理（标准 IPv6 最长 45 字符含 zone id）
-		if ip != "" && strings.Contains(ip, ":") && len(ip) <= 45 {
-			return ip
-		}
-	}
-
-	return ""
+	return fetchValidatedPublicIP(client, urls, true)
 }

@@ -32,9 +32,13 @@ func shouldRunTrafficCleanup(now time.Time) bool {
 
 // TrafficBatchItem 批量落库单节点流量项
 type TrafficBatchItem struct {
-	InstallID string
-	RXBytes   int64
-	TXBytes   int64
+	InstallID     string
+	RXBytes       int64
+	TXBytes       int64
+	CounterBootID string
+	CounterRX     int64
+	CounterTX     int64
+	CounterSeen   bool
 }
 
 func isNodeTrafficStatsPrimaryKeyConflict(err error) bool {
@@ -76,13 +80,19 @@ func updateTrafficSample(q *gorm.DB, reportedAt time.Time, values map[string]any
 	return rows, err
 }
 
-func saveNodeTrafficTotalOnce(db *gorm.DB, installID string, rxBytes, txBytes int64, reportedAt time.Time) (bool, error) {
+func saveNodeTrafficTotalOnce(db *gorm.DB, installID string, rxBytes, txBytes int64, counterBootID string, counterRX, counterTX int64, counterSeen bool, reportedAt time.Time) (bool, error) {
 	// Two reports can share a clock tick (including PostgreSQL microsecond
 	// precision). Totals cannot decrease here. Billing resets use their own write.
 	q := db.Model(&database.NodePool{}).Where("install_id = ? AND COALESCE(traffic_up,0) <= ? AND COALESCE(traffic_down,0) <= ?", installID, txBytes, rxBytes)
-	rows, err := updateTrafficSample(q, reportedAt, map[string]any{
+	values := map[string]any{
 		"traffic_down": rxBytes, "traffic_up": txBytes, "traffic_update_at": reportedAt,
-	})
+	}
+	if counterSeen && strings.TrimSpace(counterBootID) != "" {
+		values["traffic_counter_boot_id"] = strings.TrimSpace(counterBootID)
+		values["traffic_counter_rx"] = counterRX
+		values["traffic_counter_tx"] = counterTX
+	}
+	rows, err := updateTrafficSample(q, reportedAt, values)
 	return rows == 1 && err == nil, err
 }
 
@@ -100,7 +110,7 @@ func SaveNodeTrafficTotalsBatch(items []TrafficBatchItem, reportedAt time.Time) 
 			if iid == "" {
 				continue
 			}
-			if _, err := saveNodeTrafficTotalOnce(tx, iid, item.RXBytes, item.TXBytes, reportedAt); err != nil {
+			if _, err := saveNodeTrafficTotalOnce(tx, iid, item.RXBytes, item.TXBytes, item.CounterBootID, item.CounterRX, item.CounterTX, item.CounterSeen, reportedAt); err != nil {
 				return err
 			}
 		}
@@ -467,6 +477,10 @@ func cleanupExpiredTrafficStats(tx *gorm.DB, now time.Time, retentionDays int) e
 
 // SaveNodeTrafficTotalOnly 仅更新 node_pool 累计流量，不写历史点数据。
 func SaveNodeTrafficTotalOnly(installID string, rxBytes, txBytes int64, reportedAt time.Time) (bool, error) {
+	return saveNodeTrafficTotalWithCounter(installID, rxBytes, txBytes, "", 0, 0, false, reportedAt)
+}
+
+func saveNodeTrafficTotalWithCounter(installID string, rxBytes, txBytes int64, counterBootID string, counterRX, counterTX int64, counterSeen bool, reportedAt time.Time) (bool, error) {
 	installID = strings.TrimSpace(installID)
 	if installID == "" {
 		return false, nil
@@ -475,7 +489,7 @@ func SaveNodeTrafficTotalOnly(installID string, rxBytes, txBytes int64, reported
 		reportedAt = time.Now()
 	}
 
-	return saveNodeTrafficTotalOnce(database.DB, installID, rxBytes, txBytes, reportedAt)
+	return saveNodeTrafficTotalOnce(database.DB, installID, rxBytes, txBytes, counterBootID, counterRX, counterTX, counterSeen, reportedAt)
 }
 
 // SaveNodeTrafficPointOnly 仅写入历史点数据，不更新 node_pool 累计流量。

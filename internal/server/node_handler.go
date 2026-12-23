@@ -1099,10 +1099,21 @@ func apiUpdateTunnelNodeSetting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	unlockWG := service.WGAcquireNodeLocks(req.UUID)
+	defer unlockWG()
+	if err := service.WGNodeMutationAllowed(req.UUID); err != nil {
+		sendJSON(w, "error", "请先停用 WG 配对并等待清理完成，再修改节点 Tunnel 设置")
+		return
+	}
+	if req.TunnelEnabled != nil && *req.TunnelEnabled && service.PortForwardNodeInUse(req.UUID) {
+		sendJSON(w, "error", "该节点已参与端口转发线路，请先停用并清理相关转发后再启用 Tunnel")
+		return
+	}
+
 	nodeTunnelMu.Lock()
 	defer nodeTunnelMu.Unlock()
 	var node database.NodePool
-	if err := database.DB.Select("uuid", "name", "install_id", "links", "disabled_links", "tunnel_enabled", "tunnel_id", "tunnel_token", "tunnel_name", "tunnel_domain").Where("uuid = ?", req.UUID).First(&node).Error; err != nil {
+	if err := database.DB.Select("uuid", "name", "install_id", "links", "link_ports", "disabled_links", "tunnel_enabled", "tunnel_id", "tunnel_token", "tunnel_name", "tunnel_domain").Where("uuid = ?", req.UUID).First(&node).Error; err != nil {
 		sendJSON(w, "error", "节点不存在")
 		return
 	}
@@ -1262,10 +1273,22 @@ func apiNodeControlTunnelStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	req.UUID = strings.TrimSpace(req.UUID)
+	unlockWG := service.WGAcquireNodeLocks(req.UUID)
+	defer unlockWG()
+	if err := service.WGNodeMutationAllowed(req.UUID); err != nil {
+		sendJSON(w, "error", "请先停用 WG 配对并等待清理完成，再启动节点 Tunnel")
+		return
+	}
+	if service.PortForwardNodeInUse(req.UUID) {
+		sendJSON(w, "error", "该节点已参与端口转发线路，请先停用并清理相关转发后再启动 Tunnel")
+		return
+	}
+
 	nodeTunnelMu.Lock()
 	defer nodeTunnelMu.Unlock()
 	var node database.NodePool
-	if err := database.DB.Where("uuid = ?", strings.TrimSpace(req.UUID)).First(&node).Error; err != nil {
+	if err := database.DB.Where("uuid = ?", req.UUID).First(&node).Error; err != nil {
 		sendJSON(w, "error", "节点不存在")
 		return
 	}
@@ -1353,6 +1376,13 @@ func apiDeleteTunnelNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	unlockWG := service.WGAcquireNodeLocks(req.UUID)
+	defer unlockWG()
+	if err := service.WGNodeMutationAllowed(req.UUID); err != nil {
+		sendJSON(w, "error", "请先停用 WG 配对并等待清理完成，再删除节点 Tunnel")
+		return
+	}
+
 	nodeTunnelMu.Lock()
 	defer nodeTunnelMu.Unlock()
 	var node database.NodePool
@@ -1433,6 +1463,10 @@ func generateNodeTunnelDomain(nodeUUID string) (string, error) {
 }
 
 func buildNodeTunnelCommandPayload(node database.NodePool) (map[string]interface{}, error) {
+	return buildNodeTunnelCommandPayloadWithOverrides(node, nil, nil)
+}
+
+func buildNodeTunnelCommandPayloadWithOverrides(node database.NodePool, overrideProtocols []string, overridePorts map[string]int) (map[string]interface{}, error) {
 	baseDomain := strings.TrimSpace(node.TunnelDomain)
 	if baseDomain == "" {
 		return nil, fmt.Errorf("当前节点未配置 tunnel 域名")
@@ -1451,15 +1485,48 @@ func buildNodeTunnelCommandPayload(node database.NodePool) (map[string]interface
 	portMap := loadProxyPortMap()
 	routes := make([]map[string]string, 0)
 
-	for proto := range node.Links {
-		if sliceContains(node.DisabledLinks, proto) {
-			continue
+	var candidateProtos []string
+	if len(overrideProtocols) > 0 {
+		seenProto := make(map[string]struct{}, len(overrideProtocols))
+		for _, p := range overrideProtocols {
+			p = strings.ToLower(strings.TrimSpace(p))
+			if p == "" {
+				continue
+			}
+			if _, ok := seenProto[p]; ok {
+				continue
+			}
+			seenProto[p] = struct{}{}
+			candidateProtos = append(candidateProtos, p)
 		}
+	} else {
+		for proto := range node.Links {
+			if sliceContains(node.DisabledLinks, proto) {
+				continue
+			}
+			candidateProtos = append(candidateProtos, proto)
+		}
+	}
+	sort.Strings(candidateProtos)
+
+	for _, proto := range candidateProtos {
 		if !isTunnelCompatibleProtocol(proto) {
 			continue
 		}
-		port, ok := portMap[proto]
-		if !ok || port <= 0 {
+		port := 0
+		if overridePorts != nil && overridePorts[proto] > 0 {
+			port = overridePorts[proto]
+		} else if node.LinkPorts != nil && node.LinkPorts[proto] > 0 {
+			port = node.LinkPorts[proto]
+		} else if rawLink := strings.TrimSpace(node.Links[proto]); rawLink != "" {
+			if parsed := service.ParseLinkToClashNode(rawLink, ""); parsed != nil && parsed.Port > 0 {
+				port = parsed.Port
+			}
+		}
+		if port <= 0 {
+			port = portMap[proto]
+		}
+		if port <= 0 {
 			continue
 		}
 
@@ -1821,10 +1888,18 @@ func apiReorderNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.TargetRoutingType != 1 && req.TargetRoutingType != 2 {
+		sendJSON(w, "error", "无效的目标节点类型")
+		return
+	}
+
 	if len(req.NodeUUIDs) == 0 {
 		sendJSON(w, "success", "排序已更新")
 		return
 	}
+
+	unlockWG := service.WGAcquireNodeLocks(req.NodeUUIDs...)
+	defer unlockWG()
 
 	var oldNodes []database.NodePool
 	if err := database.DB.Select("uuid", "name", "routing_type", "sort_index").Where("uuid IN ?", req.NodeUUIDs).Find(&oldNodes).Error; err != nil {
@@ -1841,6 +1916,21 @@ func apiReorderNodes(w http.ResponseWriter, r *http.Request) {
 	movedDetails := make([]string, 0)
 	for _, uuid := range req.NodeUUIDs {
 		if old, ok := oldByUUID[uuid]; ok && old.RoutingType != req.TargetRoutingType {
+			if err := service.WGNodeMutationAllowed(old.UUID); err != nil {
+				sendJSON(w, "error", "节点已参与 WG 配对，请先停用并清理配对后再更改节点类型")
+				return
+			}
+			if service.PortForwardNodeInUse(old.UUID) {
+				sendJSON(w, "error", "节点已参与端口转发线路，请先移除相关转发后再更改节点类型")
+				return
+			}
+			if database.DB.Migrator().HasTable(&database.ForwardGroup{}) {
+				var grpCnt int64
+				if err := database.DB.Model(&database.ForwardGroup{}).Where("peer_uuid = ?", old.UUID).Count(&grpCnt).Error; err == nil && grpCnt > 0 {
+					sendJSON(w, "error", "节点已被中转调度组选为落地节点，请先删除或修改调度组后再更改节点类型")
+					return
+				}
+			}
 			name := strings.TrimSpace(old.Name)
 			if name == "" {
 				name = old.UUID
@@ -2270,9 +2360,9 @@ func apiNodeControlPushConfig(w http.ResponseWriter, r *http.Request) {
 		"sni":       sniConfig,
 	}
 
-	// 如果节点启用了 Tunnel，附带 Tunnel 配置
+	// 如果节点启用了 Tunnel，附带按最新推送协议与端口构造的 Tunnel 配置
 	if node.TunnelEnabled {
-		if tunnelPayload, e := buildNodeTunnelCommandPayload(node); e == nil {
+		if tunnelPayload, e := buildNodeTunnelCommandPayloadWithOverrides(node, req.Protocols, mergedPorts); e == nil {
 			payload["tunnel"] = tunnelPayload
 		} else {
 			logger.Log.Warn("推送配置时跳过 Tunnel 刷新", "uuid", req.UUID, "error", e)

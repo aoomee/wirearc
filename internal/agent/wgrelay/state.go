@@ -89,6 +89,67 @@ func HasActivePairInDir(stateDir string) bool {
 	}
 	return false
 }
+
+// HasActiveWGPairInDir reports whether stateDir holds any non-removed WG v2
+// pair record (excluding transparent port-forward routes). Corrupted or
+// unreadable state files fail safe (true).
+func HasActiveWGPairInDir(stateDir string) bool {
+	if strings.TrimSpace(stateDir) == "" {
+		return false
+	}
+	entries, err := os.ReadDir(stateDir)
+	if err != nil {
+		return !errors.Is(err, os.ErrNotExist)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(stateDir, name))
+		if err != nil {
+			return true
+		}
+		var r record
+		if err := json.Unmarshal(data, &r); err != nil {
+			return true
+		}
+		if r.Phase != "removed" && r.Config.Topology != TransparentTopology {
+			return true
+		}
+	}
+	return false
+}
+
+// HasActiveTransparentLandingInDir reports whether stateDir holds any
+// non-removed transparent port-forward landing record.
+func HasActiveTransparentLandingInDir(stateDir string) bool {
+	if strings.TrimSpace(stateDir) == "" {
+		return false
+	}
+	entries, err := os.ReadDir(stateDir)
+	if err != nil {
+		return !errors.Is(err, os.ErrNotExist)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(stateDir, name))
+		if err != nil {
+			return true
+		}
+		var r record
+		if err := json.Unmarshal(data, &r); err != nil {
+			return true
+		}
+		if r.Phase != "removed" && r.Config.Topology == TransparentTopology && r.Config.Role == "landing" {
+			return true
+		}
+	}
+	return false
+}
 func (m *Manager) save(r *record) error {
 	b, err := json.Marshal(r)
 	if err != nil {

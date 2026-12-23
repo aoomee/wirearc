@@ -115,6 +115,10 @@ func (rt *Runtime) executeWGCommand(cmd ServerCommand, reply func(CommandResult)
 			if cmd.Action == "wg-v2-status" && probeFailure(err) {
 				return
 			}
+			if cmd.Action == "wg-v2-status" && errors.Is(err, wgrelay.ErrLeaseInvalid) {
+				reply(CommandResult{Type: "result", Status: "error", ErrorCode: wgrelay.LeaseInvalidCode, Message: "WG 本地租约已过期或未初始化，需重新建链"})
+				return
+			}
 			if cmd.Action == "wg-v2-ss" && errors.Is(err, wgrelay.ErrProbeTimeout) {
 				reply(CommandResult{Type: "result", Status: "error", ErrorCode: wgrelay.QueueBusyCode, Message: "SS 运行时正在重启，请稍后重试"})
 				return

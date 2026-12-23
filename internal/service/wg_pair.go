@@ -29,6 +29,7 @@ var ErrWGConflict = errors.New("pair revision or node reservation conflict")
 var ErrWGUnavailable = errors.New("WireGuard dependencies unavailable")
 
 var errWGTransient = fmt.Errorf("%w: temporary loss of WG health confirmation", ErrWGUnavailable)
+var errWGReprovisionRequired = fmt.Errorf("%w: entry WG route lease invalid; safe reprovision required", ErrWGUnavailable)
 
 // This lock covers local snapshots/commits and parent node mutations only.
 // Never hold it while waiting for an Agent. Callers must not nest locks.
@@ -983,7 +984,7 @@ func (c *wgPairCoordinator) healthFailure(p *database.WGPair, err error) {
 		)
 	}
 	failWG(p)
-	if transient && c.validState(*p, false) {
+	if (transient || errors.Is(err, errWGReprovisionRequired)) && c.validState(*p, false) {
 		p.AutoRecover = true
 	}
 }
@@ -1063,7 +1064,11 @@ func (c *wgPairCoordinator) advance(ctx context.Context, p *database.WGPair) {
 			if logger.Log != nil {
 				logger.Log.Warn("WG 读取落地 SS 配置失败", "pair_id", p.ID, "phase", p.Phase, "error", err)
 			}
+			wasAutoRecover := p.AutoRecover
 			failWG(p)
+			if wasAutoRecover && (errors.Is(err, errWGTransient) || errors.Is(err, context.DeadlineExceeded)) && c.validState(*p, false) {
+				p.AutoRecover = true
+			}
 			return
 		}
 		p.SSDigest = secret.Digest
@@ -1073,7 +1078,11 @@ func (c *wgPairCoordinator) advance(ctx context.Context, p *database.WGPair) {
 		if logger.Log != nil {
 			logger.Log.Warn("WG 部署阶段失败，转入清理", "pair_id", p.ID, "phase", p.Phase, "action", stage.action, "error", err)
 		}
+		wasAutoRecover := p.AutoRecover
 		failWG(p)
+		if wasAutoRecover && (errors.Is(err, errWGTransient) || errors.Is(err, context.DeadlineExceeded)) && c.validState(*p, false) {
+			p.AutoRecover = true
+		}
 		return
 	}
 	if stage.action == "wg-v2-guard" {
@@ -1097,6 +1106,7 @@ func (c *wgPairCoordinator) advance(ctx context.Context, p *database.WGPair) {
 	p.Phase, p.Status = stage.next, "pending"
 	if p.Phase == "active" {
 		p.Status = "active"
+		p.AutoRecover = false
 		p.AppliedRevision = p.DesiredRevision
 		p.HealthCheckedAt = c.now()
 	}
@@ -1144,7 +1154,9 @@ func (c *wgPairCoordinator) step(parent context.Context, id string) error {
 			next.Enabled = true
 			next.Status = "pending"
 			next.Phase = "guard_a"
-			next.AutoRecover = false
+			// Preserve AutoRecover through the pending re-provision stages until active so a
+			// single transient hiccup during auto-recovery retries instead of giving up permanently.
+			next.AutoRecover = true
 			next.Error = ""
 			next.RetryCount = 0
 			next.NextRetryAt = time.Time{}

@@ -509,31 +509,39 @@ func isClashYAML(content string) bool {
 	return strings.Contains(content, "proxies:")
 }
 
-// parseBase64Sub 解析传统 Base64 订阅
+// parseBase64Sub 解析传统 Base64 或纯文本 URI 列表订阅
 func parseBase64Sub(content string) []NodeItem {
-	decoded := safeBase64Decode(content) // 复用 links.go 中的 safeBase64Decode
-	lines := strings.Split(strings.ReplaceAll(decoded, "\r\n", "\n"), "\n")
-	var result []NodeItem
-
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
+	parseLines := func(raw string) []NodeItem {
+		raw = strings.TrimPrefix(raw, "\xef\xbb\xbf")
+		lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+		var result []NodeItem
+		for _, line := range lines {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			node := ParseLinkToClashNode(line, "")
+			if node != nil {
+				cleanName := cleanNodeName(node.Name)
+				result = append(result, NodeItem{
+					Name:     cleanName,
+					Protocol: node.Type,
+					Link:     line,
+					Server:   node.Server, // 提取服务器地址供鉴定
+					Port:     node.Port,   // 提取端口供鉴定
+				})
+			}
 		}
+		return result
+	}
 
-		node := ParseLinkToClashNode(line, "")
-		if node != nil {
-			cleanName := cleanNodeName(node.Name)
-			result = append(result, NodeItem{
-				Name:     cleanName,
-				Protocol: node.Type,
-				Link:     line,
-				Server:   node.Server, // 提取服务器地址供鉴定
-				Port:     node.Port,   // 提取端口供鉴定
-			})
+	if decoded := safeBase64Decode(content); decoded != "" {
+		if items := parseLines(decoded); len(items) > 0 {
+			return items
 		}
 	}
-	return result
+	// 回退解析纯文本 URI 行（部分机场或订阅转换返回未 Base64 编码的 URI 列表）
+	return parseLines(content)
 }
 
 // parseClashYAML 解析 Clash YAML 并转换回分享链接
@@ -771,6 +779,147 @@ func convertClashProxyToLink(p map[string]interface{}, cleanName string) string 
 
 		host := strings.Trim(server, "[]")
 		return fmt.Sprintf("vless://%s@%s?%s#%s", url.PathEscape(uuid), net.JoinHostPort(host, strconv.Itoa(port)), q.Encode(), url.PathEscape(cleanName))
+
+	case "hysteria2", "hy2":
+		password := getString(p["password"])
+		if password == "" {
+			return ""
+		}
+		q := url.Values{}
+		if sni := getString(p["sni"]); sni != "" {
+			q.Set("sni", sni)
+		} else if sni := getString(p["servername"]); sni != "" {
+			q.Set("sni", sni)
+		}
+		if getBool(p["skip-cert-verify"]) {
+			q.Set("insecure", "1")
+		}
+		if obfs := getString(p["obfs"]); obfs != "" {
+			q.Set("obfs", obfs)
+		}
+		if obfsPwd := getString(p["obfs-password"]); obfsPwd != "" {
+			q.Set("obfs-password", obfsPwd)
+		}
+		if alpn := getStringSlice(p["alpn"]); len(alpn) > 0 {
+			q.Set("alpn", strings.Join(alpn, ","))
+		}
+		host := strings.Trim(server, "[]")
+		addr := net.JoinHostPort(host, strconv.Itoa(port))
+		if qs := q.Encode(); qs != "" {
+			return fmt.Sprintf("hysteria2://%s@%s?%s#%s", url.PathEscape(password), addr, qs, url.PathEscape(cleanName))
+		}
+		return fmt.Sprintf("hysteria2://%s@%s#%s", url.PathEscape(password), addr, url.PathEscape(cleanName))
+
+	case "tuic":
+		uuid := getString(p["uuid"])
+		password := getString(p["password"])
+		if uuid == "" {
+			return ""
+		}
+		q := url.Values{}
+		if sni := getString(p["sni"]); sni != "" {
+			q.Set("sni", sni)
+		} else if sni := getString(p["servername"]); sni != "" {
+			q.Set("sni", sni)
+		}
+		if getBool(p["skip-cert-verify"]) {
+			q.Set("allow_insecure", "1")
+		}
+		if cc := getString(p["congestion-controller"]); cc != "" {
+			q.Set("congestion_control", cc)
+		}
+		if mode := getString(p["udp-relay-mode"]); mode != "" {
+			q.Set("udp_relay_mode", mode)
+		}
+		if alpn := getStringSlice(p["alpn"]); len(alpn) > 0 {
+			q.Set("alpn", strings.Join(alpn, ","))
+		}
+		host := strings.Trim(server, "[]")
+		addr := net.JoinHostPort(host, strconv.Itoa(port))
+		userInfo := url.PathEscape(uuid)
+		if password != "" {
+			userInfo += ":" + url.PathEscape(password)
+		}
+		if qs := q.Encode(); qs != "" {
+			return fmt.Sprintf("tuic://%s@%s?%s#%s", userInfo, addr, qs, url.PathEscape(cleanName))
+		}
+		return fmt.Sprintf("tuic://%s@%s#%s", userInfo, addr, url.PathEscape(cleanName))
+
+	case "anytls":
+		password := getString(p["password"])
+		if password == "" {
+			return ""
+		}
+		q := url.Values{}
+		if sni := getString(p["sni"]); sni != "" {
+			q.Set("sni", sni)
+		} else if sni := getString(p["servername"]); sni != "" {
+			q.Set("sni", sni)
+		}
+		if getBool(p["skip-cert-verify"]) {
+			q.Set("insecure", "1")
+		}
+		if alpn := getStringSlice(p["alpn"]); len(alpn) > 0 {
+			q.Set("alpn", strings.Join(alpn, ","))
+		}
+		if fp := getString(p["client-fingerprint"]); fp != "" {
+			q.Set("fp", fp)
+		}
+		host := strings.Trim(server, "[]")
+		addr := net.JoinHostPort(host, strconv.Itoa(port))
+		if qs := q.Encode(); qs != "" {
+			return fmt.Sprintf("anytls://%s@%s?%s#%s", url.PathEscape(password), addr, qs, url.PathEscape(cleanName))
+		}
+		return fmt.Sprintf("anytls://%s@%s#%s", url.PathEscape(password), addr, url.PathEscape(cleanName))
+
+	case "ssr":
+		cipher := getString(p["cipher"])
+		password := getString(p["password"])
+		protocol := getString(p["protocol"])
+		obfs := getString(p["obfs"])
+		if cipher == "" || password == "" || protocol == "" || obfs == "" {
+			return ""
+		}
+		b64 := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+		params := make([]string, 0, 3)
+		if pp := getString(p["protocol-param"]); pp != "" {
+			params = append(params, "protoparam="+b64(pp))
+		}
+		if op := getString(p["obfs-param"]); op != "" {
+			params = append(params, "obfsparam="+b64(op))
+		}
+		if cleanName != "" {
+			params = append(params, "remarks="+b64(cleanName))
+		}
+		raw := fmt.Sprintf("%s:%d:%s:%s:%s:%s", strings.Trim(server, "[]"), port, protocol, cipher, obfs, b64(password))
+		if len(params) > 0 {
+			raw += "/?" + strings.Join(params, "&")
+		}
+		return "ssr://" + b64(raw)
+
+	case "socks5":
+		host := strings.Trim(server, "[]")
+		addr := net.JoinHostPort(host, strconv.Itoa(port))
+		u := getString(p["username"])
+		pw := getString(p["password"])
+		if u != "" || pw != "" {
+			return fmt.Sprintf("socks5://%s:%s@%s#%s", url.PathEscape(u), url.PathEscape(pw), addr, url.PathEscape(cleanName))
+		}
+		return fmt.Sprintf("socks5://%s#%s", addr, url.PathEscape(cleanName))
+
+	case "http":
+		scheme := "http"
+		if getBool(p["tls"]) {
+			scheme = "https"
+		}
+		host := strings.Trim(server, "[]")
+		addr := net.JoinHostPort(host, strconv.Itoa(port))
+		u := getString(p["username"])
+		pw := getString(p["password"])
+		if u != "" || pw != "" {
+			return fmt.Sprintf("%s://%s:%s@%s#%s", scheme, url.PathEscape(u), url.PathEscape(pw), addr, url.PathEscape(cleanName))
+		}
+		return fmt.Sprintf("%s://%s#%s", scheme, addr, url.PathEscape(cleanName))
 
 	default:
 		// 暂不支持或不需要的协议

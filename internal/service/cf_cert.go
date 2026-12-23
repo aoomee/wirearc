@@ -293,17 +293,37 @@ func checkAndRenewCert() {
 		return
 	}
 
-	var email, apiKey, domain database.SysConfig
+	var email, apiKey, certDomainCfg, rootDomainCfg database.SysConfig
 	database.DB.Where("key = ?", "cf_email").First(&email)
 	database.DB.Where("key = ?", "cf_api_key").First(&apiKey)
-	database.DB.Where("key = ?", "cf_domain").First(&domain)
+	database.DB.Where("key = ?", "cf_cert_domain").First(&certDomainCfg)
+	database.DB.Where("key = ?", "cf_domain").First(&rootDomainCfg)
 
-	if email.Value == "" || apiKey.Value == "" || domain.Value == "" {
+	// 优先沿用当前生效证书的 SAN/CN，其次读取 cf_cert_domain，最后回退 cf_domain，
+	// 防止重新保存 CF Token 覆写根域名后把子域名证书错签为根域名。
+	renewDomain := ""
+	for _, dnsName := range x509Cert.DNSNames {
+		if d := strings.TrimSpace(dnsName); d != "" {
+			renewDomain = d
+			break
+		}
+	}
+	if renewDomain == "" {
+		renewDomain = strings.TrimSpace(x509Cert.Subject.CommonName)
+	}
+	if renewDomain == "" {
+		renewDomain = strings.TrimSpace(certDomainCfg.Value)
+	}
+	if renewDomain == "" {
+		renewDomain = strings.TrimSpace(rootDomainCfg.Value)
+	}
+
+	if email.Value == "" || apiKey.Value == "" || renewDomain == "" {
 		logger.Log.Warn("证书自动续期失败: 缺少 Cloudflare 配置信息，请在 Cloudflare 面板中补全")
 		return
 	}
 
-	if err := ApplyCloudflareCert(email.Value, apiKey.Value, domain.Value); err != nil {
+	if err := ApplyCloudflareCert(email.Value, apiKey.Value, renewDomain); err != nil {
 		logger.Log.Error("证书自动续期失败", "error", err)
 	} else {
 		logger.Log.Info("🎉 证书自动续期成功！新证书已无感热加载生效。")
