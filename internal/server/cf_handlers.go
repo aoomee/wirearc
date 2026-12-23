@@ -175,7 +175,7 @@ func apiCFCertSettings(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		keys := []string{
-			"cf_domain", "cf_auto_renew", "cf_cert_enabled",
+			"cf_cert_domain", "cf_domain", "cf_auto_renew", "cf_cert_enabled",
 		}
 		var configs []database.SysConfig
 		database.DB.Where("key IN ?", keys).Find(&configs)
@@ -184,6 +184,11 @@ func apiCFCertSettings(w http.ResponseWriter, r *http.Request) {
 		for _, c := range configs {
 			data[c.Key] = c.Value
 		}
+		rootDomain := strings.TrimSpace(data["cf_domain"])
+		if certDomain := strings.TrimSpace(data["cf_cert_domain"]); certDomain != "" {
+			data["cf_domain"] = certDomain
+		}
+		delete(data, "cf_cert_domain")
 		if _, ok := data["cf_cert_enabled"]; !ok {
 			data["cf_cert_enabled"] = "false"
 		}
@@ -193,7 +198,9 @@ func apiCFCertSettings(w http.ResponseWriter, r *http.Request) {
 			zones = rec.Result.Zones
 		}
 		if len(zones) == 0 {
-			if domain := strings.TrimSpace(data["cf_domain"]); domain != "" {
+			if rootDomain != "" {
+				zones = append(zones, rootDomain)
+			} else if domain := strings.TrimSpace(data["cf_domain"]); domain != "" {
 				zones = append(zones, domain)
 			}
 		}
@@ -250,6 +257,9 @@ func apiCFCertApply(w http.ResponseWriter, r *http.Request) {
 		apiKey = req.Token
 	}
 	domain := req.Domain
+	if domain == "" {
+		domain = strings.TrimSpace(service.GetCFConfigPublic("cf_cert_domain"))
+	}
 	if domain == "" {
 		domain = strings.TrimSpace(service.GetCFConfigPublic("cf_domain"))
 	}

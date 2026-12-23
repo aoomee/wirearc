@@ -22,7 +22,7 @@ func wgTestDB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&database.CustomNode{}, &database.NodePool{}, &database.AirportNode{}, &database.SysConfig{}); err != nil {
+	if err := db.AutoMigrate(&database.CustomNode{}, &database.NodePool{}, &database.AirportNode{}, &database.SysConfig{}, &database.WGPair{}, &database.WGPairNode{}); err != nil {
 		t.Fatal(err)
 	}
 	database.DB = db

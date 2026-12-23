@@ -338,7 +338,7 @@ func formatSurgeProxyLine(name string, n *ClashNode, surfboard bool) (string, bo
 		if n.UUID == "" {
 			return "", false
 		}
-		if strings.EqualFold(n.Network, "grpc") || strings.EqualFold(n.Network, "http") {
+		if strings.EqualFold(n.Network, "grpc") || strings.EqualFold(n.Network, "http") || strings.EqualFold(n.Network, "quic") {
 			return "", false
 		}
 		cipher := strings.TrimSpace(n.Cipher)
@@ -632,6 +632,8 @@ func buildSingboxOutbound(tag string, n *ClashNode) (map[string]interface{}, boo
 				}
 			}
 			return tr
+		case "quic":
+			return map[string]interface{}{"type": "quic"}
 		default:
 			return nil
 		}
@@ -872,14 +874,18 @@ func GenerateSingboxSub(useFlag bool, includeLandingOverride *bool) (string, err
 		"dns": map[string]interface{}{
 			"servers": []map[string]interface{}{
 				{
-					"tag":     "remote",
-					"address": "https://1.1.1.1/dns-query",
-					"detour":  "🚀 节点选择",
+					"tag":         "remote",
+					"type":        "https",
+					"server":      "1.1.1.1",
+					"server_port": 443,
+					"path":        "/dns-query",
+					"detour":      "🚀 节点选择",
 				},
 				{
-					"tag":     "local",
-					"address": "223.5.5.5",
-					"detour":  "direct",
+					"tag":         "local",
+					"type":        "udp",
+					"server":      "223.5.5.5",
+					"server_port": 53,
 				},
 			},
 			"final": "remote",
@@ -894,8 +900,9 @@ func GenerateSingboxSub(useFlag bool, includeLandingOverride *bool) (string, err
 		},
 		"outbounds": outbounds,
 		"route": map[string]interface{}{
-			"auto_detect_interface": true,
-			"final":                 "🚀 节点选择",
+			"auto_detect_interface":   true,
+			"default_domain_resolver": "local",
+			"final":                   "🚀 节点选择",
 			"rules": []map[string]interface{}{
 				{
 					"action": "sniff",
@@ -978,6 +985,9 @@ func formatLoonProxyLine(name string, n *ClashNode) (string, bool) {
 
 	case "vmess":
 		if n.UUID == "" {
+			return "", false
+		}
+		if strings.EqualFold(n.Network, "grpc") || strings.EqualFold(n.Network, "http") || strings.EqualFold(n.Network, "quic") {
 			return "", false
 		}
 		cipher := strings.TrimSpace(n.Cipher)
@@ -1208,7 +1218,7 @@ func formatQXProxyLine(name string, n *ClashNode) (string, bool) {
 		return strings.Join(parts, ", "), true
 
 	case "vmess":
-		if n.UUID == "" || strings.EqualFold(n.Network, "grpc") || strings.EqualFold(n.Network, "http") {
+		if n.UUID == "" || strings.EqualFold(n.Network, "grpc") || strings.EqualFold(n.Network, "http") || strings.EqualFold(n.Network, "quic") {
 			return "", false
 		}
 		method := strings.TrimSpace(n.Cipher)

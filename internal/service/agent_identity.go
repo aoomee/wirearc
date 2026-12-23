@@ -458,6 +458,9 @@ func sendBoundCommand(ctx context.Context, installID, identity, action string, p
 						return nil, wgrelay.ErrRevisionConflict
 					}
 				}
+				if result.ErrorCode == wgrelay.LeaseInvalidCode && action == "wg-v2-status" {
+					return nil, errWGReprovisionRequired
+				}
 				if logger.Log != nil {
 					logger.Log.Warn("WG Agent 命令返回失败", "install_id", installID, "action", action, "message", result.Message)
 				}

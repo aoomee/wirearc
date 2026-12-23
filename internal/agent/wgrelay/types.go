@@ -22,10 +22,13 @@ const (
 	ForwardRevisionCode = "wg_forward_revision"
 	// QueueBusyCode marks an Agent command queue saturation that should be retried without tearing down an active pair.
 	QueueBusyCode = "wg_agent_busy"
+	// LeaseInvalidCode marks an entry agent whose local WG route lease expired or was cleared by a reboot while config digest still matches.
+	LeaseInvalidCode = "wg_lease_invalid"
 )
 
 var (
 	ErrProbeTimeout     = errors.New("WireGuard probe timed out")
+	ErrLeaseInvalid     = errors.New("WireGuard route lease expired or uninitialized")
 	ErrUnsupported      = errors.New("wgrelay requires Linux with systemd, root, and existing ip/wg tools")
 	ErrNewerPrepare     = errors.New("relay requires a newer prepare revision")
 	ErrStaleRevision    = errors.New("stale relay revision")

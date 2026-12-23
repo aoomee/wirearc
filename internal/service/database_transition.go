@@ -33,7 +33,15 @@ func flushTrafficBeforeRestart(h *TrafficHub) error {
 	var batch []TrafficBatchItem
 	for id, st := range h.nodes {
 		if st != nil && st.Dirty {
-			batch = append(batch, TrafficBatchItem{InstallID: id, RXBytes: st.TotalRXBytes, TXBytes: st.TotalTXBytes})
+			batch = append(batch, TrafficBatchItem{
+				InstallID:     id,
+				RXBytes:       st.TotalRXBytes,
+				TXBytes:       st.TotalTXBytes,
+				CounterBootID: st.CounterBootID,
+				CounterRX:     st.LastCounterRX,
+				CounterTX:     st.LastCounterTX,
+				CounterSeen:   st.CounterSeen,
+			})
 		}
 	}
 	h.mu.RUnlock()

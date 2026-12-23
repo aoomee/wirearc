@@ -1003,8 +1003,6 @@ func OnNodeConnectionStatusChanged(installID string, online bool) {
 
 // StartTelegramBot 初始化并启动 Telegram Bot 监听协程
 func StartTelegramBot() {
-	// 等待数据库初始化完成
-	time.Sleep(2 * time.Second)
 	InitNodeNotifyConfigCache()
 	RestartTelegramBot()
 }
@@ -1569,14 +1567,14 @@ func handleNodeInfo(bot *tgbotapi.BotAPI, chatID int64, messageID int, data stri
 	limitTypeStr := TrafficLimitTypeCN(node.TrafficLimitType)
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("💻 **[%s] 的专属信息**\n\n", node.Name))
+	sb.WriteString(fmt.Sprintf("💻 **[%s] 的专属信息**\n\n", escapeMarkdown(node.Name)))
 	sb.WriteString(fmt.Sprintf("▪️ **网络组：** %s\n", routingType))
 	sb.WriteString(fmt.Sprintf("▪️ **已用上传：** %s\n", upStr))
 	sb.WriteString(fmt.Sprintf("▪️ **已用下载：** %s\n", downStr))
 	sb.WriteString(fmt.Sprintf("▪️ **限额类型：** %s\n", limitTypeStr))
 	sb.WriteString(fmt.Sprintf("▪️ **计费消耗：** %s / %s\n", usedStr, limitStr))
 	if node.Remark != "" {
-		sb.WriteString(fmt.Sprintf("▪️ **备注：** %s\n", node.Remark))
+		sb.WriteString(fmt.Sprintf("▪️ **备注：** %s\n", escapeMarkdown(node.Remark)))
 	}
 
 	sb.WriteString("\n🔗 **协议链接：**\n")
@@ -1586,7 +1584,8 @@ func handleNodeInfo(bot *tgbotapi.BotAPI, chatID int64, messageID int, data stri
 	} else {
 		for protoType, link := range node.Links {
 			if link != "" && !contains(node.DisabledLinks, protoType) {
-				sb.WriteString(fmt.Sprintf("**%s**: `%s`\n", strings.ToUpper(protoType), link))
+				safeLink := strings.ReplaceAll(link, "`", "")
+				sb.WriteString(fmt.Sprintf("**%s**: `%s`\n", escapeMarkdown(strings.ToUpper(protoType)), safeLink))
 				hasLink = true
 			}
 		}

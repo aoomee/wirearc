@@ -258,6 +258,9 @@ type NodePool struct {
 	TrafficResetAnchorAt          *time.Time        `gorm:"column:traffic_reset_anchor_at" json:"traffic_reset_anchor_at"`                      // 按天数重置起算时间
 	TrafficResetAt                *time.Time        `gorm:"column:traffic_reset_at" json:"traffic_reset_at"`                                    // 上次周期重置时间
 	TrafficUpdateAt               *time.Time        `gorm:"column:traffic_update_at" json:"traffic_update_at"`                                  // 流量更新时间
+	TrafficCounterBootID          string            `gorm:"column:traffic_counter_boot_id;type:varchar(128);default:''" json:"-"`               // 上次持久化时的内核 boot_id
+	TrafficCounterRX              int64             `gorm:"column:traffic_counter_rx;default:0" json:"-"`                                       // 上次持久化时的网卡累计下载基线
+	TrafficCounterTX              int64             `gorm:"column:traffic_counter_tx;default:0" json:"-"`                                       // 上次持久化时的网卡累计上传基线
 	AgentVersion                  string            `gorm:"column:agent_version;type:varchar(32);default:''" json:"agent_version"`              // Agent 版本号
 	TrafficHistoryCount           *int64            `gorm:"column:traffic_history_count" json:"traffic_history_count"`                          // 历史流量记录条数（写入计数，NULL表示未初始化需查库）
 	TrafficHistoryBaseUp          *int64            `gorm:"column:traffic_history_base_up" json:"-"`                                            // 最早保留样本之前的上传累计值
@@ -953,7 +956,7 @@ func copySnapshot(srcTx, dstDB *gorm.DB, batchSize int, initialize bool) error {
 		}
 		expectedCounts["agent_identities"] = n
 
-		if n, err = migrateTableTx[WGPair](srcTx, dstTx, "wg_pairs", false); err != nil {
+		if n, err = migrateWGPairsTx(srcTx, dstTx); err != nil {
 			return fmt.Errorf("迁移 wg_pairs 失败: %w", err)
 		}
 		expectedCounts["wg_pairs"] = n
@@ -1353,6 +1356,54 @@ func migrateAgentIdentitiesTx(srcTx, dstTx *gorm.DB) (int64, error) {
 	var total int64
 	if err := srcTx.Model(&AgentIdentity{}).Count(&total).Error; err == nil && total > int64(len(records)) && logger.Log != nil {
 		logger.Log.Warn("迁移时已跳过孤儿 agent_identities 记录", "skipped", total-int64(len(records)))
+	}
+	if len(records) == 0 {
+		return 0, nil
+	}
+	if migrateBeforeInsert != nil {
+		if err := migrateBeforeInsert(tableName, 0); err != nil {
+			return 0, err
+		}
+	}
+	if err := dstTx.Session(&gorm.Session{SkipHooks: true}).CreateInBatches(records, 100).Error; err != nil {
+		return 0, fmt.Errorf("写入目标表 %s 失败: %w", tableName, err)
+	}
+	return int64(len(records)), nil
+}
+
+func migrateWGPairsTx(srcTx, dstTx *gorm.DB) (int64, error) {
+	const tableName = "wg_pairs"
+	if !srcTx.Migrator().HasTable(tableName) {
+		return 0, nil
+	}
+	var all []WGPair
+	if err := srcTx.Find(&all).Error; err != nil {
+		return 0, fmt.Errorf("读取源表 %s 失败: %w", tableName, err)
+	}
+	if len(all) == 0 {
+		return 0, nil
+	}
+	var existingUUIDs []string
+	if err := srcTx.Model(&NodePool{}).Pluck("uuid", &existingUUIDs).Error; err != nil {
+		return 0, fmt.Errorf("读取节点索引失败: %w", err)
+	}
+	nodeSet := make(map[string]struct{}, len(existingUUIDs))
+	for _, u := range existingUUIDs {
+		nodeSet[u] = struct{}{}
+	}
+	records := make([]WGPair, 0, len(all))
+	skipped := 0
+	for _, p := range all {
+		_, hasEntry := nodeSet[p.EntryUUID]
+		_, hasPeer := nodeSet[p.PeerUUID]
+		if (!hasEntry || !hasPeer) && p.Status == "disabled" {
+			skipped++
+			continue
+		}
+		records = append(records, p)
+	}
+	if skipped > 0 && logger.Log != nil {
+		logger.Log.Warn("迁移时已跳过已停用孤儿 wg_pairs 记录", "skipped", skipped)
 	}
 	if len(records) == 0 {
 		return 0, nil

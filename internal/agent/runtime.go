@@ -97,6 +97,15 @@ func (rt *Runtime) Run() error {
 	// 🆕 尝试加载协议缓存并启动 sing-box（如果缓存存在）
 	rt.initSingBox(ctx)
 
+	// 若磁盘存在受管 WG 状态（如共享落地重启后），在首次 WS 建连前即恢复内核 WG 接口，避免重启后多轮探活超时断流。
+	if wgrelay.HasActivePairInDir(rt.wgRelayStateDir()) {
+		rt.commandMu.Lock()
+		if err := rt.ensureWGManager(); err != nil {
+			log.Printf("[Agent] 启动时恢复 WG 管理器失败（将在后续命令重试）: %v", err)
+		}
+		rt.commandMu.Unlock()
+	}
+
 	// 首次连接 (无限重试直到成功或被中断)
 	for {
 		if err := rt.reporter.Connect(ctx); err != nil {
@@ -874,6 +883,14 @@ func (rt *Runtime) handleCommand(cmd ServerCommand, reply func(CommandResult)) {
 			reply(CommandResult{Type: "result", Status: "error", Message: "请先明确停用并清理 WG 出站，再修改普通协议或隧道"})
 			return
 		}
+		if wgrelay.HasActiveWGPairInDir(rt.wgRelayStateDir()) {
+			reply(CommandResult{Type: "result", Status: "error", Message: "请先明确停用并清理 WG 配对，再修改普通协议或隧道"})
+			return
+		}
+		if (cmd.Action == "tunnel-prepare" || cmd.Action == "tunnel-start") && wgrelay.HasActiveTransparentLandingInDir(rt.wgRelayStateDir()) {
+			reply(CommandResult{Type: "result", Status: "error", Message: "该节点正作为端口转发落地使用，请先停用并清理相关转发线路后再启用 Tunnel"})
+			return
+		}
 	}
 	// 先回复 accepted
 	reply(CommandResult{
@@ -1218,8 +1235,9 @@ func (rt *Runtime) executePushConfig(cmd ServerCommand, reply func(CommandResult
 	}
 
 	// 8. 启动 sing-box 并验证健康状态（等待 3 秒确认进程存活）
+	// 必须使用常驻生命周期 baseCtx 而非带 defer cancel() 的命令超时 ctx，否则函数返回时子进程会被立即 SIGKILL。
 	reply(CommandResult{Type: "progress", Stage: "启动 sing-box..."})
-	if err := rt.singboxMgr.StartAndVerify(ctx, 3*time.Second); err != nil {
+	if err := rt.singboxMgr.StartAndVerify(baseCtx, 3*time.Second); err != nil {
 		log.Printf("[Agent] push-config: sing-box 启动验证失败: %v", err)
 		reply(CommandResult{Type: "progress", Stage: fmt.Sprintf("❌ sing-box 启动失败: %v", err)})
 		reply(CommandResult{Type: "progress", Stage: "提示: 请检查端口是否被其他进程占用，或查看 Agent 日志获取详细错误"})
@@ -1273,14 +1291,14 @@ func (rt *Runtime) executeResetLinks(cmd ServerCommand, reply func(CommandResult
 	publicIP := api.GetPublicIP()
 	resetHandler := api.NewResetHandler(cfgMgr, rt.singboxMgr, publicIP)
 
-	// 执行批量重置（绑定带超时与关停取消的 context）
+	// 执行批量重置：sing-box 子进程必须绑定常驻 baseCtx，避免命令返回时 defer cancel() 强杀 sing-box。
 	baseCtx := rt.commandCtx
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
 	ctx, cancel := context.WithTimeout(baseCtx, 3*time.Minute)
 	defer cancel()
-	if err := resetHandler.ResetMultiple(ctx, payload.Protocols); err != nil {
+	if err := resetHandler.ResetMultiple(baseCtx, payload.Protocols); err != nil {
 		reply(CommandResult{Type: "result", Status: "error", Message: fmt.Sprintf("重置链接失败: %v", err)})
 		return
 	}
@@ -1363,7 +1381,7 @@ func (rt *Runtime) executeReinstallSingbox(cmd ServerCommand, reply func(Command
 		return
 	}
 	reply(CommandResult{Type: "progress", Stage: "启动 sing-box..."})
-	if err := rt.singboxMgr.StartAndVerify(ctx, 3*time.Second); err != nil {
+	if err := rt.singboxMgr.StartAndVerify(baseCtx, 3*time.Second); err != nil {
 		log.Printf("[Agent] reinstall: sing-box 启动验证失败: %v", err)
 		reply(CommandResult{Type: "progress", Stage: fmt.Sprintf("❌ sing-box 启动失败: %v", err)})
 		reply(CommandResult{Type: "result", Status: "error", Message: fmt.Sprintf("sing-box 启动失败: %v", err)})
@@ -1479,10 +1497,23 @@ else
 fi`
 }
 
+func resolveCloudflaredBinary() string {
+	if p, err := exec.LookPath("cloudflared"); err == nil && strings.TrimSpace(p) != "" {
+		return p
+	}
+	for _, candidate := range []string{"/usr/local/bin/cloudflared", "/usr/bin/cloudflared"} {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	return "/usr/local/bin/cloudflared"
+}
+
 func (rt *Runtime) applyTunnelConfig(payload tunnelCmdPayload, reply func(CommandResult)) error {
 	configDir := "/etc/wirearc-tunnel"
 	configPath := filepath.Join(configDir, "config.yml")
 	credPath := filepath.Join(configDir, "credentials.json")
+	cloudflaredBin := resolveCloudflaredBinary()
 
 	reply(CommandResult{Type: "progress", Stage: "写入 tunnel 配置文件..."})
 	if err := os.MkdirAll(configDir, 0755); err != nil {
@@ -1519,11 +1550,11 @@ func (rt *Runtime) applyTunnelConfig(payload tunnelCmdPayload, reply func(Comman
 		// 与 singbox.tpl 中的 OpenRC 服务格式保持一致：
 		// - 使用 supervise-daemon 实现崩溃自动重启
 		// - 使用 checkpath 创建目录
-		openrcScript := `#!/sbin/openrc-run
+		openrcScript := fmt.Sprintf(`#!/sbin/openrc-run
 
 name="wirearc-tunnel"
 description="WireArc cloudflared tunnel"
-command="/usr/local/bin/cloudflared"
+command="%s"
 command_args="--config /etc/wirearc-tunnel/config.yml --loglevel info --logfile /var/log/wirearc-tunnel/cloudflared.log tunnel --no-autoupdate run"
 pidfile="/run/${RC_SVCNAME}.pid"
 command_background="yes"
@@ -1542,7 +1573,7 @@ start_pre() {
 	   checkpath --directory --mode 0755 /var/log/wirearc-tunnel
 	   checkpath --directory --mode 0755 /run
 }
-`
+`, cloudflaredBin)
 		initScriptPath := "/etc/init.d/wirearc-tunnel"
 		if err := os.WriteFile(initScriptPath, []byte(openrcScript), 0755); err != nil {
 			return fmt.Errorf("写入 OpenRC 服务脚本失败: %w", err)
@@ -1556,7 +1587,7 @@ start_pre() {
 		if err := os.MkdirAll("/etc/systemd/system", 0755); err != nil {
 			return fmt.Errorf("创建 systemd 目录失败: %w", err)
 		}
-		serviceContent := `[Unit]
+		serviceContent := fmt.Sprintf(`[Unit]
 Description=WireArc cloudflared tunnel
 After=network-online.target
 Wants=network-online.target
@@ -1564,7 +1595,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 ExecStartPre=/bin/mkdir -p /var/log/wirearc-tunnel
-ExecStart=/usr/local/bin/cloudflared --config /etc/wirearc-tunnel/config.yml --loglevel info --logfile /var/log/wirearc-tunnel/cloudflared.log tunnel --no-autoupdate run
+ExecStart=%s --config /etc/wirearc-tunnel/config.yml --loglevel info --logfile /var/log/wirearc-tunnel/cloudflared.log tunnel --no-autoupdate run
 Restart=always
 RestartSec=3
 User=root
@@ -1573,7 +1604,7 @@ StandardError=append:/var/log/wirearc-tunnel/cloudflared-stderr.log
 
 [Install]
 WantedBy=multi-user.target
-`
+`, cloudflaredBin)
 		if err := os.WriteFile(servicePath, []byte(serviceContent), 0644); err != nil {
 			return fmt.Errorf("写入 systemd 服务失败: %w", err)
 		}
@@ -1699,12 +1730,17 @@ func (rt *Runtime) executeTunnelPrepare(cmd ServerCommand, reply func(CommandRes
 		return
 	}
 
+	if err := rt.runStreamingScript(installCloudflaredCommand(), "安装 cloudflared", reply); err != nil {
+		reply(CommandResult{Type: "result", Status: "error", Message: fmt.Sprintf("cloudflared 安装失败: %v", err)})
+		return
+	}
+
 	if err := rt.applyTunnelConfig(payload, reply); err != nil {
 		reply(CommandResult{Type: "result", Status: "error", Message: err.Error()})
 		return
 	}
 
-	rt.execStreamingScript(installCloudflaredCommand(), "安装 cloudflared", reply)
+	reply(CommandResult{Type: "result", Status: "ok", Message: "安装 cloudflared完成"})
 }
 
 // executeTunnelStart 启动节点 tunnel（若未安装则先安装）
@@ -1720,20 +1756,20 @@ func (rt *Runtime) executeTunnelStart(cmd ServerCommand, reply func(CommandResul
 		log.Printf("[Agent] tunnel-start: 路由 %s -> %s", r.Hostname, r.Service)
 	}
 
-	if err := rt.applyTunnelConfig(payload, reply); err != nil {
-		log.Printf("[Agent] tunnel-start: 配置写入失败: %v", err)
-		reply(CommandResult{Type: "result", Status: "error", Message: err.Error()})
-		return
-	}
-	log.Printf("[Agent] tunnel-start: 配置文件已写入")
-
-	// 安装 cloudflared（不使用 exit 0，后续命令一定会执行）
+	// 先安装/定位 cloudflared，再写入引用实际二进制路径的服务配置
 	installCmd := installCloudflaredCommand()
 	if err := rt.runStreamingScript(installCmd, "安装 cloudflared", reply); err != nil {
 		log.Printf("[Agent] tunnel-start: cloudflared 安装失败: %v", err)
 		reply(CommandResult{Type: "result", Status: "error", Message: fmt.Sprintf("cloudflared 安装失败: %v", err)})
 		return
 	}
+
+	if err := rt.applyTunnelConfig(payload, reply); err != nil {
+		log.Printf("[Agent] tunnel-start: 配置写入失败: %v", err)
+		reply(CommandResult{Type: "result", Status: "error", Message: err.Error()})
+		return
+	}
+	log.Printf("[Agent] tunnel-start: 配置文件已写入")
 
 	// 启动服务（自动适配 systemd / OpenRC）
 	startCmd := `
@@ -1751,6 +1787,7 @@ if command -v rc-service >/dev/null 2>&1; then
 	   echo "[tunnel] ❌ wirearc-tunnel failed to start"
 	   echo "[tunnel] --- last 20 log lines ---"
 	   tail -20 /var/log/wirearc-tunnel/cloudflared.log 2>/dev/null || true
+	   exit 1
 	 fi
 elif command -v systemctl >/dev/null 2>&1; then
 	 # systemd (Debian/Ubuntu/CentOS 等)
@@ -1771,9 +1808,11 @@ elif command -v systemctl >/dev/null 2>&1; then
 	   systemctl status wirearc-tunnel.service --no-pager 2>&1 || true
 	   echo "[tunnel] --- last 20 log lines ---"
 	   cat /var/log/wirearc-tunnel/cloudflared.log 2>/dev/null | tail -20 || journalctl -u wirearc-tunnel.service -n 20 --no-pager 2>/dev/null || true
+	   exit 1
 	 fi
 else
 	 echo "[tunnel] ❌ 未检测到 systemctl 或 rc-service，无法管理服务"
+	 exit 1
 fi`
 	if err := rt.runStreamingScript(startCmd, "启动 tunnel 服务", reply); err != nil {
 		log.Printf("[Agent] tunnel-start: 服务启动失败: %v", err)
@@ -1826,16 +1865,17 @@ func (rt *Runtime) refreshTunnelAfterCoreChange(payload *tunnelCmdPayload, reply
 
 	log.Printf("[Agent] tunnel-refresh: 刷新 Tunnel 配置")
 	reply(CommandResult{Type: "progress", Stage: "正在刷新 Tunnel 配置..."})
-	if err := rt.applyTunnelConfig(*payload, reply); err != nil {
-		log.Printf("[Agent] tunnel-refresh: 配置写入失败: %v", err)
-		return fmt.Errorf("刷新 Tunnel 配置失败: %w", err)
-	}
 
-	// 先确保 cloudflared 已安装
+	// 先确保 cloudflared 已安装，以便服务文件写入正确的可执行路径
 	installCmd := installCloudflaredCommand()
 	if err := rt.runStreamingScript(installCmd, "安装 cloudflared", reply); err != nil {
 		log.Printf("[Agent] tunnel-refresh: cloudflared 安装失败: %v", err)
 		return fmt.Errorf("cloudflared 安装失败: %w", err)
+	}
+
+	if err := rt.applyTunnelConfig(*payload, reply); err != nil {
+		log.Printf("[Agent] tunnel-refresh: 配置写入失败: %v", err)
+		return fmt.Errorf("刷新 Tunnel 配置失败: %w", err)
 	}
 
 	restartCmd := `echo "[tunnel] refreshing service..."
@@ -1849,6 +1889,7 @@ if command -v rc-service >/dev/null 2>&1 && [ -f /etc/init.d/wirearc-tunnel ]; t
 	 else
 	   echo "[tunnel] ❌ 刷新后服务未运行"
 	   tail -20 /var/log/wirearc-tunnel/cloudflared.log 2>/dev/null || true
+	   exit 1
 	 fi
 elif command -v systemctl >/dev/null 2>&1; then
 	 echo "[tunnel] 使用 systemd 刷新服务..."
@@ -1861,6 +1902,7 @@ elif command -v systemctl >/dev/null 2>&1; then
 	 else
 	   echo "[tunnel] ❌ 刷新后服务未运行"
 	   systemctl status wirearc-tunnel.service --no-pager 2>&1 || true
+	   exit 1
 	 fi
 else
 	 echo "[tunnel] 未检测到 systemctl 或 rc-service，已跳过 tunnel 服务重启"

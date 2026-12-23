@@ -103,7 +103,9 @@ dns:
   fake-ip-filter:
     - "RULE-SET:CN_域"
     - "RULE-SET:Private_域"
+{{- if .HasGoogleFCM}}
     - "RULE-SET:GoogleFCM_域"
+{{- end}}
     - "+.3gppnetwork.org"
     - "+.xtracloud.net"
   direct-nameserver:
