@@ -216,7 +216,7 @@ func TestPortForwardFastPathRenewalAndDynamicRevisionSelfHeal(t *testing.T) {
 	}
 }
 
-func TestPortForwardQuotaDoesNotSendResetLinksAndWithdrawsHealth(t *testing.T) {
+func TestPortForwardLandingQuotaWaitsForCredentialResetAndWithdrawsHealth(t *testing.T) {
 	oldLog := logger.Log
 	if logger.Log == nil {
 		logger.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -271,7 +271,7 @@ func TestPortForwardQuotaDoesNotSendResetLinksAndWithdrawsHealth(t *testing.T) {
 		t.Fatal("expected PortForwardNodeInUse(landing) == true")
 	}
 
-	// Trigger quota threshold on landing: must NOT require reset-links, must clear pending & withdraw health.
+	// Trigger quota threshold on landing: withdraw health immediately, keep reset pending while the landing is offline.
 	if err := c.db.Model(&b).Update("traffic_up", 95).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -283,8 +283,8 @@ func TestPortForwardQuotaDoesNotSendResetLinksAndWithdrawsHealth(t *testing.T) {
 	}
 	var updated database.NodePool
 	c.db.First(&updated, "uuid = ?", "landing")
-	if !updated.TrafficThresholdReached || updated.TrafficThresholdActionPending {
-		t.Fatalf("expected reached=true pending=false for PortForward node, got reached=%v pending=%v",
+	if !updated.TrafficThresholdReached || !updated.TrafficThresholdActionPending {
+		t.Fatalf("expected reached=true pending=true for PortForward node, got reached=%v pending=%v",
 			updated.TrafficThresholdReached, updated.TrafficThresholdActionPending)
 	}
 	v, ok := forwardHealth.Load(pf.ID)
@@ -302,8 +302,8 @@ func TestQuotaSharedLandingWithInactiveRoutes(t *testing.T) {
 	auditBreach(t)
 	var n database.NodePool
 	must23(t, db.First(&n, "uuid = ?", r.PeerUUID).Error)
-	if !n.TrafficThresholdReached || n.TrafficThresholdActionPending || n.ThresholdCommandID != "" {
-		t.Fatal("inactive sibling interfered with shared landing protection")
+	if !n.TrafficThresholdReached || !n.TrafficThresholdActionPending || n.ThresholdCommandID != "" {
+		t.Fatal("offline landing reset must remain pending despite inactive sibling")
 	}
 	var stopped, untouched database.PortForward
 	must23(t, db.First(&stopped, "id = ?", r.ID).Error)

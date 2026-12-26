@@ -80,11 +80,15 @@ func CheckAndHandleNodeTrafficThresholdRealtime(installID string, upBytes, downB
 }
 
 func checkLiveThresholdAt(installID string, upBytes, downBytes int64, reportedAt time.Time) bool {
-	installID = strings.TrimSpace(installID)
+	return checkLiveSampleThreshold(TrafficBatchItem{InstallID: installID, TXBytes: upBytes, RXBytes: downBytes}, reportedAt)
+}
+
+func checkLiveSampleThreshold(sample TrafficBatchItem, reportedAt time.Time) bool {
+	installID := strings.TrimSpace(sample.InstallID)
 	if installID == "" {
 		return false
 	}
-
+	upBytes, downBytes := sample.TXBytes, sample.RXBytes
 	cfg := getOrLoadTrafficThresholdConfig(installID)
 	if cfg == nil {
 		return false
@@ -103,6 +107,11 @@ func checkLiveThresholdAt(installID string, upBytes, downBytes int64, reportedAt
 		TrafficUp:                     upBytes,
 		TrafficDown:                   downBytes,
 		TrafficUpdateAt:               &reportedAt,
+	}
+	if sample.CounterSeen {
+		node.TrafficCounterBootID = sample.CounterBootID
+		node.TrafficCounterRX = sample.CounterRX
+		node.TrafficCounterTX = sample.CounterTX
 	}
 	used := ComputeTrafficUsedByLimitType(upBytes, downBytes, cfg.LimitType)
 	reached := CheckAndHandleNodeTrafficThreshold(node, used, "live-ws")
@@ -188,25 +197,19 @@ func CheckAndHandleNodeTrafficThreshold(node *database.NodePool, usedBytes int64
 		return true
 	}
 
-	// Only enabled landing routes protect their forwarded protocol credentials.
-	// Entry nodes and landing nodes with additional direct protocols must still
-	// reset their direct credentials so old direct subscriptions cannot bypass quota.
-	protectedProtocols, matched, reserved := stopQuotaForwards(node.UUID)
+	// Rotate only the over-quota node. A landing's own quota stops ALL
+	// its routes, including clients using the same VLESS credentials directly.
+	matched, reserved := stopQuotaForwards(node.UUID)
 	if !reserved {
 		return true
 	}
-
-	// 3. 查询节点协议列表，排除共享转发落地的受保护协议后，对剩余直连协议执行 reset-links 停机。
 	var fullNode database.NodePool
-	if err := database.DB.Select("links", "tunnel_enabled", "tunnel_id", "tunnel_domain", "tunnel_token", "disabled_links").Where("uuid = ?", node.UUID).First(&fullNode).Error; err != nil {
+	if err := database.DB.Select("links").Where("uuid = ?", node.UUID).First(&fullNode).Error; err != nil {
 		logger.Log.Warn("阈值停机查询节点协议失败", "uuid", node.UUID, "error", err)
 		return true
 	}
 	protocols := make([]string, 0, len(fullNode.Links))
 	for proto := range fullNode.Links {
-		if protectedProtocols[proto] {
-			continue
-		}
 		protocols = append(protocols, proto)
 	}
 	sort.Strings(protocols)
@@ -230,7 +233,7 @@ func CheckAndHandleNodeTrafficThreshold(node *database.NodePool, usedBytes int64
 		"traffic_used_bytes":        usedBytes,
 		"traffic_limit_bytes":       node.TrafficLimit,
 	}
-	if _, err := fireCommand(node.InstallID, "reset-links", payload, buildTrafficThresholdConfig(*node)); err != nil {
+	if _, err := fireCommand(node.InstallID, "reset-links", payload, buildTrafficThresholdConfig(*node), nil); err != nil {
 		if errors.Is(err, errStopReserved) {
 			return true
 		}
@@ -381,6 +384,11 @@ func persistThresholdState(node *database.NodePool, reached, actionPending bool,
 			// Do not wait for the periodic flush: a restart must see the same
 			// byte totals that caused this stop, even if the agent is offline.
 			q = q.Where("traffic_threshold_reached = ? AND traffic_threshold_action_pending = ?", false, false)
+			// The cumulative totals and their kernel baseline must survive a crash together.
+			q = q.Where("COALESCE(traffic_up,0) <= ? AND COALESCE(traffic_down,0) <= ?", node.TrafficUp, node.TrafficDown)
+			updates["traffic_counter_boot_id"] = node.TrafficCounterBootID
+			updates["traffic_counter_rx"] = node.TrafficCounterRX
+			updates["traffic_counter_tx"] = node.TrafficCounterTX
 			updates["traffic_up"] = node.TrafficUp
 			updates["traffic_down"] = node.TrafficDown
 			updates["traffic_update_at"] = *node.TrafficUpdateAt

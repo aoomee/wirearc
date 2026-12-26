@@ -73,6 +73,9 @@ func SwitchPanelDatabase(cfg database.DBConfig, migrate bool, notify func(), res
 	}
 	trafficTransitionMu.Lock()
 	defer trafficTransitionMu.Unlock()
+	if trafficStopping {
+		return errors.New("面板正在退出，无法切换数据库")
+	}
 	if err := flushTrafficBeforeRestart(globalHubPtr.Load()); err != nil {
 		return fmt.Errorf("保存实时流量失败: %w", err)
 	}

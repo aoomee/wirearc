@@ -68,7 +68,7 @@ func isDisallowedAirportIP(ip netip.Addr) bool {
 func validateAirportSubURL(rawURL string) error {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
-		return fmt.Errorf("订阅链接无效: %w", err)
+		return errors.New("订阅链接无效")
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
@@ -135,6 +135,8 @@ func newAirportHTTPClient(timeout time.Duration) *http.Client {
 			if len(via) >= 10 {
 				return fmt.Errorf("订阅重定向次数过多")
 			}
+			// The original path or query may carry a subscription token.
+			req.Header.Del("Referer")
 			return validateAirportSubURL(req.URL.String())
 		},
 	}
@@ -170,17 +172,21 @@ func SyncAirportSubscription(subID string) error {
 	// 2. 第二次请求：伪装成 v2rayN，强制获取最稳定的 Base64 节点数据
 	reqV2ray, err := http.NewRequest("GET", sub.URL, nil)
 	if err != nil {
-		return err
+		return errors.New("订阅链接无效")
 	}
 	reqV2ray.Header.Set("User-Agent", "v2rayN/6.31")
 
 	respV2ray, err := client.Do(reqV2ray)
 	if err != nil {
-		return err
+		// url.Error includes the full request URL, including credentials.
+		if errors.Is(err, context.DeadlineExceeded) {
+			return errors.New("订阅请求超时")
+		}
+		return errors.New("订阅请求失败，请检查订阅地址和网络连接")
 	}
 	defer respV2ray.Body.Close()
 
-	if respV2ray.StatusCode < 200 || respV2ray.StatusCode >= 300 {
+	if respV2ray.StatusCode != http.StatusOK || respV2ray.Header.Get("Content-Range") != "" {
 		return fmt.Errorf("订阅响应异常: HTTP %d", respV2ray.StatusCode)
 	}
 
@@ -202,7 +208,7 @@ func SyncAirportSubscription(subID string) error {
 	if isClashYAML(content) {
 		newLinks, err = parseClashYAML(bodyBytes)
 		if err != nil {
-			return fmt.Errorf("解析 Clash 订阅 YAML 失败: %w", err)
+			return errors.New("解析 Clash 订阅 YAML 失败，请检查订阅格式")
 		}
 	} else {
 		newLinks = parseBase64Sub(content)
@@ -681,6 +687,10 @@ func convertClashProxyToLink(p map[string]interface{}, cleanName string) string 
 
 		if getBool(p["tls"]) {
 			vj["tls"] = "tls"
+			vj["allowInsecure"] = getBool(p["skip-cert-verify"])
+			if alpn := getStringSlice(p["alpn"]); len(alpn) > 0 {
+				vj["alpn"] = strings.Join(alpn, ",")
+			}
 			if sni := getString(p["servername"]); sni != "" {
 				vj["sni"] = sni
 			}
@@ -700,6 +710,12 @@ func convertClashProxyToLink(p map[string]interface{}, cleanName string) string 
 					}
 				}
 			}
+		} else if network == "http" {
+			// VMess URIs carry one HTTP path and host.
+			opts, _ := p["http-opts"].(map[string]interface{})
+			headers, _ := opts["headers"].(map[string]interface{})
+			vj["path"] = firstStringOption(opts["path"])
+			vj["host"] = firstStringOption(headers["Host"])
 		} else if network == "grpc" {
 			if grpcOpts, ok := p["grpc-opts"].(map[string]interface{}); ok {
 				if svc := getString(grpcOpts["grpc-service-name"]); svc != "" {
@@ -963,6 +979,13 @@ func getBool(v interface{}) bool {
 		return val
 	}
 	return false
+}
+
+func firstStringOption(v any) string {
+	if values := getStringSlice(v); len(values) > 0 {
+		return values[0]
+	}
+	return getString(v)
 }
 
 func getStringSlice(v interface{}) []string {

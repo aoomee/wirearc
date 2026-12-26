@@ -12,6 +12,11 @@ import (
 )
 
 func TestRestoreIsolatesBrokenRecordOnSharedExit(t *testing.T) {
+	for _, ext := range []string{".key", ".json"} {
+		t.Run(ext, func(t *testing.T) { testBrokenSibling(t, ext) })
+	}
+}
+func testBrokenSibling(t *testing.T, ext string) {
 	dir := t.TempDir()
 	f := &fakeRunner{}
 	m := newManager(dir, f)
@@ -56,8 +61,8 @@ func TestRestoreIsolatesBrokenRecordOnSharedExit(t *testing.T) {
 	seedRoute(goodID, "10.210.0.2/32", "10.210.0.1/32", "198.51.100.1", 51821)
 	seedRoute(badID, "10.210.0.4/32", "10.210.0.3/32", "198.51.100.2", 51822)
 
-	// Corrupt only the bad route's private key to simulate corruption on a shared exit.
-	if err := os.WriteFile(filepath.Join(dir, badID+".key"), []byte("corrupt-key-data"), 0600); err != nil {
+	// Corrupt only the bad route's state to simulate corruption on a shared exit.
+	if err := os.WriteFile(filepath.Join(dir, badID+ext), []byte("corrupt-key-data"), 0600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -70,7 +75,18 @@ func TestRestoreIsolatesBrokenRecordOnSharedExit(t *testing.T) {
 	}
 	defer reopened.Close()
 
-	if reopened.records[badID].Phase != "failed" {
+	if ext == ".json" {
+		raw, _ := json.Marshal(Payload{PairID: badID, Revision: 2})
+		for _, action := range []string{"wg-status", "wg-remove"} {
+			if _, err := reopened.Execute(ctx, action, raw); err == nil {
+				t.Fatal("corrupt record must not be treated as absent")
+			}
+		}
+		b, err := os.ReadFile(filepath.Join(dir, badID+ext))
+		if err != nil || string(b) != "corrupt-key-data" {
+			t.Fatal("corrupt state overwritten")
+		}
+	} else if reopened.records[badID].Phase != "failed" {
 		t.Fatalf("expected broken record marked failed, got %q", reopened.records[badID].Phase)
 	}
 	if reopened.records[goodID].Phase != "configured" {

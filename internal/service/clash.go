@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -245,7 +246,7 @@ func RenderClashConfig(relayURL, exitURL, baseURL, token string) (string, error)
 		ExitSubURL:              relayURL,
 		ActiveModules:           finalActiveMods,
 		BaseURL:                 baseURL,
-		Token:                   token,
+		Token:                   url.QueryEscape(token),
 		GlobalDirectIcon:        getEmojiURL(GetCustomDirectIcon()),
 		CustomProxies:           validCustomProxies, // 替换为过滤后的有效分组
 		NameserverPolicyRuleSet: dnsPolicyStr,

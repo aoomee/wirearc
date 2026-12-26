@@ -20,6 +20,7 @@ const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><met
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
 
+    let token = 'tok-demo';
     await page.route('**/*', (route) => {
       const url = new URL(route.request().url());
       if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: html });
@@ -27,7 +28,7 @@ const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><met
         return route.fulfill({
           json: {
             status: 'success',
-            data: { sub_token: 'tok-demo', panel_url: 'https://panel.example.org', sub_custom_name: 'MyPool' }
+            data: { sub_token: token, panel_url: 'https://panel.example.org', sub_custom_name: 'MyPool' }
           }
         });
       }
@@ -78,6 +79,16 @@ const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><met
     await page.click('.sub-mode-btn:nth-child(1)');
     assert.equal(await page.locator('#currentSubLinkText').inputValue(), 'https://panel.example.org/sub/surge?token=tok-demo');
     assert.equal(await page.locator('#btnImportSubClient').count(), 1);
+
+    token = 'local+one&tag=#%/测试';
+    await page.reload();
+    await page.evaluate(() => openSubLinksModal());
+    for (const c of expectedClients) {
+      await page.click(`#wrap_${c.key} .sub-format-card`);
+      const link = new URL(await page.locator('#currentSubLinkText').inputValue());
+      assert.equal(link.searchParams.get('token'), token, c.key);
+      if (c.key === 'surfboard') assert.equal(link.searchParams.get('target'), 'surfboard');
+    }
 
     // Check zero horizontal overflow across 1280px, 375px, 320px viewports
     for (const width of [1280, 375, 320]) {

@@ -25,6 +25,7 @@ type Manager struct {
 	dial    dialFunc
 	listen  func(string, string) (net.Listener, error)
 	records map[string]*record
+	invalid map[string]error // unreadable records retain ownership of their IDs
 	proxies map[string]*proxy
 	lock    *os.File
 	closed  bool
@@ -192,6 +193,9 @@ func (m *Manager) Execute(ctx context.Context, action string, raw json.RawMessag
 	defer m.mu.Unlock()
 	if m.closed {
 		return nil, ErrClosed
+	}
+	if err := m.invalid[p.PairID]; err != nil {
+		return nil, err
 	}
 	if action == "wg-status" {
 		if r := m.records[p.PairID]; r != nil && r.Phase == "active" {

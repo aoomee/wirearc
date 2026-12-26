@@ -59,8 +59,8 @@ func apiSubClash(w http.ResponseWriter, r *http.Request) {
 	baseURL := getBaseURL(r)
 	token := r.URL.Query().Get("token")
 
-	relayURL := fmt.Sprintf("%s/sub/raw/2?token=%s", baseURL, token)
-	exitURL := fmt.Sprintf("%s/sub/raw/1?token=%s", baseURL, token)
+	relayURL := fmt.Sprintf("%s/sub/raw/2?token=%s", baseURL, url.QueryEscape(token))
+	exitURL := fmt.Sprintf("%s/sub/raw/1?token=%s", baseURL, url.QueryEscape(token))
 
 	yamlContent, err := service.RenderClashConfig(relayURL, exitURL, baseURL, token)
 	if err != nil {

@@ -89,7 +89,7 @@ func testWGQuotaStop(t *testing.T, renew bool) {
 		if action == "wg-forward-verify" {
 			auditBreach(t)
 			var n database.NodePool
-			if err := db.First(&n, "uuid = ?", "x").Error; err != nil || !n.TrafficThresholdReached || n.TrafficThresholdActionPending {
+			if err := db.First(&n, "uuid = ?", "x").Error; err != nil || !n.TrafficThresholdReached || !n.TrafficThresholdActionPending {
 				t.Fatalf("bad threshold %v", err)
 			}
 			over = true
@@ -321,7 +321,7 @@ func TestQuotaStopReservationRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	auditBreach(t)
-	if err := db.First(&n, "uuid = ?", "x").Error; err != nil || n.TrafficThresholdActionPending || !n.TrafficThresholdReached {
+	if err := db.First(&n, "uuid = ?", "x").Error; err != nil || !n.TrafficThresholdActionPending || !n.TrafficThresholdReached {
 		t.Fatalf("retry failed: %v", err)
 	}
 	var got database.PortForward

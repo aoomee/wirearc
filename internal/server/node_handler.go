@@ -1063,6 +1063,7 @@ func apiGetTunnelNodeSettings(w http.ResponseWriter, r *http.Request) {
 			"region":                     n.Region,
 			"routing_type":               n.RoutingType,
 			"tunnel_enabled":             n.TunnelEnabled,
+			"tunnel_starting":            service.TunnelActivationPending(n.UUID),
 			"tunnel_id":                  tunnelID,
 			"tunnel_name":                tunnelName,
 			"tunnel_domain":              tunnelDomain,
@@ -1099,7 +1100,7 @@ func apiUpdateTunnelNodeSetting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	unlockWG := service.WGAcquireNodeLocks(req.UUID)
+	unlockWG := service.WGReserveNodeMutation(req.UUID)
 	defer unlockWG()
 	if err := service.WGNodeMutationAllowed(req.UUID); err != nil {
 		sendJSON(w, "error", "请先停用 WG 配对并等待清理完成，再修改节点 Tunnel 设置")
@@ -1142,8 +1143,14 @@ func apiUpdateTunnelNodeSetting(w http.ResponseWriter, r *http.Request) {
 		domain = previous
 	}
 	if req.TunnelEnabled != nil {
-		updates["tunnel_enabled"] = *req.TunnelEnabled
+		// Persist a retryable binding, but keep direct subscriptions until the
+		// authenticated command owner confirms that the Agent started the service.
+		updates["tunnel_enabled"] = node.TunnelEnabled && *req.TunnelEnabled
 		if *req.TunnelEnabled {
+			if service.TunnelActivationPending(node.UUID) {
+				sendJSON(w, "error", "Tunnel 正在启动，请等待执行结果")
+				return
+			}
 			supported := getSupportedTunnelProtocolsForNode(node)
 			if len(supported) == 0 {
 				sendJSON(w, "error", "该节点暂无可通过 Tunnel 加速的协议。")
@@ -1213,8 +1220,13 @@ func apiUpdateTunnelNodeSetting(w http.ResponseWriter, r *http.Request) {
 		sendJSON(w, "error", "更新失败")
 		return
 	}
+	// Invalidate an in-flight start as soon as the disable commits, even
+	// if reloading the binding below fails.
+	if req.TunnelEnabled != nil && !*req.TunnelEnabled {
+		service.CancelTunnelActivation(req.UUID)
+	}
 	if err := database.DB.Where("uuid = ?", req.UUID).First(&node).Error; err != nil {
-		sendJSON(w, "success", "设置已更新")
+		sendJSON(w, "error", "重新读取 Tunnel 设置失败")
 		return
 	}
 
@@ -1230,7 +1242,7 @@ func apiUpdateTunnelNodeSetting(w http.ResponseWriter, r *http.Request) {
 					sendJSON(w, "error", err.Error())
 					return
 				}
-				commandID, err := service.FireCommandToNode(node.InstallID, "tunnel-start", payload)
+				commandID, err := service.StartNodeTunnel(node, payload)
 				if err != nil {
 					sendJSON(w, "error", fmt.Sprintf("隧道启动命令下发失败: %v", err))
 					return
@@ -1248,7 +1260,8 @@ func apiUpdateTunnelNodeSetting(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			if *req.TunnelEnabled {
-				resp["message"] = "设置已更新（节点离线，未下发启动命令）"
+				sendJSON(w, "error", "已保留 Tunnel 绑定，节点离线，请上线后重试启动")
+				return
 			} else {
 				resp["message"] = "设置已更新（节点离线，未下发停止命令）"
 			}
@@ -1274,7 +1287,7 @@ func apiNodeControlTunnelStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	req.UUID = strings.TrimSpace(req.UUID)
-	unlockWG := service.WGAcquireNodeLocks(req.UUID)
+	unlockWG := service.WGReserveNodeMutation(req.UUID)
 	defer unlockWG()
 	if err := service.WGNodeMutationAllowed(req.UUID); err != nil {
 		sendJSON(w, "error", "请先停用 WG 配对并等待清理完成，再启动节点 Tunnel")
@@ -1296,6 +1309,10 @@ func apiNodeControlTunnelStart(w http.ResponseWriter, r *http.Request) {
 		sendJSON(w, "error", "节点不在线，无法执行命令")
 		return
 	}
+	if service.TunnelActivationPending(node.UUID) {
+		sendJSON(w, "error", "Tunnel 正在启动，请等待执行结果")
+		return
+	}
 	if !node.TunnelEnabled {
 		sendJSON(w, "error", "当前节点未启用 tunnel")
 		return
@@ -1307,7 +1324,7 @@ func apiNodeControlTunnelStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	commandID, err := service.FireCommandToNode(node.InstallID, "tunnel-start", payload)
+	commandID, err := service.StartNodeTunnel(node, payload)
 	if err != nil {
 		sendJSON(w, "error", fmt.Sprintf("命令下发失败: %v", err))
 		return
@@ -1334,6 +1351,10 @@ func apiNodeControlTunnelStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	req.UUID = strings.TrimSpace(req.UUID)
+	release := service.WGReserveNodeMutation(req.UUID)
+	defer release()
+	service.CancelTunnelActivation(req.UUID)
 	var node database.NodePool
 	if err := database.DB.Where("uuid = ?", strings.TrimSpace(req.UUID)).First(&node).Error; err != nil {
 		sendJSON(w, "error", "节点不存在")
@@ -1376,7 +1397,7 @@ func apiDeleteTunnelNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	unlockWG := service.WGAcquireNodeLocks(req.UUID)
+	unlockWG := service.WGReserveNodeMutation(req.UUID)
 	defer unlockWG()
 	if err := service.WGNodeMutationAllowed(req.UUID); err != nil {
 		sendJSON(w, "error", "请先停用 WG 配对并等待清理完成，再删除节点 Tunnel")
@@ -1798,6 +1819,7 @@ func cleanupNodeTunnelResources(node database.NodePool) (nodeTunnelCleanupResult
 			return result, err
 		}
 	}
+	service.CancelTunnelActivation(node.UUID)
 	if service.IsNodeOnline(node.InstallID) && (node.TunnelEnabled || strings.TrimSpace(node.TunnelID) != "" || strings.TrimSpace(node.TunnelDomain) != "") {
 		if commandID, err := service.FireCommandToNode(node.InstallID, "tunnel-stop", map[string]interface{}{}); err == nil {
 			result.StopCommandID = commandID
@@ -2027,7 +2049,7 @@ func apiDeleteNode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Reserve only this node while waiting for remote cleanup.
-	unlockWG := service.WGReserveNodeDeletion(req.UUID)
+	unlockWG := service.WGReserveNodeMutation(req.UUID)
 	defer unlockWG()
 	if err := service.WGNodeMutationAllowed(req.UUID); err != nil {
 		sendJSON(w, "error", "请先停用 WG 配对并等待清理完成，再删除节点")
@@ -2311,7 +2333,7 @@ func apiNodeControlPushConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	unlockWG := service.WGAcquireNodeLocks(req.UUID)
+	unlockWG := service.WGReserveNodeMutation(req.UUID)
 	defer unlockWG()
 	if err := service.WGNodeMutationAllowed(req.UUID); err != nil {
 		sendJSON(w, "error", "请先停用 WG 配对并等待清理完成，再推送普通协议")
@@ -2328,6 +2350,11 @@ func apiNodeControlPushConfig(w http.ResponseWriter, r *http.Request) {
 	// 检查节点是否在线
 	if !service.IsNodeOnline(node.InstallID) {
 		sendJSON(w, "error", "节点不在线，无法推送配置")
+		return
+	}
+
+	if service.TunnelActivationPending(node.UUID) {
+		sendJSON(w, "error", "Tunnel 正在启动，请等待启动完成后再推送配置")
 		return
 	}
 
@@ -2365,7 +2392,8 @@ func apiNodeControlPushConfig(w http.ResponseWriter, r *http.Request) {
 		if tunnelPayload, e := buildNodeTunnelCommandPayloadWithOverrides(node, req.Protocols, mergedPorts); e == nil {
 			payload["tunnel"] = tunnelPayload
 		} else {
-			logger.Log.Warn("推送配置时跳过 Tunnel 刷新", "uuid", req.UUID, "error", e)
+			sendJSON(w, "error", fmt.Sprintf("无法同步 Tunnel 配置，已取消推送: %v", e))
+			return
 		}
 	}
 

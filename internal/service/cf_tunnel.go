@@ -65,13 +65,14 @@ func cfTunnelCredentialsPath(tunnelID string) string {
 // ===================== 进程管理 =====================
 
 var (
-	cfProcessMu   sync.Mutex
-	cfProcess     *os.Process
-	cfProcessDone chan struct{}
-	cfStartedAt   time.Time
-	cfProcessPID  int
-	cfRunning     bool
-	cfStopRequest bool // 标记是否为用户主动停止
+	cfProcessMu    sync.Mutex
+	cfProcess      *os.Process
+	cfProcessDone  chan struct{}
+	cfStartedAt    time.Time
+	cfProcessPID   int
+	cfRunning      bool
+	cfStopRequest  bool // 标记是否为用户主动停止
+	cfShuttingDown bool // protected by cfProcessMu
 )
 
 // CFTunnelStatus Tunnel 运行状态信息
@@ -1281,6 +1282,9 @@ func StartCFTunnel() error {
 	cfProcessMu.Lock()
 	defer cfProcessMu.Unlock()
 
+	if cfShuttingDown {
+		return fmt.Errorf("面板正在退出")
+	}
 	if cfRunning {
 		return fmt.Errorf("Tunnel 已在运行中 (PID: %d)", cfProcessPID)
 	}
@@ -1448,6 +1452,14 @@ func StartCFTunnel() error {
 	setCFConfig("sys_force_http", "true")
 
 	return nil
+}
+
+// ShutdownCFTunnel fences delayed auto-start and ongoing setup before exit.
+func ShutdownCFTunnel() {
+	cfProcessMu.Lock()
+	defer cfProcessMu.Unlock()
+	cfShuttingDown = true
+	stopCFTunnelLocked()
 }
 
 // StopCFTunnel 停止 cloudflared 子进程

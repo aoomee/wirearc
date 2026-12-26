@@ -846,24 +846,41 @@ func (m *Manager) StartAndVerify(ctx context.Context, healthCheckDuration time.D
 		return err
 	}
 
-	// 等待一段时间，检测 sing-box 是否快速退出（如端口冲突、配置错误等）
-	time.Sleep(healthCheckDuration)
-
+	// Verify the original child. A crash watcher can otherwise replace a
+	// failing process just before the timer fires and make it look healthy.
 	m.mu.RLock()
-	running := m.running
-	lastErr := m.lastError
+	done := m.processDone
 	m.mu.RUnlock()
-
-	if !running {
+	timer := time.NewTimer(healthCheckDuration)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
 		_ = m.Stop()
-		errMsg := "sing-box 启动后立即退出"
-		if lastErr != "" {
-			errMsg = fmt.Sprintf("sing-box 启动后立即退出: %s", lastErr)
+		return ctx.Err()
+	case <-done:
+	case <-timer.C:
+		m.mu.RLock()
+		healthy := m.running && m.processDone == done
+		m.mu.RUnlock()
+		select {
+		case <-done:
+		default:
+			if healthy {
+				return nil
+			}
 		}
-		return errors.New(errMsg)
 	}
-
-	return nil
+	m.mu.Lock()
+	lastErr := m.lastError
+	if m.processDone == done {
+		_ = m.stopProcess()
+	}
+	m.mu.Unlock()
+	errMsg := "sing-box 启动后立即退出"
+	if lastErr != "" {
+		errMsg = fmt.Sprintf("sing-box 启动后立即退出: %s", lastErr)
+	}
+	return errors.New(errMsg)
 }
 
 // FormatPortConflictsMessage 将端口冲突列表格式化为人类可读的消息

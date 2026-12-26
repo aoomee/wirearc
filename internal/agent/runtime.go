@@ -39,6 +39,7 @@ type Runtime struct {
 	logDedup  *LogDedup
 	cancel    context.CancelFunc
 	bootID    string
+	lookupIPs func(context.Context) (string, string)
 
 	// 🆕 sing-box 管理模块
 	singboxMgr     *singbox.Manager
@@ -58,13 +59,15 @@ type Runtime struct {
 
 // NewRuntime 创建运行时实例
 func NewRuntime(cfg *Config, updater *Updater) *Runtime {
-	return &Runtime{
+	rt := &Runtime{
 		cfg:       cfg,
 		collector: NewCollector(cfg.Interface),
 		reporter:  NewReporter(cfg),
 		updater:   updater,
 		logDedup:  NewLogDedup(),
 	}
+	rt.reporter.onConnect = rt.reportNodeOnline
+	return rt
 }
 
 // Run 启动 Agent 主循环（阻塞直到收到退出信号）
@@ -147,9 +150,6 @@ func (rt *Runtime) Run() error {
 	if rt.updater != nil {
 		rt.updater.MarkHealthy()
 	}
-
-	// 🆕 WS 连接成功后，上报节点上线信息
-	rt.reportNodeOnline(ctx)
 
 	// 启动自动更新检查循环（后台 goroutine）
 	if rt.updater != nil {
@@ -683,19 +683,24 @@ func (rt *Runtime) ensureTrojanTLSPassword(pc *singbox.ProtocolConfig) {
 	}
 }
 
+func (rt *Runtime) discoverIPs(ctx context.Context) (string, string) {
+	if rt.lookupIPs != nil {
+		return rt.lookupIPs(ctx)
+	}
+	return api.PublicIPs(ctx)
+}
+
 // reportNodeOnline 🆕 通过 WS 上报节点上线信息
 func (rt *Runtime) reportNodeOnline(ctx context.Context) {
-	if rt.singboxMgr == nil {
+	publicIPv4, publicIPv6 := rt.discoverIPs(ctx)
+	// The connection may receive a push during IP discovery. Generate the
+	// report from the latest committed configuration, in command order.
+	rt.commandMu.Lock()
+	defer rt.commandMu.Unlock()
+	if ctx.Err() != nil || rt.singboxMgr == nil {
 		return
 	}
-
-	cfgMgr := rt.singboxMgr.GetConfigManager()
-	pc := cfgMgr.Protocols
-
-	// 获取公网 IPv4 和 IPv6
-	publicIPv4 := api.GetPublicIP()
-	publicIPv6 := api.GetPublicIPv6()
-
+	pc := rt.singboxMgr.GetConfigManager().Protocols
 	// 获取 hostname
 	hostname, _ := os.Hostname()
 
@@ -753,8 +758,7 @@ func (rt *Runtime) reportLinksUpdate(ctx context.Context, action string, protoco
 	pc := cfgMgr.Protocols
 
 	// 获取公网 IPv4 和 IPv6
-	publicIPv4 := api.GetPublicIP()
-	publicIPv6 := api.GetPublicIPv6()
+	publicIPv4, publicIPv6 := rt.discoverIPs(ctx)
 	hostname, _ := os.Hostname()
 	suffix := pc.HostSuffix
 	if suffix == "" {
@@ -1043,10 +1047,7 @@ func (rt *Runtime) executePushConfig(cmd ServerCommand, reply func(CommandResult
 		SNI       map[string]string `json:"sni"` // 🆕 面板自定义 SNI 配置
 		Tunnel    *tunnelCmdPayload `json:"tunnel,omitempty"`
 	}
-	if len(cmd.Payload) > 0 {
-		json.Unmarshal(cmd.Payload, &payload)
-	}
-	if len(payload.Protocols) == 0 {
+	if json.Unmarshal(cmd.Payload, &payload) != nil || len(payload.Protocols) == 0 {
 		reply(CommandResult{Type: "result", Status: "error", Message: "未收到协议列表，无法应用配置"})
 		return
 	}
@@ -1054,13 +1055,13 @@ func (rt *Runtime) executePushConfig(cmd ServerCommand, reply func(CommandResult
 	// 确保 sing-box 管理器已初始化（Agent 负责管理 sing-box 完整生命周期）
 	rt.ensureSingboxManager()
 
-	// 🔑 第一时间强制杀死 sing-box，释放所有端口
-	// 用户执行了协议变更操作，必须先停止 sing-box 再进行任何判断，
-	// 否则旧 sing-box 占用的端口会导致端口冲突误报
-	reply(CommandResult{Type: "progress", Stage: "强制停止 sing-box，释放端口..."})
-	rt.singboxMgr.ForceKill()
-
-	cfgMgr := rt.singboxMgr.GetConfigManager()
+	for _, proto := range payload.Protocols {
+		if !singbox.ValidateProtocolName(proto) {
+			reply(CommandResult{Type: "result", Status: "error", Message: "未知协议: " + proto})
+			return
+		}
+	}
+	cfgMgr := rt.singboxMgr.GetConfigManager().ProtocolCandidate()
 	baseCtx := rt.commandCtx
 	if baseCtx == nil {
 		baseCtx = context.Background()
@@ -1177,23 +1178,17 @@ func (rt *Runtime) executePushConfig(cmd ServerCommand, reply func(CommandResult
 	for _, proto := range payload.Protocols {
 		port := payload.Ports[proto]
 		if err := rt.generateProtocolCredentials(cfgMgr.Protocols, proto, port); err != nil {
-			log.Printf("[Agent] push-config: 生成协议 %s 凭据失败: %v", proto, err)
+			reply(CommandResult{Type: "result", Status: "error", Message: fmt.Sprintf("生成协议 %s 凭据失败: %v", proto, err)})
+			return
 		}
-	}
-
-	// 3. 保存协议缓存
-	reply(CommandResult{Type: "progress", Stage: "保存协议配置缓存..."})
-	if err := cfgMgr.SaveToCache(); err != nil {
-		log.Printf("[Agent] push-config: 保存协议缓存失败: %v", err)
-		reply(CommandResult{Type: "result", Status: "error", Message: fmt.Sprintf("保存协议缓存失败: %v", err)})
-		return
 	}
 
 	// 4. 确保自签证书存在（部分协议需要）
 	if cfgMgr.Protocols.NeedSelfSignedCert() {
 		reply(CommandResult{Type: "progress", Stage: "检查自签证书..."})
 		if err := cfgMgr.EnsureCerts("wirearc-agent"); err != nil {
-			log.Printf("[Agent] push-config: 证书生成失败: %v", err)
+			reply(CommandResult{Type: "result", Status: "error", Message: err.Error()})
+			return
 		}
 	}
 
@@ -1207,56 +1202,17 @@ func (rt *Runtime) executePushConfig(cmd ServerCommand, reply func(CommandResult
 		}
 	}
 
-	// 6. sing-box 已在入口处被 ForceKill，无需再次停止
-
-	// 6.5 端口冲突预检测：sing-box 已停止，直接检测端口占用（无需排除端口）
-	reply(CommandResult{Type: "progress", Stage: "检查端口冲突..."})
-	portConflicts := singbox.CheckPortConflicts(cfgMgr.Protocols, nil)
-	if len(portConflicts) > 0 {
-		conflictMsg := singbox.FormatPortConflictsMessage(portConflicts)
-		log.Printf("[Agent] push-config: 检测到端口冲突:\n%s", conflictMsg)
-		// 逐条回传端口冲突详情，让前端日志面板能逐行显示
-		for _, c := range portConflicts {
-			reply(CommandResult{Type: "progress", Stage: fmt.Sprintf("⚠️ 端口冲突: %s", c.Reason)})
-		}
-		// 端口冲突是致命错误，不继续启动 sing-box（否则 sing-box 必定启动失败）
-		// 注意：此时 sing-box 已停止，如果有旧配置缓存，下次 Agent 重启时会自动恢复
-		reply(CommandResult{Type: "progress", Stage: "提示: sing-box 已停止，请修改端口后重新推送配置以恢复服务"})
-		reply(CommandResult{Type: "result", Status: "error", Message: fmt.Sprintf("配置推送失败: 检测到 %d 个端口冲突，请修改端口后重试", len(portConflicts))})
+	reply(CommandResult{Type: "progress", Stage: "检查端口和配置，验证新服务..."})
+	if err := rt.singboxMgr.ApplyProtocols(baseCtx, cfgMgr, 3*time.Second, func() error {
+		return rt.refreshTunnelAfterCoreChange(payload.Tunnel, reply)
+	}); err != nil {
+		reply(CommandResult{Type: "result", Status: "error", Message: "配置推送失败: " + err.Error()})
 		return
 	}
-	reply(CommandResult{Type: "progress", Stage: "端口检查通过，无冲突"})
-
-	// 7. 重新生成 sing-box 配置
-	reply(CommandResult{Type: "progress", Stage: "生成 sing-box 配置..."})
-	if err := cfgMgr.GenerateAndSave(); err != nil {
-		reply(CommandResult{Type: "result", Status: "error", Message: fmt.Sprintf("生成配置失败: %v", err)})
-		return
-	}
-
-	// 8. 启动 sing-box 并验证健康状态（等待 3 秒确认进程存活）
-	// 必须使用常驻生命周期 baseCtx 而非带 defer cancel() 的命令超时 ctx，否则函数返回时子进程会被立即 SIGKILL。
-	reply(CommandResult{Type: "progress", Stage: "启动 sing-box..."})
-	if err := rt.singboxMgr.StartAndVerify(baseCtx, 3*time.Second); err != nil {
-		log.Printf("[Agent] push-config: sing-box 启动验证失败: %v", err)
-		reply(CommandResult{Type: "progress", Stage: fmt.Sprintf("❌ sing-box 启动失败: %v", err)})
-		reply(CommandResult{Type: "progress", Stage: "提示: 请检查端口是否被其他进程占用，或查看 Agent 日志获取详细错误"})
-		reply(CommandResult{Type: "result", Status: "error", Message: fmt.Sprintf("sing-box 启动失败: %v", err)})
-		return
-	}
-	reply(CommandResult{Type: "progress", Stage: "sing-box 启动成功，进程运行正常"})
-
+	rt.cfg.Protocols = cfgMgr.Protocols
 	// 9. 上报链接更新
 	reply(CommandResult{Type: "progress", Stage: "上报链接更新..."})
 	rt.reportLinksUpdate(ctx, "push-config", payload.Protocols)
-
-	// 10. 如果有 Tunnel 配置，刷新 Tunnel
-	if err := rt.refreshTunnelAfterCoreChange(payload.Tunnel, reply); err != nil {
-		reply(CommandResult{Type: "result", Status: "error", Message: err.Error()})
-		return
-	}
-
-	log.Printf("[Agent] push-config: 配置推送完成，启用协议: %v", payload.Protocols)
 	reply(CommandResult{Type: "result", Status: "ok", Message: fmt.Sprintf("配置推送完成，已启用 %d 个协议", len(payload.Protocols))})
 }
 
@@ -1288,8 +1244,7 @@ func (rt *Runtime) executeResetLinks(cmd ServerCommand, reply func(CommandResult
 	cfgMgr := rt.singboxMgr.GetConfigManager()
 
 	// 创建重置处理器（链接上报已迁移至 WS 通道，由下方 reportLinksUpdate 负责）
-	publicIP := api.GetPublicIP()
-	resetHandler := api.NewResetHandler(cfgMgr, rt.singboxMgr, publicIP)
+	resetHandler := api.NewResetHandler(cfgMgr, rt.singboxMgr, "")
 
 	// 执行批量重置：sing-box 子进程必须绑定常驻 baseCtx，避免命令返回时 defer cancel() 强杀 sing-box。
 	baseCtx := rt.commandCtx
@@ -1331,10 +1286,6 @@ func (rt *Runtime) executeReinstallSingbox(cmd ServerCommand, reply func(Command
 	// 确保 sing-box 管理器已初始化（Agent 负责管理 sing-box 完整生命周期）
 	rt.ensureSingboxManager()
 
-	// 第一时间强制杀死 sing-box，释放所有端口
-	reply(CommandResult{Type: "progress", Stage: "强制停止 sing-box，释放端口..."})
-	rt.singboxMgr.ForceKill()
-
 	reply(CommandResult{Type: "progress", Stage: "使用内置管理器重新安装..."})
 
 	baseCtx := rt.commandCtx
@@ -1352,50 +1303,29 @@ func (rt *Runtime) executeReinstallSingbox(cmd ServerCommand, reply func(Command
 		return
 	}
 
-	// 2. 确保证书
-	reply(CommandResult{Type: "progress", Stage: "检查证书..."})
-	cfgMgr := rt.singboxMgr.GetConfigManager()
-	cfgMgr.EnsureCerts("wirearc-agent")
-
-	// 3. 更新协议配置
+	cfgMgr := rt.singboxMgr.GetConfigManager().ProtocolCandidate()
 	for _, proto := range payload.Protocols {
+		if !singbox.ValidateProtocolName(proto) {
+			reply(CommandResult{Type: "result", Status: "error", Message: "未知协议: " + proto})
+			return
+		}
 		cfgMgr.Protocols.SetEnabled(proto, true)
 	}
-	cfgMgr.SaveToCache()
-
-	// 4. 端口冲突预检测
-	reply(CommandResult{Type: "progress", Stage: "检查端口冲突..."})
-	portConflicts := singbox.CheckPortConflicts(cfgMgr.Protocols, nil)
-	if len(portConflicts) > 0 {
-		for _, c := range portConflicts {
-			reply(CommandResult{Type: "progress", Stage: fmt.Sprintf("⚠️ 端口冲突: %s", c.Reason)})
+	if cfgMgr.Protocols.NeedSelfSignedCert() {
+		if err := cfgMgr.EnsureCerts("wirearc-agent"); err != nil {
+			reply(CommandResult{Type: "result", Status: "error", Message: err.Error()})
+			return
 		}
-		reply(CommandResult{Type: "result", Status: "error", Message: fmt.Sprintf("重新安装失败: 检测到 %d 个端口冲突，请修改端口后重试", len(portConflicts))})
+	}
+	if err := rt.singboxMgr.ApplyProtocols(baseCtx, cfgMgr, 3*time.Second, func() error {
+		return rt.refreshTunnelAfterCoreChange(payload.Tunnel, reply)
+	}); err != nil {
+		reply(CommandResult{Type: "result", Status: "error", Message: "重新安装失败: " + err.Error()})
 		return
 	}
-
-	// 5. 生成配置并启动
-	reply(CommandResult{Type: "progress", Stage: "生成 sing-box 配置..."})
-	if err := cfgMgr.GenerateAndSave(); err != nil {
-		reply(CommandResult{Type: "result", Status: "error", Message: fmt.Sprintf("生成配置失败: %v", err)})
-		return
-	}
-	reply(CommandResult{Type: "progress", Stage: "启动 sing-box..."})
-	if err := rt.singboxMgr.StartAndVerify(baseCtx, 3*time.Second); err != nil {
-		log.Printf("[Agent] reinstall: sing-box 启动验证失败: %v", err)
-		reply(CommandResult{Type: "progress", Stage: fmt.Sprintf("❌ sing-box 启动失败: %v", err)})
-		reply(CommandResult{Type: "result", Status: "error", Message: fmt.Sprintf("sing-box 启动失败: %v", err)})
-		return
-	}
-	reply(CommandResult{Type: "progress", Stage: "sing-box 启动成功，进程运行正常"})
-
+	rt.cfg.Protocols = cfgMgr.Protocols
 	// 6. 上报链接更新
 	rt.reportLinksUpdate(ctx, "reinstall", payload.Protocols)
-
-	if err := rt.refreshTunnelAfterCoreChange(payload.Tunnel, reply); err != nil {
-		reply(CommandResult{Type: "result", Status: "error", Message: err.Error()})
-		return
-	}
 	reply(CommandResult{Type: "result", Status: "ok", Message: "重新安装完成"})
 }
 
@@ -1859,8 +1789,11 @@ fi`
 }
 
 func (rt *Runtime) refreshTunnelAfterCoreChange(payload *tunnelCmdPayload, reply func(CommandResult)) error {
-	if payload == nil || strings.TrimSpace(payload.TunnelToken) == "" || len(payload.Routes) == 0 {
+	if payload == nil {
 		return nil
+	}
+	if strings.TrimSpace(payload.TunnelToken) == "" || len(payload.Routes) == 0 {
+		return fmt.Errorf("Tunnel 配置不完整")
 	}
 
 	log.Printf("[Agent] tunnel-refresh: 刷新 Tunnel 配置")
@@ -1871,11 +1804,6 @@ func (rt *Runtime) refreshTunnelAfterCoreChange(payload *tunnelCmdPayload, reply
 	if err := rt.runStreamingScript(installCmd, "安装 cloudflared", reply); err != nil {
 		log.Printf("[Agent] tunnel-refresh: cloudflared 安装失败: %v", err)
 		return fmt.Errorf("cloudflared 安装失败: %w", err)
-	}
-
-	if err := rt.applyTunnelConfig(*payload, reply); err != nil {
-		log.Printf("[Agent] tunnel-refresh: 配置写入失败: %v", err)
-		return fmt.Errorf("刷新 Tunnel 配置失败: %w", err)
 	}
 
 	restartCmd := `echo "[tunnel] refreshing service..."
@@ -1905,11 +1833,20 @@ elif command -v systemctl >/dev/null 2>&1; then
 	   exit 1
 	 fi
 else
-	 echo "[tunnel] 未检测到 systemctl 或 rc-service，已跳过 tunnel 服务重启"
+	 echo "[tunnel] 未检测到 systemctl 或 rc-service，无法刷新 Tunnel"
+     exit 1
 fi`
-	if err := rt.runStreamingScript(restartCmd, "刷新 tunnel", reply); err != nil {
-		log.Printf("[Agent] tunnel-refresh: 服务刷新失败: %v", err)
-		return fmt.Errorf("刷新 Tunnel 服务失败: %w", err)
+	unit := "/etc/systemd/system/wirearc-tunnel.service"
+	if detectInitSystem() == "openrc" {
+		unit = "/etc/init.d/wirearc-tunnel"
+	}
+	paths := []string{"/etc/wirearc-tunnel/config.yml", "/etc/wirearc-tunnel/credentials.json", unit, "/etc/wirearc-tunnel/tunnel.env"}
+	if err := replaceTunnelFiles(paths, func() error {
+		return rt.applyTunnelConfig(*payload, reply)
+	}, func() error {
+		return rt.runStreamingScript(restartCmd, "刷新 tunnel", reply)
+	}); err != nil {
+		return fmt.Errorf("刷新 Tunnel 失败: %w", err)
 	}
 	log.Printf("[Agent] tunnel-refresh: 完成")
 	return nil

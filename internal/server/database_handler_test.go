@@ -40,8 +40,8 @@ func TestDBRestartConfirmationAndResponse(t *testing.T) {
 
 // Exercise exec only inside a disposable test subprocess with its own data directory.
 func TestDBRestartInChildProcess(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("Linux panel restart")
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("requires Linux or macOS panel restart")
 	}
 	if os.Getenv("WIREARC_RESTART_TEST_CHILD") != "1" {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

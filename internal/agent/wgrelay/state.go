@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -216,28 +217,41 @@ func (m *Manager) load() error {
 		if !pairPattern.MatchString(id) {
 			return stateError("filename validation")
 		}
-		b, err := secureRead(m.statePath(id))
+		r, err := m.loadRecord(id)
 		if err != nil {
-			return stateError("read")
-		}
-		var r record
-		if json.Unmarshal(b, &r) != nil || r.Config.PairID != id || r.Interface != interfaceName(id) {
-			return stateError("validation")
-		}
-		if r.Phase != "removed" && r.Phase != "removing" {
-			if validateConfig(r.Config, r.Phase == "configured" || r.Phase == "verified" || r.Phase == "active" || r.Phase == "configuring") != nil {
-				return stateError("configuration validation")
+			// Preserve the original file and refuse every mutation of this ID.
+			if m.invalid == nil {
+				m.invalid = make(map[string]error)
 			}
+			m.invalid[id] = err
+			log.Printf("[WG] 隔离无法加载的线路 %s: %v", id, err)
+			continue
 		}
-		switch r.Phase {
-		case "preparing", "prepared", "configuring", "configured", "verifying", "verified", "activating", "active", "removing", "removed", "failed":
-		default:
-			return stateError("phase validation")
-		}
-		if !tokenPattern.MatchString(r.Token) {
-			return stateError("ownership validation")
-		}
-		m.records[id] = &r
+		m.records[id] = r
 	}
 	return nil
+}
+func (m *Manager) loadRecord(id string) (*record, error) {
+	b, err := secureRead(m.statePath(id))
+	if err != nil {
+		return nil, stateError("read")
+	}
+	var r record
+	if json.Unmarshal(b, &r) != nil || r.Config.PairID != id || r.Interface != interfaceName(id) {
+		return nil, stateError("validation")
+	}
+	if r.Phase != "removed" && r.Phase != "removing" {
+		if validateConfig(r.Config, r.Phase == "configured" || r.Phase == "verified" || r.Phase == "active" || r.Phase == "configuring") != nil {
+			return nil, stateError("configuration validation")
+		}
+	}
+	switch r.Phase {
+	case "preparing", "prepared", "configuring", "configured", "verifying", "verified", "activating", "active", "removing", "removed", "failed":
+	default:
+		return nil, stateError("phase validation")
+	}
+	if !tokenPattern.MatchString(r.Token) {
+		return nil, stateError("ownership validation")
+	}
+	return &r, nil
 }

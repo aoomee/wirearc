@@ -738,33 +738,21 @@ func PortForwardNodeInUse(nodeUUID string) bool {
 // TriggerPortForwardQuotaStop immediately withdraws subscriptions and stops entry
 // forwarding for routes touching a quota-exceeded node without mutating landing VLESS links.
 func TriggerPortForwardQuotaStop(nodeUUID string) bool {
-	_, _, reserved := stopQuotaForwards(nodeUUID)
+	_, reserved := stopQuotaForwards(nodeUUID)
 	return reserved
 }
 
-// Use one snapshot for both the shared-credential decision and the stops.
-// A failed lookup is not evidence that it is safe to reset direct credentials.
-// protectedProtocols contains only the protocols on nodeUUID actively forwarded as a landing peer;
-// direct protocols (including all protocols on an entry node) are never shielded from quota reset.
-func stopQuotaForwards(nodeUUID string) (protectedProtocols map[string]bool, matched, reserved bool) {
+func stopQuotaForwards(nodeUUID string) (matched, reserved bool) {
 	nodeUUID = strings.TrimSpace(nodeUUID)
 	if nodeUUID == "" || database.DB == nil {
-		return nil, false, false
+		return false, false
 	}
 	var rows []database.PortForward
 	if err := database.DB.Where("(entry_uuid = ? OR peer_uuid = ?) AND enabled = ? AND removing = ?", nodeUUID, nodeUUID, true, false).Find(&rows).Error; err != nil {
-		return nil, false, false
+		return false, false
 	}
 	reserved = true
 	for _, r := range rows {
-		if r.PeerUUID == nodeUUID {
-			if proto := strings.TrimSpace(r.Protocol); proto != "" {
-				if protectedProtocols == nil {
-					protectedProtocols = make(map[string]bool)
-				}
-				protectedProtocols[proto] = true
-			}
-		}
 		if v, ok := forwardHealth.Load(r.ID); ok {
 			obs := v.(forwardObservation)
 			if obs.quotaStop != nil && obs.activeRev == forwardRevision(r) {
@@ -776,7 +764,7 @@ func stopQuotaForwards(nodeUUID string) (protectedProtocols map[string]bool, mat
 			reserved = false
 		}
 	}
-	return protectedProtocols, len(rows) > 0, reserved
+	return len(rows) > 0, reserved
 }
 
 // A stop may be triggered by the websocket reader itself, so never wait for
