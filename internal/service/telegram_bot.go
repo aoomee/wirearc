@@ -514,6 +514,18 @@ func loadTGBotSocks5Config() (tgBotSocks5Config, error) {
 	return cfg, nil
 }
 
+// The Telegram library logs transport errors during polling. net/http
+// includes the bot credential in the request URL, so never return that URL.
+type telegramClient struct{ client *http.Client }
+
+func (c telegramClient) Do(req *http.Request) (*http.Response, error) {
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("Telegram 请求失败 (%T)", err)
+	}
+	return resp, nil
+}
+
 func newTelegramBotAPI(token string) (*tgbotapi.BotAPI, error) {
 	proxyCfg, err := loadTGBotSocks5Config()
 	if err != nil {
@@ -521,7 +533,7 @@ func newTelegramBotAPI(token string) (*tgbotapi.BotAPI, error) {
 	}
 
 	if !proxyCfg.Enabled {
-		return tgbotapi.NewBotAPI(token)
+		return tgbotapi.NewBotAPIWithClient(token, tgbotapi.APIEndpoint, telegramClient{&http.Client{Timeout: 70 * time.Second}})
 	}
 
 	addr := strings.TrimSpace(proxyCfg.Addr)
@@ -533,7 +545,7 @@ func newTelegramBotAPI(token string) (*tgbotapi.BotAPI, error) {
 	if strings.Contains(addr, "://") {
 		u, parseErr := url.Parse(addr)
 		if parseErr != nil {
-			return nil, fmt.Errorf("解析 tg_bot_socks5_addr 失败: %w", parseErr)
+			return nil, fmt.Errorf("解析 tg_bot_socks5_addr 失败")
 		}
 		if u.Scheme != "socks5" && u.Scheme != "socks5h" {
 			return nil, fmt.Errorf("tg_bot_socks5_addr 协议必须是 socks5 或 socks5h")
@@ -589,7 +601,7 @@ func newTelegramBotAPI(token string) (*tgbotapi.BotAPI, error) {
 		Transport: transport,
 		Timeout:   70 * time.Second,
 	}
-	return tgbotapi.NewBotAPIWithClient(token, tgbotapi.APIEndpoint, client)
+	return tgbotapi.NewBotAPIWithClient(token, tgbotapi.APIEndpoint, telegramClient{client})
 }
 
 func sendNodeStatusNotification(nodeName string, online bool, eventTime time.Time) bool {
@@ -1160,18 +1172,27 @@ func isUserAllowed(userID int64, whitelistStr string) bool {
 }
 
 // 获取基础面板域名和鉴权 Token
-func getBaseURLAndToken() (string, string) {
-	var panelURLConfig database.SysConfig
-	var subTokenConfig database.SysConfig
-
-	database.DB.Where("key = ?", "panel_url").First(&panelURLConfig)
-	database.DB.Where("key = ?", "sub_token").First(&subTokenConfig)
-
-	panelURL := strings.TrimRight(strings.TrimSpace(panelURLConfig.Value), "/")
-	if panelURL == "" {
-		panelURL = "https://yourdomain.com" // 默认占位
+func telegramSubscriptionURL(format string) (string, error) {
+	var configs []database.SysConfig
+	if err := database.DB.Where("key IN ?", []string{"panel_url", "sub_token"}).Find(&configs).Error; err != nil {
+		return "", fmt.Errorf("读取订阅设置失败")
 	}
-	return panelURL, strings.TrimSpace(subTokenConfig.Value)
+	var base, token string
+	for _, cfg := range configs {
+		switch cfg.Key {
+		case "panel_url":
+			base = strings.TrimSpace(cfg.Value)
+		case "sub_token":
+			token = cfg.Value
+		}
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") || token == "" {
+		return "", fmt.Errorf("请先在系统设置中配置有效的面板地址和订阅令牌")
+	}
+	u.Path = strings.TrimRight(u.Path, "/") + "/sub/" + format
+	u.RawQuery = url.Values{"token": {token}}.Encode()
+	return u.String(), nil
 }
 
 // 处理普通消息
@@ -1284,29 +1305,19 @@ func handleCallbackQuery(bot *tgbotapi.BotAPI, callbackQuery *tgbotapi.CallbackQ
 			editMsg.ReplyMarkup = &keyboard
 			bot.Send(editMsg)
 
-		case "get_sub_clash":
-			panelURL, token := getBaseURLAndToken()
-			subURL := fmt.Sprintf("%s/sub/clash?token=%s", panelURL, token)
-			replyText := fmt.Sprintf("✅ **您的 Clash (Mihomo) 订阅链接：**\n\n`%s`", subURL)
-
-			msg := tgbotapi.NewMessage(chatID, replyText)
-			msg.ParseMode = "Markdown"
-			sentMsg, err := bot.Send(msg)
-			if err == nil {
-				go func(chatID int64, messageID int) {
-					time.Sleep(10 * time.Second)
-					deleteMsg := tgbotapi.NewDeleteMessage(chatID, messageID)
-					bot.Request(deleteMsg)
-				}(chatID, sentMsg.MessageID)
+		case "get_sub_clash", "get_sub_v2ray":
+			format, title := "clash", "Clash (Mihomo)"
+			if data == "get_sub_v2ray" {
+				format, title = "v2ray", "V2ray"
 			}
-
-		case "get_sub_v2ray":
-			panelURL, token := getBaseURLAndToken()
-			subURL := fmt.Sprintf("%s/sub/v2ray?token=%s", panelURL, token)
-			replyText := fmt.Sprintf("✅ **您的 V2ray 订阅链接：**\n\n`%s`", subURL)
-
-			msg := tgbotapi.NewMessage(chatID, replyText)
+			subURL, err := telegramSubscriptionURL(format)
+			if err != nil {
+				bot.Send(tgbotapi.NewMessage(chatID, err.Error()))
+				return
+			}
+			msg := tgbotapi.NewMessage(chatID, fmt.Sprintf("✅ 您的 %s 订阅链接\n\n`%s`", title, subURL))
 			msg.ParseMode = "Markdown"
+			msg.DisableWebPagePreview = true
 			sentMsg, err := bot.Send(msg)
 			if err == nil {
 				go func(chatID int64, messageID int) {
@@ -1367,9 +1378,9 @@ func handleCallbackQuery(bot *tgbotapi.BotAPI, callbackQuery *tgbotapi.CallbackQ
 			rand.Read(secureBytes)
 			newToken := hex.EncodeToString(secureBytes)
 
-			err := database.DB.Model(&database.SysConfig{}).Where("key = ?", "sub_token").Update("value", newToken).Error
-			if err != nil {
-				logger.Log.Error("TG Bot 重置 Sub Token 失败", "error", err)
+			result := database.DB.Model(&database.SysConfig{}).Where("key = ?", "sub_token").Update("value", newToken)
+			if result.Error != nil || result.RowsAffected != 1 {
+				logger.Log.Error("TG Bot 重置 Sub Token 失败")
 				msg := tgbotapi.NewMessage(chatID, "❌ 重置订阅 Token 失败，请检查系统日志。")
 				bot.Send(msg)
 				return

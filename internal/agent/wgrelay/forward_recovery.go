@@ -57,6 +57,10 @@ func RecoverForward(ctx context.Context, m *Manager, dir, action string, raw jso
 	}
 	switch action {
 	case "inspect":
+		// Unknown ownership cannot establish the absence of a route.
+		if len(m.invalid) > 0 {
+			return nil, stateError("incomplete inventory")
+		}
 		matches := []ForwardRecord{}
 		for _, r := range m.records {
 			if r.Config.EntryPort != query.EntryPort || r.Config.Role != query.Role {

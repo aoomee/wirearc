@@ -34,6 +34,7 @@ func TestExecutePushConfigAndResetLinksKeepSingboxAlive(t *testing.T) {
 
 	rt := &Runtime{
 		cfg:        &Config{InstallID: "test-keepalive"},
+		lookupIPs:  func(context.Context) (string, string) { return "198.51.100.5", "" },
 		reporter:   NewReporter(&Config{InstallID: "test-keepalive"}),
 		singboxMgr: mgr,
 		commandCtx: context.Background(),

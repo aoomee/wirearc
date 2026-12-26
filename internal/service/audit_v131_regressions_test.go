@@ -129,14 +129,14 @@ func TestMixedDirectAndForwardNodeQuotaResetsDirectCredentials(t *testing.T) {
 		t.Fatal("timed out waiting for reset-links on mixed direct+forward entry node")
 	}
 
-	// Landing exceeds quota: must protect forwarded protocol "reality" AND still reset direct protocol "hy2".
+	// Landing exceeds quota: all its routes are suspended. Both direct and shared credentials must rotate.
 	if !CheckAndHandleNodeTrafficThresholdRealtime(landing.InstallID, 90, 0) {
 		t.Fatal("landing threshold not detected")
 	}
 	select {
 	case protos := <-landingCmdCh:
-		if strings.Join(protos, ",") != "hy2" {
-			t.Fatalf("expected landing reset-links ONLY for [hy2] (protecting reality), got %v", protos)
+		if strings.Join(protos, ",") != "hy2,reality" {
+			t.Fatalf("expected landing reset-links for [hy2,reality], got %v", protos)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for reset-links on mixed direct+forward landing node")
@@ -235,6 +235,21 @@ func TestTrafficReconnectDeltaOver100GiBAndPanelRestartPersistence(t *testing.T)
 	if !persisted.TrafficThresholdReached {
 		t.Fatal("expected quota threshold triggered after 120 GiB reconnect delta")
 	}
+	// Crash after the threshold write but before the next periodic flush.
+	if persisted.TrafficCounterTX != 217*GiB || persisted.TrafficCounterRX != 2*GiB || persisted.TrafficCounterBootID != "boot-A" {
+		t.Fatal("threshold write left a stale baseline")
+	}
+	h1.mu.Lock()
+	delete(h1.nodes, node.InstallID)
+	h1.mu.Unlock()
+	DeleteNodeTrafficThresholdConfig(node.InstallID)
+	sendLive(h1, "boot-A", 2*GiB, 217*GiB)
+	h1.mu.RLock()
+	defer h1.mu.RUnlock()
+	if st := h1.nodes[node.InstallID]; st.TotalTXBytes != finalTX || st.TotalRXBytes != finalRX {
+		t.Fatal("unchanged counters billed again after restart")
+	}
+
 }
 
 func TestSingboxSubTypedDNSAndVMessQUICHandling(t *testing.T) {
@@ -533,5 +548,24 @@ func TestLinkPortsDesyncForwardingAndCFCertDomainIsolation(t *testing.T) {
 	// 4. Telegram Markdown escaping protects underscore protocol names and node names.
 	if got := escapeMarkdown("VLESS_WST"); got != `VLESS\_WST` {
 		t.Fatalf("expected escaped VLESS_WST, got %q", got)
+	}
+}
+
+func TestReportedLinksKeepEndpointWhenDiscoveryTimesOut(t *testing.T) {
+	raw := "vless://new-user@:8443?type=ws#fixture"
+	vm := "vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"add":"","port":8443,"id":"new-user","net":"ws"}`))
+	for _, link := range []string{raw, vm} {
+		fixed, port, ok := inspectReportedLink(link, "", "2001:db8::5")
+		parsed := ParseLinkToClashNode(fixed, "")
+		if !ok || port != 8443 || parsed == nil || parsed.Server != "2001:db8::5" || parsed.UUID != "new-user" {
+			t.Fatal("failed to preserve endpoint and new credentials")
+		}
+		if _, _, ok := inspectReportedLink(link, "", ""); ok {
+			t.Fatal("accepted missing endpoint")
+		}
+	}
+	custom := "vless://new-user@custom.example.org:443?type=ws"
+	if got, _, ok := inspectReportedLink(custom, "198.51.100.2", ""); !ok || got != custom {
+		t.Fatal("overwrote custom host")
 	}
 }

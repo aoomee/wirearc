@@ -342,8 +342,9 @@ func TestFollowupLowerLandingThreshold(t *testing.T) {
 		runForward(context.Background(), routes[0])
 	}
 	links := managedGroupSubscriptionLinks(SubscriptionVisibilityConfig{}, g)
-	if !landing.TrafficThresholdReached || landing.TrafficThresholdActionPending || renewals != 0 || len(links) != 0 {
-		t.Errorf("landing usage 90%%, new threshold 80%%: reached=%v renewals=%d published=%d", landing.TrafficThresholdReached, renewals, len(links))
+	// This landing is offline. Its shared direct credentials still need rotation.
+	if !landing.TrafficThresholdReached || !landing.TrafficThresholdActionPending || renewals != 0 || len(links) != 0 {
+		t.Errorf("landing usage 90%%, new threshold 80%%: reached=%v pending=%v renewals=%d published=%d", landing.TrafficThresholdReached, landing.TrafficThresholdActionPending, renewals, len(links))
 	}
 }
 

@@ -272,6 +272,8 @@ func normalizeSettingValue(key, value string) (string, error) {
 			return v, nil
 		}
 		return "", errors.New("日志等级无效，仅支持: debug / info / warn / error")
+	case "pref_speed_test_file_size":
+		return integer(1, 1000, "测速文件大小仅支持 1-1000 MB")
 	case "pref_traffic_stats_retention_days":
 		return integer(1, 3650, "流量记录保留天数无效，仅支持 1-3650 天")
 	case "pref_traffic_point_persist_interval_sec":

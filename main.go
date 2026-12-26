@@ -59,56 +59,56 @@ func main() {
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM, os.Interrupt)
 
-	// 后台监听退出信号
+	// Keep the main goroutine alive until both HTTP draining and the final
+	// database close have finished. A listener failure must exit nonzero.
+	serverDone := make(chan struct{})
 	go func() {
-		sig := <-sigChan
-		logger.Log.Info("收到系统退出信号，开始优雅关闭...", "signal", sig.String())
-
-		exitCode := 0
-		for attempt := 1; attempt <= 3; attempt++ {
-			if err := service.FlushTrafficForShutdown(); err != nil {
-				logger.Log.Error("退出前保存流量失败", "attempt", attempt, "error", err)
-				if attempt == 3 {
-					exitCode = 1
-					break
-				}
-				time.Sleep(250 * time.Millisecond)
-				continue
-			}
-			break
-		}
-
-		// [FIX-09] 正确退出顺序：先停 Tunnel → 等待存量请求 → 再停 Web Server
-		// 步骤 1: 停止 cloudflared 子进程（断开公网入口）
-		service.StopCFTunnel()
-
-		// 停止 CF 优选任务子进程
-		service.StopCFIPOptTask()
-
-		stopWGPairs()
-		select {
-		case <-wgDone:
-		case <-time.After(25 * time.Second):
-			logger.Log.Warn("WG 配对协调器尚未退出，未完成操作将在下次启动清理")
-		}
-
-		// 步骤 2: 等待存量请求完成 (graceful drain)
-		time.Sleep(3 * time.Second)
-
-		// 步骤 3: 优雅关闭 Web Server
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		server.GracefulShutdown(ctx)
-
-		// 步骤 4: 优雅关闭数据库连接（触发 SQLite WAL checkpoint）
-		if err := database.CloseDB(); err != nil {
-			logger.Log.Warn("关闭数据库连接失败", "error", err)
-		}
-
-		logger.Log.Info("WireArc Core 退出", "exit_code", exitCode)
-		os.Exit(exitCode)
+		defer close(serverDone)
+		server.Start(templatesFS)
 	}()
+	exitCode := 0
+	select {
+	case sig := <-sigChan:
+		logger.Log.Info("收到系统退出信号，开始优雅关闭...", "signal", sig.String())
+	case <-serverDone:
+		logger.ConsoleAndLog.Error("HTTP 服务意外结束，正在退出")
+		exitCode = 1
+	}
 
-	// 4. 启动 Web 服务 (将打包好的前端模板传入)
-	server.Start(templatesFS)
+	for attempt := 1; attempt <= 3; attempt++ {
+		if err := service.FlushTrafficForShutdown(); err != nil {
+			logger.Log.Error("退出前保存流量失败", "attempt", attempt, "error", err)
+			if attempt == 3 {
+				exitCode = 1
+				break
+			}
+			time.Sleep(250 * time.Millisecond)
+			continue
+		}
+		break
+	}
+
+	// Close HTTP admission and wait for requests and speed workers before
+	// stopping the remaining child processes and closing the database.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	server.GracefulShutdown(ctx)
+	cancel()
+	service.ShutdownCFTunnel()
+	service.StopCFIPOptScheduler()
+	service.StopCFIPOptTask()
+
+	stopWGPairs()
+	select {
+	case <-wgDone:
+	case <-time.After(25 * time.Second):
+		logger.Log.Warn("WG 配对协调器尚未退出，未完成操作将在下次启动清理")
+	}
+
+	// 优雅关闭数据库连接（触发 SQLite WAL checkpoint）
+	if err := database.CloseDB(); err != nil {
+		logger.Log.Warn("关闭数据库连接失败", "error", err)
+	}
+
+	logger.Log.Info("WireArc Core 退出", "exit_code", exitCode)
+	os.Exit(exitCode)
 }

@@ -35,16 +35,16 @@ var errWGReprovisionRequired = fmt.Errorf("%w: entry WG route lease invalid; saf
 // Never hold it while waiting for an Agent. Callers must not nest locks.
 var wgNodeMu sync.Mutex
 
-// Deletion spans remote cleanup. Only operations referencing that node
+// Remote operations can take seconds. Only mutations of the same node
 // must wait, and they must release wgNodeMu before waiting.
-var deletingNodes = make(map[string]chan struct{})
+var reservedNodes = make(map[string]chan struct{})
 
 func WGAcquireNodeLocks(uuids ...string) func() {
 	for {
 		wgNodeMu.Lock()
 		var wait chan struct{}
 		for _, id := range uuids {
-			if wait = deletingNodes[strings.TrimSpace(id)]; wait != nil {
+			if wait = reservedNodes[strings.TrimSpace(id)]; wait != nil {
 				break
 			}
 		}
@@ -56,17 +56,17 @@ func WGAcquireNodeLocks(uuids ...string) func() {
 	}
 }
 
-// WGReserveNodeDeletion drains earlier mutations before reference checks.
+// WGReserveNodeMutation drains earlier mutations before reference checks.
 // All creators of pairs, routes and groups acquire their parent UUIDs.
-func WGReserveNodeDeletion(id string) func() {
+func WGReserveNodeMutation(id string) func() {
 	id = strings.TrimSpace(id)
 	unlock := WGAcquireNodeLocks(id)
 	done := make(chan struct{})
-	deletingNodes[id] = done
+	reservedNodes[id] = done
 	unlock()
 	return func() {
 		wgNodeMu.Lock()
-		delete(deletingNodes, id)
+		delete(reservedNodes, id)
 		close(done)
 		wgNodeMu.Unlock()
 	}

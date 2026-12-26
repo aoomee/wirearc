@@ -5014,22 +5014,23 @@
                 encodeURIComponent(commandID),
         );
         cftTunnelCmdEventSource = es;
+        const finish = () => {
+            es.close();
+            if (cftTunnelCmdEventSource !== es) return;
+            cftTunnelCmdEventSource = null;
+            cftLoadTunnelNodeSettings();
+        };
         es.onmessage = function (e) {
+            if (cftTunnelCmdEventSource !== es) return;
             try {
                 const entry = JSON.parse(e.data);
                 cftAppendTunnelCmdLog(entry);
-                if (entry.type === "result" || entry.type === "error") {
-                    es.close();
-                    cftTunnelCmdEventSource = null;
-                }
+                if (entry.type === "result" || entry.type === "error") finish();
             } catch (err) {
                 console.warn("Tunnel cmd SSE parse error:", err);
             }
         };
-        es.onerror = function () {
-            es.close();
-            cftTunnelCmdEventSource = null;
-        };
+        es.onerror = finish;
     }
 
     async function cftLoadTunnelNodeSettings() {
@@ -5147,7 +5148,7 @@
     function cftBuildTunnelNodeItem(n) {
                     const uuid = cftEscapeHtml(n.uuid || "");
                     const name = cftEscapeHtml(n.name || "-");
-                    const enabled = !!n.tunnel_enabled;
+                    const enabled = !!n.tunnel_enabled || !!n.tunnel_starting;
                     const tunnelName = cftEscapeHtml(n.tunnel_name || "-");
                     const tunnelID = cftEscapeHtml(n.tunnel_id || "-");
                     const hasTunnel = !!(n.tunnel_id && String(n.tunnel_id).trim() !== "" && String(n.tunnel_id).trim() !== "-");
@@ -5201,9 +5202,11 @@
                         tunnelHosts.length > 0
                             ? `<div style="display:flex;flex-direction:column;gap:4px;">${tunnelHosts.map((host) => `<span style="font-family:monospace;color:#333;">${cftEscapeHtml(host)}</span>`).join("")}</div>`
                             : '<span style="color:#333;">-</span>';
-                    const status = hasTunnel
-                        ? '<span class="cft-node-status-badge cft-node-status-deployed">已部署</span>'
-                        : '<span class="cft-node-status-badge cft-node-status-undeployed">未部署</span>';
+                    const status = n.tunnel_starting
+                        ? '<span class="cft-node-status-badge cft-node-status-undeployed">启动中</span>'
+                        : hasTunnel
+                            ? '<span class="cft-node-status-badge cft-node-status-deployed">已绑定</span>'
+                            : '<span class="cft-node-status-badge cft-node-status-undeployed">未部署</span>';
                     return `
                 <div class="cft-node-item" data-uuid="${uuid}">
                     <div class="cft-node-header" onclick="this.parentElement.classList.toggle('expanded')">
@@ -5265,7 +5268,10 @@
             if (json.status !== "success") {
                 throw new Error(json.message || "保存失败");
             }
-            cftShowSaveIndicator("success", "设置已保存");
+            cftShowSaveIndicator("success", enabled && json.command_id ? "启动命令已下发" : "设置已保存");
+            // Load the pending state first. SSE replays a fast result and then
+            // refreshes the list, so an older response cannot undo that refresh.
+            await cftLoadTunnelNodeSettings();
             if (json.command_id) {
                 cftStreamTunnelCommandLog(
                     json.command_id,
@@ -5274,12 +5280,7 @@
                         : "禁用 Tunnel：停止日志",
                     uuid,
                 );
-            } else if (enabled) {
-                cftShowTunnelNodeBanner(
-                    "当前节点已启用 Tunnel，但节点离线或无需下发命令。",
-                );
             }
-            cftLoadTunnelNodeSettings();
         } catch (e) {
             cftShowSaveIndicator("error", e.message || "保存失败");
             if (enabled) {

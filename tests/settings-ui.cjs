@@ -11,6 +11,7 @@ function source(file,name){
 const code=[
  ['system_settings_modal.html','triggerSysAutoSave'],['system_settings_modal.html','confirmTokenSave'],['system_settings_modal.html','loadAllSystemSettings'],
  ['global_settings_modal.html','triggerGsAutoSave'],['sub_links_modal.html','saveCustomSubNameDebounced'],
+ ['cf_modal.html','cftStreamTunnelCommandLog'],['cf_modal.html','cftBuildTunnelNodeItem'],
  ['cf_modal.html','triggerCftAutoSave'],['cf_modal.html','cftShowSaveIndicator'],['cf_modal.html','cftTunnelAutoUpdateToggle'],['cf_modal.html','cftIPOptAutoUpdateToggle']
 ].map(([file,name])=>source(file,name)).join('\n');
 const ids=new Set([...code.matchAll(/getElementById\(\s*['"]([^'"]+)['"]/g)].map(m=>m[1]));
@@ -34,6 +35,27 @@ const html=`<!doctype html><meta charset="utf-8">${markup}<script>
    if(['/api/update-settings','/api/cf/tunnel/settings'].includes(url.pathname)){requests.push(route.request().postDataJSON());return route.fulfill({status:httpStatus,json:{status,message:'保存失败 <img src=x onerror=alert(1)>'}});}
    errors.push(url.pathname);return route.abort();
   });
+  await page.goto('https://settings.test/');
+  const tunnel=await page.evaluate(()=>{
+   let refreshes=0;
+   window.cftEscapeHtml=String;
+   window.cftShowTunnelCmdLog=window.cftAppendTunnelCmdLog=()=>{};
+   window.cftLoadTunnelNodeSettings=()=>refreshes++;
+   window.EventSource=class {close(){}};
+   window.cftTunnelCmdEventSource=null;
+   const pending=cftBuildTunnelNodeItem({uuid:'test',tunnel_starting:true,tunnel_enabled:false});
+   cftStreamTunnelCommandLog('old','start','test');
+   const old=cftTunnelCmdEventSource;
+   cftStreamTunnelCommandLog('new','stop','test');
+   old.onerror();
+   const current=cftTunnelCmdEventSource;
+   current.onmessage({data:'{"type":"progress"}'});
+   const before=refreshes;
+   current.onmessage({data:'{"type":"result","status":"error"}'});
+   current.onerror();
+   return [pending.includes('启动中'),pending.includes('checked onchange'),before,refreshes];
+  });
+  assert.deepEqual(tunnel,[true,true,0,1]);
   const cases=[['triggerSysAutoSave','sysSaveIndicator'],['triggerGsAutoSave','gsSaveIndicator'],['saveCustomSubNameDebounced','subSaveIndicator'],['cftTunnelAutoUpdateToggle','cftSaveIndicator'],['cftIPOptAutoUpdateToggle','cftSaveIndicator']];
   for(const [fn,indicator] of cases){
    await page.goto('https://settings.test/');

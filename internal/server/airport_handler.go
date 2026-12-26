@@ -19,6 +19,60 @@ import (
 
 // ------------------- [机场订阅相关 API] -------------------
 
+// Both streaming and background tests own child processes. Register before
+// launching so shutdown can cancel and join them even during job creation.
+type speedWorkers struct {
+	mu       sync.Mutex
+	stopping bool
+	active   map[chan struct{}]context.CancelFunc
+}
+
+var panelSpeedWorkers speedWorkers
+
+func (s *speedWorkers) begin(parent context.Context) (context.Context, context.CancelFunc, func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopping {
+		return nil, nil, nil
+	}
+	if s.active == nil {
+		s.active = make(map[chan struct{}]context.CancelFunc)
+	}
+	ctx, cancel := context.WithCancel(parent)
+	done := make(chan struct{})
+	s.active[done] = cancel
+	return ctx, cancel, func() {
+		cancel()
+		s.mu.Lock()
+		delete(s.active, done)
+		close(done)
+		s.mu.Unlock()
+	}
+}
+
+func (s *speedWorkers) reserveIdle() func() {
+	if !s.mu.TryLock() {
+		return nil
+	}
+	if s.stopping || len(s.active) > 0 {
+		s.mu.Unlock()
+		return nil
+	}
+	return s.mu.Unlock
+}
+
+func (s *speedWorkers) stop() []chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopping = true
+	pending := make([]chan struct{}, 0, len(s.active))
+	for done, cancel := range s.active {
+		cancel()
+		pending = append(pending, done)
+	}
+	return pending
+}
+
 type airportSpeedJob struct {
 	HistoryID string
 	TaskKey   string
@@ -532,8 +586,11 @@ func apiTestAirportNodes(w http.ResponseWriter, r *http.Request) {
 	)
 
 	// 2. 利用 r.Context() 感知客户端断开连接
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
+	ctx, _, finish := panelSpeedWorkers.begin(r.Context())
+	if finish == nil {
+		return
+	}
+	defer finish()
 
 	resultChan := make(chan service.SpeedTestResult)
 
@@ -566,6 +623,12 @@ func apiTestAirportNodes(w http.ResponseWriter, r *http.Request) {
 	)
 }
 
+// Background workers are process-local. No job persisted as running
+// before startup still has an owner in this process.
+func recoverAirportSpeedTests() error {
+	return database.DB.Model(&database.AirportSpeedTestHistory{}).Where("status = ?", "running").Updates(map[string]any{"status": "stopped", "finished_at": time.Now()}).Error
+}
+
 func runAirportSpeedTestJob(ctx context.Context, job *airportSpeedJob, history database.AirportSpeedTestHistory, nodes []database.AirportNode, mode string) {
 	resultChan := make(chan service.SpeedTestResult)
 	go service.GlobalMihomo.RunBatchTestWithMode(ctx, nodes, resultChan, mode)
@@ -576,12 +639,8 @@ func runAirportSpeedTestJob(ctx context.Context, job *airportSpeedJob, history d
 
 	resultCount := 0
 	errorCount := 0
+	writeFailed := false
 	for res := range resultChan {
-		resultCount++
-		if strings.EqualFold(res.Type, "error") {
-			errorCount++
-		}
-
 		if err := database.DB.Create(&database.AirportSpeedTestResult{
 			HistoryID:  history.ID,
 			TaskKey:    history.TaskKey,
@@ -592,6 +651,12 @@ func runAirportSpeedTestJob(ctx context.Context, job *airportSpeedJob, history d
 			ResultText: res.Text,
 		}).Error; err != nil {
 			logger.Log.Warn("写入机场测速详细结果失败", "history_id", history.ID, "node_id", res.NodeID, "error", err)
+			writeFailed = true
+			continue
+		}
+		resultCount++
+		if strings.EqualFold(res.Type, "error") {
+			errorCount++
 		}
 
 		if err := database.DB.Model(&database.AirportSpeedTestHistory{}).Where("id = ?", history.ID).Updates(map[string]interface{}{
@@ -624,21 +689,25 @@ func runAirportSpeedTestJob(ctx context.Context, job *airportSpeedJob, history d
 	finalStatus := "completed"
 	if ctx.Err() != nil {
 		finalStatus = "stopped"
+	} else if writeFailed {
+		finalStatus = "failed"
 	}
 
-	database.DB.Model(&database.AirportSpeedTestHistory{}).Where("id = ?", history.ID).Updates(map[string]interface{}{
+	saved := database.DB.Model(&database.AirportSpeedTestHistory{}).Where("id = ?", history.ID).Updates(map[string]interface{}{
 		"status":       finalStatus,
 		"result_count": resultCount,
 		"error_count":  errorCount,
 		"finished_at":  &now,
 	})
 
-	if finalStatus == "completed" {
+	if saved.Error != nil || saved.RowsAffected != 1 {
+		logger.Log.Warn("保存机场测速状态失败", "history_id", history.ID)
+	} else if finalStatus == "completed" {
 		go service.SendBatchSpeedTestNotification(history.SubName, history.TaskKey, finalStatus, len(nodes), resultCount, errorCount, history.StartedAt, now)
 	}
 
 	// 仅保留最新 200 条测速历史，避免 airport_speed_test_results 无限增长
-	go pruneOldAirportSpeedTestHistories(200)
+	pruneOldAirportSpeedTestHistories(200)
 
 	airportSpeedJobsMu.Lock()
 	if job, ok := airportSpeedJobsByID[history.ID]; ok {
@@ -721,6 +790,12 @@ func apiStartAirportSpeedTest(w http.ResponseWriter, r *http.Request) {
 		sendJSON(w, "error", "该订阅的测速任务正在启动，请稍后重试")
 		return
 	}
+	jobCtx, cancel, finish := panelSpeedWorkers.begin(context.Background())
+	if finish == nil {
+		airportSpeedJobsMu.Unlock()
+		sendJSON(w, "error", "面板正在退出")
+		return
+	}
 	startingSpeedTests[req.SubID] = true
 	airportSpeedJobsMu.Unlock()
 
@@ -735,11 +810,11 @@ func apiStartAirportSpeedTest(w http.ResponseWriter, r *http.Request) {
 		airportSpeedJobsMu.Lock()
 		delete(startingSpeedTests, req.SubID)
 		airportSpeedJobsMu.Unlock()
+		finish()
 		sendJSON(w, "error", "保存测速记录失败")
 		return
 	}
 
-	jobCtx, cancel := context.WithCancel(context.Background())
 	job := &airportSpeedJob{HistoryID: history.ID, TaskKey: history.TaskKey, SubID: req.SubID, Mode: req.Mode, Cancel: cancel, Total: len(nodes), Results: make(map[string]map[string]service.SpeedTestResult)}
 
 	airportSpeedJobsMu.Lock()
@@ -750,7 +825,10 @@ func apiStartAirportSpeedTest(w http.ResponseWriter, r *http.Request) {
 	}
 	airportSpeedJobsMu.Unlock()
 
-	go runAirportSpeedTestJob(jobCtx, job, history, nodes, req.Mode)
+	go func() {
+		defer finish()
+		runAirportSpeedTestJob(jobCtx, job, history, nodes, req.Mode)
+	}()
 
 	sendJSON(w, "success", map[string]interface{}{
 		"message":   "测速任务已启动",
@@ -780,15 +858,16 @@ func apiStopAirportSpeedTest(w http.ResponseWriter, r *http.Request) {
 	req.SubID = strings.TrimSpace(req.SubID)
 
 	airportSpeedJobsMu.Lock()
-	defer airportSpeedJobsMu.Unlock()
-
 	var job *airportSpeedJob
-	if req.SubID != "" {
+	if req.RecordID != "" {
+		job = airportSpeedJobsByID[req.RecordID]
+		if job != nil && req.SubID != "" && job.SubID != req.SubID {
+			job = nil
+		}
+	} else if req.SubID != "" {
 		job = airportSpeedJobsBySub[req.SubID]
 	}
-	if job == nil && req.RecordID != "" {
-		job = airportSpeedJobsByID[req.RecordID]
-	}
+	airportSpeedJobsMu.Unlock()
 
 	if job == nil {
 		sendJSON(w, "success", "当前无运行中的测速任务")

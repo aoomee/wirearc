@@ -913,6 +913,7 @@ func HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 				deltaTX := currTX - state.LastCounterTX
 
 				if deltaRX < 0 || deltaTX < 0 {
+					state.Dirty = true
 					logger.Log.Warn("Agent 计数器回绕/重置，跳过对应方向本次增量",
 						"install_id", installID,
 						"delta_rx", deltaRX,
@@ -955,9 +956,10 @@ func HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 		totalRX := state.TotalRXBytes
 		totalTX := state.TotalTXBytes
 		reportedAt := state.LastLiveAt
+		sample := TrafficBatchItem{InstallID: installID, TXBytes: totalTX, RXBytes: totalRX, CounterBootID: state.CounterBootID, CounterRX: state.LastCounterRX, CounterTX: state.LastCounterTX, CounterSeen: state.CounterSeen}
 		hub.mu.Unlock()
 
-		_ = checkLiveThresholdAt(installID, totalTX, totalRX, reportedAt)
+		_ = checkLiveSampleThreshold(sample, reportedAt)
 		trafficCycleMu.RUnlock()
 		trafficTransitionMu.RUnlock()
 
@@ -1490,10 +1492,10 @@ func CleanupNodeState(installID string, nodeUUID string) {
 
 // FireCommandToNode 异步下发命令，立即返回 commandID（不等待结果）
 func FireCommandToNode(installID string, action string, payload interface{}) (string, error) {
-	return fireCommand(installID, action, payload, nil)
+	return fireCommand(installID, action, payload, nil, nil)
 }
 
-func fireCommand(installID string, action string, payload interface{}, stop *trafficThresholdRuntimeConfig) (string, error) {
+func fireCommand(installID string, action string, payload interface{}, stop *trafficThresholdRuntimeConfig, activation *tunnelActivation) (string, error) {
 	// All normal control paths, including Telegram/automatic operations, must
 	// respect relay dependencies. Allow check-agent-update so outdated agents can
 	// self-upgrade and unblock pending WG operations or cleanup.
@@ -1530,7 +1532,7 @@ func fireCommand(installID string, action string, payload interface{}, stop *tra
 	if hub.cmdOwners == nil {
 		hub.cmdOwners = make(map[string]commandOwner)
 	}
-	hub.cmdOwners[commandID] = commandOwner{installID: installID, conn: conn, stop: stop}
+	hub.cmdOwners[commandID] = commandOwner{installID: installID, conn: conn, stop: stop, activation: activation}
 	hub.cmdMu.Unlock()
 	sent := false
 	defer func() {
@@ -1576,8 +1578,12 @@ func fireCommand(installID string, action string, payload interface{}, stop *tra
 	go func() {
 		time.Sleep(5 * time.Minute)
 		hub.cmdMu.Lock()
+		_, outstanding := hub.cmdOwners[commandID]
 		delete(hub.cmdOwners, commandID)
 		hub.cmdMu.Unlock()
+		if outstanding {
+			hub.appendCommandLog(AgentCommandResult{Type: "result", CommandID: commandID, Status: "error", Message: "等待节点回执超时，请检查节点状态"})
+		}
 		hub.logMu.Lock()
 		delete(hub.cmdLogs, commandID)
 		hub.logMu.Unlock()
@@ -1609,12 +1615,21 @@ func (hub *TrafficHub) appendCommandLog(result AgentCommandResult) {
 	}
 
 	cmdLog.mu.Lock()
+	if cmdLog.done {
+		cmdLog.mu.Unlock()
+		return
+	}
 	cmdLog.entries = append(cmdLog.entries, entry)
 	if result.Type == "result" {
 		cmdLog.done = true
 	}
 	// 通知所有 SSE 订阅者
 	for ch := range cmdLog.subs {
+		// A burst of installation output must not crowd out the final result.
+		// Senders are serialized by cmdLog.mu, so one reserved slot suffices.
+		if !cmdLog.done && len(ch) >= cap(ch)-1 {
+			continue
+		}
 		select {
 		case ch <- entry:
 		default:
@@ -1797,7 +1812,7 @@ func (h *TrafficHub) handleNodeOnline(msg wsMessage, clientIP string) {
 			if link == "" || !isSupportedReportedProtocol(proto) {
 				continue // 跳过空链接或非白名单协议键名
 			}
-			livePort, validLink := inspectReportedLink(link)
+			link, livePort, validLink := inspectReportedLink(link, node.IPV4, node.IPV6)
 			if !validLink {
 				logger.Log.Warn("node_online: 忽略格式异常的协议链接", "install_id", installID, "protocol", proto)
 				continue
@@ -1832,11 +1847,6 @@ func (h *TrafficHub) handleNodeOnline(msg wsMessage, clientIP string) {
 	if len(updates) > 0 {
 		if err := database.DB.Model(&database.NodePool{}).Where("install_id = ?", installID).Updates(updates).Error; err != nil {
 			logger.Log.Error("node_online: 更新节点信息失败", "error", err, "install_id", installID)
-		} else {
-			nodeName := strings.TrimSpace(node.Name)
-			if nodeName == "" {
-				nodeName = installID
-			}
 		}
 	}
 }
@@ -1913,7 +1923,7 @@ func (h *TrafficHub) handleLinksUpdate(msg wsMessage, clientIP string) {
 			if link == "" || !isSupportedReportedProtocol(proto) {
 				continue // 跳过空链接或非白名单协议键名
 			}
-			livePort, validLink := inspectReportedLink(link)
+			link, livePort, validLink := inspectReportedLink(link, node.IPV4, node.IPV6)
 			if !validLink {
 				if logger.Log != nil {
 					logger.Log.Warn("links_update: 忽略格式异常的协议链接", "install_id", installID, "protocol", proto)
@@ -1972,23 +1982,38 @@ func (h *TrafficHub) handleLinksUpdate(msg wsMessage, clientIP string) {
 
 // inspectReportedLink validates that an agent-reported share link is free of
 // HTML/control-character corruption and extracts its live port when present.
-func inspectReportedLink(raw string) (int, bool) {
+func inspectReportedLink(raw, ipv4, ipv6 string) (string, int, bool) {
 	if raw == "" || strings.ContainsAny(raw, "\r\n<>") {
-		return 0, false
+		return "", 0, false
 	}
 	if !strings.Contains(raw, "://") {
-		return 0, false
+		return "", 0, false
 	}
 	if parsed := ParseLinkToClashNode(raw, ""); parsed != nil {
 		host := strings.TrimSpace(strings.Trim(parsed.Server, "[]"))
+		// Discovery may time out while credentials rotate. Keep the fresh
+		// credentials without replacing a working endpoint with an empty host.
+		if host == "" {
+			host = sanitizeReportedIP(ipv4, true)
+			if host == "" {
+				host = sanitizeReportedIP(ipv6, false)
+			}
+			if host == "" {
+				return "", 0, false
+			}
+			raw = ReplaceLinkIP(raw, host)
+			if fixed := ParseLinkToClashNode(raw, ""); fixed == nil || fixed.Server == "" {
+				return "", 0, false
+			}
+		}
 		if strings.ContainsAny(host, " \t\r\n<>/\\") {
-			return 0, false
+			return "", 0, false
 		}
 		if parsed.Port >= 1 && parsed.Port <= 65535 {
-			return parsed.Port, true
+			return raw, parsed.Port, true
 		}
 	}
-	return 0, true
+	return raw, 0, true
 }
 
 func sanitizeReportedIP(raw string, wantV4 bool) string {

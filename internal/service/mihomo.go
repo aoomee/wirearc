@@ -45,7 +45,6 @@ func InitMihomo() {
 	dir := filepath.Join("data", "mihomo")
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		logger.Log.Error("创建 Mihomo 核心目录失败", "err", err)
-		return
 	}
 
 	binName := "mihomo"
@@ -262,10 +261,12 @@ func (s *MihomoService) GenerateTestConfig(nodes []TestNodeInfo) (yamlPath strin
 	}
 
 	// 1. 获取两个系统的随机空闲端口，避免与系统其他服务冲突
-	apiPort, err = getFreePort()
+	apiListener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return "", 0, 0, nil, fmt.Errorf("分配 API 端口失败: %w", err)
 	}
+	defer apiListener.Close()
+	apiPort = apiListener.Addr().(*net.TCPAddr).Port
 	mixedPort, err = getFreePort()
 	if err != nil {
 		return "", 0, 0, nil, fmt.Errorf("分配代理端口失败: %w", err)
@@ -286,7 +287,7 @@ func (s *MihomoService) GenerateTestConfig(nodes []TestNodeInfo) (yamlPath strin
 	for _, n := range nodes {
 		nodeMap, parseErr := buildTestProxyPayload(n.Name, n.Link)
 		if parseErr != nil {
-			logger.Log.Warn("测试节点解析失败跳过", "name", n.Name, "link", n.Link)
+			logger.Log.Warn("测试节点解析失败跳过", "name", n.Name, "reason", parseErr)
 			continue
 		}
 
@@ -347,9 +348,9 @@ func NormalizeSpeedTestMode(mode string) string {
 	}
 }
 
-func switchBatchProxy(client *http.Client, apiPort int, proxyName string) error {
+func switchBatchProxy(ctx context.Context, client *http.Client, apiPort int, proxyName string) error {
 	body, _ := json.Marshal(map[string]string{"name": proxyName})
-	req, err := http.NewRequest(http.MethodPut, fmt.Sprintf("http://127.0.0.1:%d/proxies/GLOBAL", apiPort), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, fmt.Sprintf("http://127.0.0.1:%d/proxies/GLOBAL", apiPort), bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -420,7 +421,18 @@ func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []databa
 		return
 	}
 
-	cmd := exec.CommandContext(ctx, s.binPath, "-d", s.dirPath, "-f", yamlPath)
+	// Concurrent cores must not share Mihomo's cache.db or selected proxy.
+	workDir, err := os.MkdirTemp(s.dirPath, "batch-*")
+	if err != nil {
+		for _, t := range testable {
+			if !sendSpeedResult(ctx, resultChan, SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: "创建测速目录失败"}) {
+				return
+			}
+		}
+		return
+	}
+	defer os.RemoveAll(workDir)
+	cmd := exec.CommandContext(ctx, s.binPath, "-d", workDir, "-f", yamlPath)
 	var outBuf bytes.Buffer
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &outBuf
@@ -460,7 +472,7 @@ func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []databa
 			if strings.Contains(outBuf.String(), "Parse config error") || strings.Contains(outBuf.String(), "unmarshal errors") {
 				errMsg = "协议不兼容"
 			}
-			logger.Log.Warn("批量引擎拦截", "error", outBuf.String())
+			logger.Log.Warn("批量引擎拦截", "error", errMsg)
 			for _, t := range testable {
 				if !sendSpeedResult(ctx, resultChan, SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: errMsg}) {
 					return
@@ -470,7 +482,8 @@ func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []databa
 		default:
 		}
 
-		resp, reqErr := client.Get(fmt.Sprintf("http://127.0.0.1:%d/version", apiPort))
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/version", apiPort), nil)
+		resp, reqErr := client.Do(req)
 		if reqErr == nil && resp.StatusCode == http.StatusOK {
 			ready = true
 			resp.Body.Close()
@@ -492,13 +505,16 @@ func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []databa
 	}
 
 	proxyURL, _ := url.Parse(fmt.Sprintf("socks5://127.0.0.1:%d", mixedPort))
-	proxyTransport := &http.Transport{Proxy: http.ProxyURL(proxyURL)}
+	// GLOBAL only applies to new connections. Reusing an idle SOCKS
+	// tunnel here would measure the preceding node under the new name.
+	proxyTransport := &http.Transport{Proxy: http.ProxyURL(proxyURL), DisableKeepAlives: true}
+	defer proxyTransport.CloseIdleConnections()
 
 	var fileSizeConfig database.SysConfig
 	database.DB.Where("key = ?", "pref_speed_test_file_size").First(&fileSizeConfig)
 	fileSizeMB := "50"
-	if fileSizeConfig.Value != "" {
-		fileSizeMB = fileSizeConfig.Value
+	if mb, err := strconv.Atoi(fileSizeConfig.Value); err == nil && mb >= 1 && mb <= 1000 {
+		fileSizeMB = strconv.Itoa(mb)
 	}
 
 	bytesSize := "50000000"
@@ -519,7 +535,7 @@ func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []databa
 		default:
 		}
 
-		if err := switchBatchProxy(client, apiPort, t.ProxyName); err != nil {
+		if err := switchBatchProxy(ctx, client, apiPort, t.ProxyName); err != nil {
 			if !sendSpeedResult(ctx, resultChan, SpeedTestResult{NodeID: t.NodeID, Type: "error", Text: "切换失败"}) {
 				return
 			}
@@ -531,7 +547,11 @@ func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []databa
 		var totalPing int
 		var pingSuccess int
 		for i := 0; i < 3; i++ {
-			resp, reqErr := client.Get(delayURL)
+			if ctx.Err() != nil {
+				return
+			}
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, delayURL, nil)
+			resp, reqErr := client.Do(req)
 			if reqErr == nil {
 				var delayRes struct {
 					Delay int `json:"delay"`
@@ -552,7 +572,10 @@ func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []databa
 		if testMode == "all" || pingSuccess == 0 {
 			tcpClient := &http.Client{Transport: proxyTransport, Timeout: 3 * time.Second}
 			for i := 0; i < 3; i++ {
-				reqTCP, _ := http.NewRequest("HEAD", "http://1.1.1.1", nil)
+				if ctx.Err() != nil {
+					return
+				}
+				reqTCP, _ := http.NewRequestWithContext(ctx, "HEAD", "http://1.1.1.1", nil)
 				reqTCP.Close = true
 
 				startTCP := time.Now()
@@ -612,9 +635,10 @@ func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []databa
 		var interceptCode int
 		var speedMu sync.Mutex
 
-		ctxTraffic, cancelTraffic := context.WithCancel(context.Background())
+		ctxTraffic, cancelTraffic := context.WithCancel(ctx)
+		trafficDone := make(chan struct{})
 		go func() {
-			defer cancelTraffic()
+			defer close(trafficDone)
 			trafficReq, reqErr := http.NewRequestWithContext(ctxTraffic, "GET", fmt.Sprintf("http://127.0.0.1:%d/traffic", apiPort), nil)
 			if reqErr != nil {
 				return
@@ -646,7 +670,7 @@ func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []databa
 		}()
 
 		for _, targetURL := range speedURLs {
-			reqSpeed, _ := http.NewRequest("GET", targetURL, nil)
+			reqSpeed, _ := http.NewRequestWithContext(ctx, "GET", targetURL, nil)
 			reqSpeed.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
 			reqSpeed.Header.Set("Cache-Control", "no-cache")
 
@@ -676,9 +700,9 @@ func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []databa
 
 				if currentMax == 0 && duration > 0 && written > 1024 {
 					speedMu.Lock()
-					finalSpeedMBps = (float64(written) / 1024 / 1024) / duration
-					speedMu.Unlock()
+					finalSpeedMBps = max(finalSpeedMBps, (float64(written)/1024/1024)/duration)
 					currentMax = finalSpeedMBps
+					speedMu.Unlock()
 				}
 
 				if currentMax > 0 || written > 1024 {
@@ -694,6 +718,10 @@ func (s *MihomoService) RunBatchTestWithMode(ctx context.Context, nodes []databa
 		}
 
 		cancelTraffic()
+		<-trafficDone
+		if ctx.Err() != nil {
+			return
+		}
 
 		if speedSuccess {
 			finalSpeedMbps := finalSpeedMBps * 8

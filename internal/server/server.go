@@ -29,14 +29,35 @@ import (
 // tmpl 设为包级全局变量，供同包下的 handlers.go 使用渲染页面
 var tmpl *template.Template
 
-// restartChan 用于接收重启信号的通道
-var restartChan = make(chan bool)
+// A permanent stop must also fence a restart already between listeners.
+type panelLifecycle struct {
+	mu       sync.Mutex
+	active   *http.Server
+	stopping bool
+}
 
-// activeServerMu 保护 activeServer 的并发访问
-var activeServerMu sync.Mutex
+var panel panelLifecycle
 
-// activeServerRef 当前运行的 HTTP Server 引用，供 GracefulShutdown 使用
-var activeServerRef *http.Server
+func (p *panelLifecycle) publish(srv *http.Server) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.stopping {
+		return false
+	}
+	p.active = srv
+	return true
+}
+
+func (p *panelLifecycle) detach(stop bool) *http.Server {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if stop {
+		p.stopping = true
+	}
+	srv := p.active
+	p.active = nil
+	return srv
+}
 
 type serverLogWriter struct{}
 
@@ -175,24 +196,30 @@ func (w *serverLogWriter) Write(p []byte) (n int, err error) {
 	return len(p), nil
 }
 
-// TriggerRestart 触发服务器重启逻辑 (供 handlers.go 调用)
-// 功能：向 restartChan 发送信号，通知主循环关闭当前 Server 实例
-// [FIX-11] 热重启仅重建 HTTP Server，cloudflared 进程保持不动
+// TriggerRestart only affects the current listener. Duplicate requests
+// during a restart must not close the next listener.
 func TriggerRestart() {
-	restartChan <- true
+	if srv := panel.detach(false); srv != nil {
+		_ = srv.Close()
+	}
 }
 
-// GracefulShutdown 优雅关闭当前活跃的 HTTP Server（由 main.go 信号处理调用）
 func GracefulShutdown(ctx context.Context) {
-	activeServerMu.Lock()
-	srv := activeServerRef
-	activeServerMu.Unlock()
-
+	srv := panel.detach(true)
+	pending := panelSpeedWorkers.stop()
 	if srv != nil {
 		logger.Log.Info("正在优雅关闭 HTTP Server...")
 		if err := srv.Shutdown(ctx); err != nil {
 			logger.Log.Warn("HTTP Server 优雅关闭超时，强制关闭", "error", err)
 			srv.Close()
+		}
+	}
+	for _, done := range pending {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			logger.Log.Warn("等待测速任务退出超时")
+			return
 		}
 	}
 }
@@ -263,6 +290,9 @@ func Start(tmplFS embed.FS) {
 	service.InitCertManager() // 初始化证书目录
 	//避免空指针报错
 	service.InitMihomo()
+	if err := recoverAirportSpeedTests(); err != nil {
+		logger.Log.Warn("恢复中断的测速记录失败", "error", err)
+	}
 	service.InitTrafficThresholdCache()
 	service.StartTrafficPersistence()
 	service.StartTrafficAutoResetLoop()
@@ -468,7 +498,7 @@ func Start(tmplFS embed.FS) {
 	service.InitNodeNotifyConfigCache()
 
 	// 启动 Telegram Bot 后台服务 (不阻塞 Web 线程)
-	go service.StartTelegramBot()
+	go service.RestartTelegramBot()
 
 	// 标记是否是首次启动（用于判断是否自动拉起 Tunnel）
 	firstBoot := true
@@ -504,21 +534,9 @@ func Start(tmplFS embed.FS) {
 			}
 		}
 
-		// 存储活跃 server 引用，供 GracefulShutdown 使用
-		activeServerMu.Lock()
-		activeServerRef = activeServer
-		activeServerMu.Unlock()
-
-		// [后台协程] 监听重启信号
-		// 功能：一旦接收到 TriggerRestart 发送的信号，就强制关闭当前的 Server 实例
-		// [FIX-11] 热重启仅关闭 HTTP Server，cloudflared 保持运行
-		go func(srv *http.Server) {
-			<-restartChan // 阻塞等待通道信号
-			logger.Log.Info("收到重启信号，正在卸载当前网络服务...")
-			if srv != nil {
-				srv.Close() // 强制关闭服务，释放监听端口
-			}
-		}(activeServer)
+		if !panel.publish(activeServer) {
+			return
+		}
 
 		// [主线程] 启动服务并阻塞
 		var serveErr error

@@ -57,7 +57,6 @@ type CommandHandler func(cmd ServerCommand, reply func(CommandResult))
 
 // cmdTask 命令任务（用于 worker 队列）
 type cmdTask struct {
-	ctx       context.Context
 	cmd       ServerCommand
 	replyFunc func(CommandResult)
 }
@@ -85,9 +84,8 @@ type Reporter struct {
 	maxBackoff      time.Duration
 	lastConnectedAt time.Time
 	commandHandler  CommandHandler
+	onConnect       func(context.Context)
 	readCtxCancel   context.CancelFunc
-	// 命令并发限流
-	cmdCh chan cmdTask
 }
 
 // NewReporter 创建上报器实例
@@ -95,7 +93,6 @@ func NewReporter(cfg *Config) *Reporter {
 	return &Reporter{
 		cfg:        cfg,
 		maxBackoff: 15 * time.Second,
-		cmdCh:      make(chan cmdTask, 4), // 有界队列，cap=4
 	}
 }
 
@@ -160,13 +157,19 @@ func (r *Reporter) Connect(ctx context.Context) error {
 	readCtx, readCancel := context.WithCancel(ctx)
 	r.readCtxCancel = readCancel
 
-	// 启动命令 worker（2 个固定 worker，防止命令突发 goroutine 爆炸）
-	for i := 0; i < 2; i++ {
-		go r.cmdWorker(readCtx)
-	}
-
-	go r.startReadLoop(readCtx, conn)
+	// Runtime serializes configuration mutations. A single FIFO per session
+	// also preserves wire order and prevents a retired worker taking new tasks.
+	commands := make(chan cmdTask, 4)
+	go r.cmdWorker(readCtx, commands)
+	go func() {
+		defer readCancel()
+		r.startReadLoop(readCtx, conn, commands)
+	}()
 	go r.startPingLoop(readCtx, conn)
+	// Heartbeats and the read loop must not wait for public IP discovery.
+	if r.onConnect != nil {
+		go r.onConnect(readCtx)
+	}
 
 	log.Printf("[Agent] WebSocket 已连接: %s", r.cfg.WSURL)
 	return nil
@@ -202,19 +205,19 @@ func (r *Reporter) startPingLoop(ctx context.Context, conn *websocket.Conn) {
 }
 
 // cmdWorker 命令执行 worker，从有界 channel 读取任务
-func (r *Reporter) cmdWorker(ctx context.Context) {
+func (r *Reporter) cmdWorker(ctx context.Context, commands <-chan cmdTask) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case task, ok := <-r.cmdCh:
+		case task, ok := <-commands:
 			if !ok {
 				return
 			}
 			r.mu.Lock()
 			handler := r.commandHandler
 			r.mu.Unlock()
-			if handler != nil && (task.ctx == nil || task.ctx.Err() == nil) {
+			if handler != nil && ctx.Err() == nil {
 				handler(task.cmd, task.replyFunc)
 			}
 		}
@@ -223,7 +226,7 @@ func (r *Reporter) cmdWorker(ctx context.Context) {
 
 // startReadLoop 读取后端下发的消息（命令）
 // 优化：使用轻量 msgPeek 结构体探测 type 字段，避免 map[string]interface{} 堆分配
-func (r *Reporter) startReadLoop(ctx context.Context, conn *websocket.Conn) {
+func (r *Reporter) startReadLoop(ctx context.Context, conn *websocket.Conn, commands chan<- cmdTask) {
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
@@ -279,7 +282,7 @@ func (r *Reporter) startReadLoop(ctx context.Context, conn *websocket.Conn) {
 
 		// 通过有界 channel 分发到 worker，队列满时拒绝
 		select {
-		case r.cmdCh <- cmdTask{ctx: ctx, cmd: cmd, replyFunc: replyFunc}:
+		case commands <- cmdTask{cmd: cmd, replyFunc: replyFunc}:
 		default:
 			errCode := ""
 			if strings.HasPrefix(cmd.Action, "wg-") {
@@ -339,6 +342,10 @@ func (r *Reporter) SendLiveMessage(ctx context.Context, rxRate, txRate, counterR
 // 通过统一的 WebSocket 连接复用传输
 func (r *Reporter) SendMessage(ctx context.Context, msg *reporter.Message) error {
 	r.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		r.mu.Unlock()
+		return err
+	}
 	conn := r.conn
 	connected := r.connected
 	r.mu.Unlock()

@@ -157,10 +157,11 @@ type agentSession struct {
 	authenticated, wg, wgV2, forwarding bool
 }
 type commandOwner struct {
-	stop      *trafficThresholdRuntimeConfig
-	installID string
-	conn      *websocket.Conn
-	wg        bool
+	activation *tunnelActivation
+	stop       *trafficThresholdRuntimeConfig
+	installID  string
+	conn       *websocket.Conn
+	wg         bool
 }
 
 func validAgentSession(installID string, session agentSession) bool {
@@ -283,8 +284,8 @@ func (h *TrafficHub) disconnectAgent(installID string) {
 	}
 }
 func (h *TrafficHub) failAgentCommands(conn *websocket.Conn) {
+	var interrupted []string
 	h.cmdMu.Lock()
-	defer h.cmdMu.Unlock()
 	for id, owner := range h.cmdOwners {
 		if owner.conn == conn {
 			if ch := h.cmdResults[id]; ch != nil {
@@ -293,9 +294,16 @@ func (h *TrafficHub) failAgentCommands(conn *websocket.Conn) {
 				default:
 				}
 			}
+			if !owner.wg {
+				interrupted = append(interrupted, id)
+			}
 			delete(h.cmdResults, id)
 			delete(h.cmdOwners, id)
 		}
+	}
+	h.cmdMu.Unlock()
+	for _, id := range interrupted {
+		h.appendCommandLog(AgentCommandResult{Type: "result", CommandID: id, Status: "error", Message: "节点已断开，无法确认命令执行结果，请重新连接后检查"})
 	}
 }
 
@@ -491,7 +499,11 @@ func (r AgentCommandResult) retryableWGFailure(action string) bool {
 func (h *TrafficHub) acceptAgentResult(conn *websocket.Conn, installID string, result AgentCommandResult) bool {
 	// Finish the database write after releasing connection and identity locks.
 	var stop *trafficThresholdRuntimeConfig
+	var activation *tunnelActivation
 	defer func() {
+		if activation != nil {
+			h.finishTunnelActivation(activation, installID, result)
+		}
 		if stop != nil {
 			stop.finishCommand(result)
 		}
@@ -527,11 +539,14 @@ func (h *TrafficHub) acceptAgentResult(conn *websocket.Conn, installID string, r
 	}
 	if result.Type == "result" {
 		stop = owner.stop
+		activation = owner.activation
 		delete(h.cmdResults, result.CommandID)
-		delete(h.cmdOwners, result.CommandID)
+		if activation == nil {
+			delete(h.cmdOwners, result.CommandID)
+		}
 	}
 	h.cmdMu.Unlock()
-	if !owner.wg {
+	if !owner.wg && activation == nil {
 		h.appendCommandLog(result)
 	}
 	return true

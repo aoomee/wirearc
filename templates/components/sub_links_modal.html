@@ -1575,7 +1575,7 @@
 
             if (result.status === 'success') {
                 const data = result.data;
-                currentToken = data.sub_token || '';
+                currentToken = encodeURIComponent(data.sub_token || '');
                 currentBaseUrl = data.panel_url ? data.panel_url.replace(/\/+$/, '') : window.location.origin;
                 document.getElementById('inputSubName').value = data.sub_custom_name || 'WireArc';
 

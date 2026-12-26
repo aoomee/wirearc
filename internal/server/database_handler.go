@@ -163,15 +163,15 @@ func handleDBSwitch(w http.ResponseWriter, cfg database.DBConfig, migrate bool) 
 		sendJSON(w, "error", "无法确认面板可执行文件，未切换数据库")
 		return
 	}
-	if !airportSpeedJobsMu.TryLock() {
-		sendJSON(w, "error", "测速任务操作进行中，请稍后重试")
-		return
-	}
-	defer airportSpeedJobsMu.Unlock()
-	if len(airportSpeedJobsByID) != 0 {
+	// exec replaces the panel without running deferred cleanup. Keep the
+	// admission gate closed across the cutover, including streamed tests
+	// and background tests still creating their history records.
+	release := panelSpeedWorkers.reserveIdle()
+	if release == nil {
 		sendJSON(w, "error", "请等待测速任务完成后再切换数据库")
 		return
 	}
+	defer release()
 	notified := false
 	err = service.SwitchPanelDatabase(cfg, migrate, func() {
 		notified = true
