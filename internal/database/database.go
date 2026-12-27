@@ -643,7 +643,7 @@ func autoMigrateAll(db *gorm.DB) error {
 	if err := migrateAirportNodeForeignKey(db); err != nil {
 		return fmt.Errorf("迁移机场节点外键失败: %w", err)
 	}
-	return db.AutoMigrate(
+	if err := db.AutoMigrate(
 		&NodePool{},
 		&AgentIdentity{},
 		&WGPair{},
@@ -658,7 +658,25 @@ func autoMigrateAll(db *gorm.DB) error {
 		&AirportSpeedTestHistory{},
 		&AirportSpeedTestResult{},
 		&CustomNode{},
-	)
+	); err != nil {
+		return err
+	}
+	// Older single-protocol updates stored raw strings in a JSON column.
+	// Repair only exact known names, leaving valid arrays and other data alone.
+	var legacy []string
+	if err := db.Model(&NodePool{}).Distinct("disabled_links").Where("disabled_links IN ?", SupportedProtocols).Pluck("disabled_links", &legacy).Error; err != nil {
+		return err
+	}
+	for _, proto := range legacy {
+		encoded, err := json.Marshal([]string{proto})
+		if err != nil {
+			return err
+		}
+		if err := db.Model(&NodePool{}).Where("disabled_links = ?", proto).UpdateColumn("disabled_links", string(encoded)).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func openPostgresWithRetry(cfg DBConfig, deadline time.Duration) (*gorm.DB, error) {

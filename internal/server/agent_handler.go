@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -262,20 +263,23 @@ func apiResetProtocol(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 验证节点存在
+	for _, proto := range req.Protocols {
+		if !slices.Contains(database.SupportedProtocols, proto) {
+			sendJSON(w, "error", "不支持的协议")
+			return
+		}
+	}
 	var node database.NodePool
-	if err := database.DB.Where("install_id = ?", installID).First(&node).Error; err != nil {
+	if err := database.DB.Select("uuid").Where("install_id = ?", installID).First(&node).Error; err != nil {
 		sendJSON(w, "error", "node not found")
 		return
 	}
-
 	unlockWG := service.WGAcquireNodeLocks(node.UUID)
 	defer unlockWG()
 	if err := service.WGNodeMutationAllowed(node.UUID); err != nil {
 		sendJSON(w, "error", "请先停用 WG 配对并等待清理完成，再重置或改变协议")
 		return
 	}
-
 	// 根据 action 分发处理
 	switch action {
 	case "reset":
@@ -293,44 +297,32 @@ func apiResetProtocol(w http.ResponseWriter, r *http.Request) {
 			"command_id": commandID,
 		})
 
-	case "disable":
-		// 更新数据库中节点的 disabled_links
-		disabledSet := make(map[string]bool)
+	case "disable", "enable":
+		if err := database.DB.Select("disabled_links").Where("uuid=? AND install_id=?", node.UUID, installID).First(&node).Error; err != nil {
+			sendJSON(w, "error", "读取协议状态失败")
+			return
+		}
+		disabled := make(map[string]bool)
 		for _, d := range node.DisabledLinks {
-			disabledSet[d] = true
+			disabled[d] = true
 		}
 		for _, proto := range req.Protocols {
-			disabledSet[proto] = true
+			disabled[proto] = action == "disable"
 		}
-		newDisabled := make([]string, 0, len(disabledSet))
-		for k := range disabledSet {
-			newDisabled = append(newDisabled, k)
-		}
-		if err := database.DB.Model(&database.NodePool{}).Where("install_id = ?", installID).
-			Update("disabled_links", newDisabled).Error; err != nil {
-			sendJSON(w, "error", fmt.Sprintf("更新失败: %v", err))
-			return
-		}
-		sendJSON(w, "success", "protocols disabled")
-
-	case "enable":
-		// 从 disabled_links 中移除指定协议
-		enableSet := make(map[string]bool)
-		for _, p := range req.Protocols {
-			enableSet[p] = true
-		}
-		newDisabled := make([]string, 0)
-		for _, d := range node.DisabledLinks {
-			if !enableSet[d] {
-				newDisabled = append(newDisabled, d)
+		node.DisabledLinks = make([]string, 0, len(disabled))
+		for proto, off := range disabled {
+			if off {
+				node.DisabledLinks = append(node.DisabledLinks, proto)
 			}
 		}
-		if err := database.DB.Model(&database.NodePool{}).Where("install_id = ?", installID).
-			Update("disabled_links", newDisabled).Error; err != nil {
-			sendJSON(w, "error", fmt.Sprintf("更新失败: %v", err))
+		slices.Sort(node.DisabledLinks)
+		// Use the model serializer even for a single element or the empty list.
+		result := database.DB.Model(&node).Select("DisabledLinks").Where("install_id=?", installID).Updates(&node)
+		if result.Error != nil || result.RowsAffected != 1 {
+			sendJSON(w, "error", "更新协议状态失败")
 			return
 		}
-		sendJSON(w, "success", "protocols enabled")
+		sendJSON(w, "success", "protocols "+action+"d")
 	}
 }
 

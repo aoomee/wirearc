@@ -14,7 +14,7 @@ import (
 )
 
 func TestRecheckQuotaRefusal(t *testing.T) {
-	for _, state := range []string{"ordinary", "disabled-entry", "disabled-landing", "removing"} {
+	for _, state := range []string{"ordinary", "empty-inventory", "disabled-entry", "disabled-landing", "removing"} {
 		t.Run(state, func(t *testing.T) { checkQuotaRefusal(t, state) })
 	}
 }
@@ -22,11 +22,14 @@ func TestRecheckQuotaRefusal(t *testing.T) {
 func checkQuotaRefusal(t *testing.T, state string) {
 	c, _, _ := setupQuotaTestEnv(t)
 	n := database.NodePool{UUID: "ordinary", InstallID: "cccccccccccc", Name: "ordinary", RoutingType: 1, TrafficLimit: 100, TrafficThresholdEnabled: true, TrafficThresholdPercent: 80, Links: map[string]string{"reality": "fixture"}}
+	if state == "empty-inventory" {
+		n.Links = nil
+	}
 	if state == "disabled-landing" {
 		n.RoutingType = 2
 	}
 	must23(t, c.db.Create(&n).Error)
-	if state != "ordinary" {
+	if state != "ordinary" && state != "empty-inventory" {
 		r := database.PortForward{ID: "old", EntryUUID: n.UUID, PeerUUID: "other", EntryPort: 18443, Mode: "public", Protocol: "reality", Removing: state == "removing"}
 		if state == "disabled-landing" {
 			r.EntryUUID, r.PeerUUID = r.PeerUUID, r.EntryUUID
@@ -87,6 +90,10 @@ func checkQuotaRefusal(t *testing.T, state string) {
 	must23(t, err)
 	var cmd AgentCommand
 	must23(t, json.Unmarshal(data, &cmd))
+	payload, ok := cmd.Payload.(map[string]any)
+	if !ok || payload["reason"] != "traffic-threshold-stop" {
+		t.Fatal("missing quota reset reason")
+	}
 	if cmd.Action != "reset-links" {
 		t.Fatal(cmd.Action)
 	}
@@ -138,5 +145,19 @@ func checkQuotaRefusal(t *testing.T, state string) {
 		if !stored.TrafficThresholdReached || stored.TrafficThresholdActionPending != (r.CommandID == expired.CommandID) {
 			t.Fatal("incorrect command acknowledged")
 		}
+	}
+}
+
+func TestThresholdNotificationAfterDatabaseShutdown(t *testing.T) {
+	c, _, _ := setupQuotaTestEnv(t)
+	notify := currentThresholdNotifier()
+	if notify.db != c.db || notify.log == nil {
+		t.Fatal("notification did not capture its dependencies")
+	}
+	original := database.DB
+	defer func() { database.DB = original }()
+	database.DB = nil
+	if currentThresholdNotifier().send("offline", 95, 96, 95, 100) || notify.send("disabled", 95, 96, 95, 100) {
+		t.Fatal("unconfigured notification reported success")
 	}
 }

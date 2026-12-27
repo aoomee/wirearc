@@ -58,14 +58,14 @@ type updateState struct {
 
 // Updater Agent 自动更新器（仅 Linux）
 type Updater struct {
-	mu                   sync.Mutex
-	selfPath             string       // 当前二进制绝对路径
-	stateDir             string       // 状态文件目录
-	client               *http.Client // 复用 HTTP client
-	state                updateState  // 更新状态
-	skipBackgroundUpdate func() bool  // 后台自动更新跳过回调（如 WG 配对中避免静默重启断网）
-	apiBaseURL           string       // 可选覆盖 GitHub API 基础地址（测试注入）
-	reexecFn             func(string) // 可选覆盖就地重启函数（测试注入）
+	mu                sync.Mutex
+	selfPath          string        // 当前二进制绝对路径
+	stateDir          string        // 状态文件目录
+	client            *http.Client  // 复用 HTTP client
+	state             updateState   // 更新状态
+	reserveBackground func() func() // 后台自动更新跳过回调（如 WG 配对中避免静默重启断网）
+	apiBaseURL        string        // 可选覆盖 GitHub API 基础地址（测试注入）
+	reexecFn          func(string)  // 可选覆盖就地重启函数（测试注入）
 }
 
 func (u *Updater) githubAPIBase() string {
@@ -75,12 +75,11 @@ func (u *Updater) githubAPIBase() string {
 	return "https://api.github.com"
 }
 
-// SetSkipBackgroundUpdate 注册后台定时自动更新的跳过判断回调。
-// 仅影响后台 Run() 循环，不影响管理员在面板手动触发的 TriggerCheck / TriggerCheckWithNotify。
-func (u *Updater) SetSkipBackgroundUpdate(fn func() bool) {
+// A nil release means an active route or command blocks silent replacement.
+func (u *Updater) setBackgroundGuard(reserve func() func()) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.skipBackgroundUpdate = fn
+	u.reserveBackground = reserve
 }
 
 // NewUpdater 创建更新器实例
@@ -252,9 +251,6 @@ func (u *Updater) TriggerCheckWithNotify(ctx context.Context, onBeforeReexec fun
 
 // CheckAndUpdateWithNotify 手动触发一次更新检查并返回明确的结果状态与错误。
 func (u *Updater) CheckAndUpdateWithNotify(ctx context.Context, onBeforeReexec func(targetVersion string)) (UpdateCheckOutcome, string, error) {
-	if AgentVersion == "dev" || AgentVersion == "" {
-		return UpdateOutcomeFailed, "", fmt.Errorf("dev 版本不支持更新检查")
-	}
 	return u.checkAndUpdateWithNotify(ctx, false, onBeforeReexec)
 }
 
@@ -272,13 +268,6 @@ func (u *Updater) HealthTimeout() time.Duration {
 
 // checkAndUpdate 执行一次完整的检查和更新流程（仅后台定时循环调用）
 func (u *Updater) checkAndUpdate(ctx context.Context) {
-	u.mu.Lock()
-	skipFn := u.skipBackgroundUpdate
-	u.mu.Unlock()
-	if skipFn != nil && skipFn() {
-		log.Printf("[Updater] 当前节点处于 WireGuard 转发配对状态，跳过后台自动更新（如需升级请在面板手动操作或先解除配对）")
-		return
-	}
 	_, _, _ = u.checkAndUpdateWithNotify(ctx, true, nil)
 }
 
@@ -288,6 +277,19 @@ func (u *Updater) checkAndUpdateWithNotify(ctx context.Context, isBackground boo
 	}
 	defer u.mu.Unlock()
 
+	if AgentVersion == "dev" || AgentVersion == "" {
+		return UpdateOutcomeFailed, "", fmt.Errorf("dev 版本不支持更新检查")
+	}
+	if u.IsPostUpdatePending() {
+		return UpdateOutcomeInProgress, "", nil
+	}
+	if isBackground && u.reserveBackground != nil {
+		release := u.reserveBackground()
+		if release == nil {
+			return UpdateOutcomeSkipped, "", nil
+		}
+		release()
+	}
 	channel := GetChannel()
 	log.Printf("[Updater] 开始检查更新 (当前版本: %s, 渠道: %s)", AgentVersion, channel)
 
@@ -393,11 +395,18 @@ func (u *Updater) checkAndUpdateWithNotify(ctx context.Context, isBackground boo
 		return UpdateOutcomeFailed, targetVersion, fmt.Errorf("设置可执行权限失败: %w", err)
 	}
 
-	// 二次复检：防止在下载二进制期间刚建立 WG 配对，绝不在配对态下静默替换进程
-	if isBackground && u.skipBackgroundUpdate != nil && u.skipBackgroundUpdate() {
-		log.Printf("[Updater] 下载期间检测到节点进入 WireGuard 配对状态，取消本次后台自动替换")
+	// Recheck after downloading, and fence new relay commands until exec.
+	if isBackground && u.reserveBackground != nil {
+		release := u.reserveBackground()
+		if release == nil {
+			os.Remove(tmpPath)
+			return UpdateOutcomeSkipped, targetVersion, nil
+		}
+		defer release()
+	}
+	if err := ctx.Err(); err != nil {
 		os.Remove(tmpPath)
-		return UpdateOutcomeSkipped, targetVersion, nil
+		return UpdateOutcomeFailed, targetVersion, err
 	}
 
 	// 8. staging → switching: 原子切换
@@ -409,8 +418,6 @@ func (u *Updater) checkAndUpdateWithNotify(ctx context.Context, isBackground boo
 	}
 
 	bakPath := u.selfPath + ".bak"
-	// 清理可能存在的旧 .bak
-	_ = os.Remove(bakPath)
 
 	// 优先使用硬链接备份，再用单次原子 rename 替换目标二进制，消除 selfPath 消失窗口
 	usedLink := false

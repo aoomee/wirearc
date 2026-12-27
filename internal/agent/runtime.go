@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -37,7 +38,6 @@ type Runtime struct {
 	reporter  *Reporter
 	updater   *Updater
 	logDedup  *LogDedup
-	cancel    context.CancelFunc
 	bootID    string
 	lookupIPs func(context.Context) (string, string)
 
@@ -73,7 +73,7 @@ func NewRuntime(cfg *Config, updater *Updater) *Runtime {
 // Run 启动 Agent 主循环（阻塞直到收到退出信号）
 func (rt *Runtime) Run() error {
 	// 初始化 sing-box 管理器（使用配置中的路径）
-	rt.singboxMgr = rt.createSingboxManager()
+	rt.ensureSingboxManager()
 
 	// 初始化采集器
 	if err := rt.collector.Init(); err != nil {
@@ -86,9 +86,9 @@ func (rt *Runtime) Run() error {
 	rt.reporter.SetCommandHandler(rt.handleCommand)
 
 	// 创建主 context
-	ctx, cancel := context.WithCancel(context.Background())
-	rt.cancel = cancel
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	rt.commandCtx = ctx
+	defer rt.shutdown()
 	defer cancel()
 	connectStartedAt := time.Now()
 	postUpdatePending := rt.updater != nil && rt.updater.IsPostUpdatePending()
@@ -96,9 +96,15 @@ func (rt *Runtime) Run() error {
 	if postUpdatePending {
 		postUpdateTimeout = rt.updater.HealthTimeout()
 	}
+	if rt.updater != nil {
+		rt.updater.setBackgroundGuard(rt.reserveBackgroundUpdate)
+	}
 
 	// 🆕 尝试加载协议缓存并启动 sing-box（如果缓存存在）
 	rt.initSingBox(ctx)
+	if ctx.Err() != nil {
+		return nil
+	}
 
 	// 若磁盘存在受管 WG 状态（如共享落地重启后），在首次 WS 建连前即恢复内核 WG 接口，避免重启后多轮探活超时断流。
 	if wgrelay.HasActivePairInDir(rt.wgRelayStateDir()) {
@@ -112,6 +118,9 @@ func (rt *Runtime) Run() error {
 	// 首次连接 (无限重试直到成功或被中断)
 	for {
 		if err := rt.reporter.Connect(ctx); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
 			log.Printf("[Agent] 首次连接失败: %v", err)
 			if postUpdatePending && postUpdateTimeout > 0 && time.Since(connectStartedAt) > postUpdateTimeout {
 				log.Printf("[Agent] 更新后健康检查超时（%v 内未完成首个 WS 握手），执行原地回滚...",
@@ -121,10 +130,10 @@ func (rt *Runtime) Run() error {
 				}
 				return fmt.Errorf("更新后健康检查超时（%v 内未完成首个 WS 握手）", postUpdateTimeout)
 			}
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
 			if err := rt.reporter.ReconnectWithBackoff(ctx); err != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
 				if postUpdatePending && postUpdateTimeout > 0 && time.Since(connectStartedAt) > postUpdateTimeout {
 					log.Printf("[Agent] 更新后健康检查超时（%v 内未完成首个 WS 握手），执行原地回滚...",
 						postUpdateTimeout)
@@ -132,9 +141,6 @@ func (rt *Runtime) Run() error {
 						rt.updater.RollbackAndReexec() // 不会返回
 					}
 					return fmt.Errorf("更新后健康检查超时（%v 内未完成首个 WS 握手）", postUpdateTimeout)
-				}
-				if ctx.Err() != nil {
-					return ctx.Err()
 				}
 				continue
 			}
@@ -144,7 +150,8 @@ func (rt *Runtime) Run() error {
 
 	// 启动信号监听
 	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	signal.Notify(sigCh, syscall.SIGHUP)
+	defer signal.Stop(sigCh)
 
 	// 首次 WS 连接成功，标记健康（清除崩溃计数）
 	if rt.updater != nil {
@@ -153,7 +160,6 @@ func (rt *Runtime) Run() error {
 
 	// 启动自动更新检查循环（后台 goroutine）
 	if rt.updater != nil {
-		rt.updater.SetSkipBackgroundUpdate(rt.shouldSkipBackgroundUpdate)
 		go rt.updater.Run(ctx)
 	}
 
@@ -171,17 +177,9 @@ func (rt *Runtime) Run() error {
 	for {
 		select {
 		case <-ctx.Done():
-			rt.shutdown()
 			return nil
-
-		case sig := <-sigCh:
-			switch sig {
-			case syscall.SIGHUP:
-				rt.reloadConfig()
-			case syscall.SIGINT, syscall.SIGTERM:
-				log.Printf("[Agent] 收到 %v 信号，准备退出...", sig)
-				cancel()
-			}
+		case <-sigCh:
+			rt.reloadConfig()
 
 		case <-pushTicker.C:
 			// 采集一次数据；即使网卡瞬时不可用也继续上报保活（速率为 0、计数器保持基线），
@@ -218,6 +216,15 @@ func (rt *Runtime) wgRelayStateDir() string {
 	return filepath.Join(filepath.Dir(configPath), "wg-relay")
 }
 
+func (rt *Runtime) reserveBackgroundUpdate() func() {
+	rt.commandMu.Lock()
+	if rt.shouldSkipBackgroundUpdate() || (rt.commandCtx != nil && rt.commandCtx.Err() != nil) {
+		rt.commandMu.Unlock()
+		return nil
+	}
+	return rt.commandMu.Unlock
+}
+
 // shouldSkipBackgroundUpdate 判断当前节点是否应跳过后台定时自动更新。
 // 覆盖入口节点（非直连 WG 路由）与落地节点（wg-relay 持有未释放配对）两端，
 // 防止任意一端后台静默重启导致配对断链或入口触发 fail-closed 拒流；
@@ -232,7 +239,7 @@ func (rt *Runtime) shouldSkipBackgroundUpdate() bool {
 			return true
 		}
 	}
-	return wgrelay.HasActivePairInDir(rt.wgRelayStateDir())
+	return rt.publicForwards.HasLiveRoutes() || wgrelay.HasActivePairInDir(rt.wgRelayStateDir())
 }
 
 // ensureSingboxManager 确保 singboxMgr 已初始化，若为 nil 则自动创建
@@ -267,12 +274,27 @@ func (rt *Runtime) createSingboxManager() *singbox.Manager {
 	return singbox.NewManagerWithConfig(cfgMgr, installer)
 }
 
-// initSingBox 🆕 初始化 sing-box 管理器并尝试启动
-// 配置加载优先级：
-//  1. Config.Protocols（主配置文件中的协议配置）
-//  2. protocols.json 缓存文件
-//  3. 🆕 主动从面板拉取初始化配置（使用 install_id）
-//  4. 等待后端通过 WS 下发（最终兜底）
+// The inline config is an initial seed. Once the Agent has committed
+// credentials, a restart must not resurrect the pre-reset seed.
+func (rt *Runtime) loadBootProtocols(ctx context.Context, cm *singbox.ConfigManager) error {
+	err := cm.LoadFromCache()
+	if err == nil {
+		rt.cfg.Protocols = cm.Protocols
+		return nil
+	}
+	if errors.Is(err, os.ErrNotExist) && rt.cfg.Protocols != nil && len(rt.cfg.Protocols.EnabledProtocolList()) > 0 {
+		cm.Protocols = rt.cfg.Protocols
+	} else {
+		pc, fetchErr := rt.fetchAndBuildProtocolConfig(ctx)
+		if fetchErr != nil {
+			return fmt.Errorf("协议缓存不可用 (%v)，拉取配置失败: %w", err, fetchErr)
+		}
+		cm.Protocols = pc
+		rt.cfg.Protocols = pc
+	}
+	return cm.SaveToCache()
+}
+
 func (rt *Runtime) initSingBox(ctx context.Context) {
 	// 第一时间终止遗留的 sing-box 进程（例如 Agent execve 更新后旧 sing-box 仍在运行），
 	// 防止后续初始化阶段早退或阻塞时，旧 WG 转发进程脱离租约监管继续运行。
@@ -282,36 +304,9 @@ func (rt *Runtime) initSingBox(ctx context.Context) {
 
 	cfgMgr := rt.singboxMgr.GetConfigManager()
 
-	// 优先级 1：检查主配置文件中是否已有协议配置
-	if rt.cfg.Protocols != nil && len(rt.cfg.Protocols.EnabledProtocolList()) > 0 {
-		cfgMgr.Protocols = rt.cfg.Protocols
-		log.Printf("[Agent] 从主配置加载协议配置，启用的协议: %v", cfgMgr.Protocols.EnabledProtocolList())
-		// 同步到缓存
-		if err := cfgMgr.SaveToCache(); err != nil {
-			log.Printf("[Agent] 同步协议缓存失败: %v", err)
-		}
-	} else {
-		// 优先级 2：尝试从缓存加载协议配置
-		if err := cfgMgr.LoadFromCache(); err == nil {
-			log.Printf("[Agent] 已加载协议缓存，启用的协议: %v", cfgMgr.Protocols.EnabledProtocolList())
-			// 将缓存中的协议配置同步到主配置（运行时引用）
-			rt.cfg.Protocols = cfgMgr.Protocols
-		} else {
-			// 优先级 3：🆕 主动从面板拉取初始化配置
-			log.Printf("[Agent] 协议缓存不存在或加载失败: %v，尝试从面板拉取初始化配置...", err)
-			pc, fetchErr := rt.fetchAndBuildProtocolConfig(ctx)
-			if fetchErr != nil {
-				log.Printf("[Agent] 从面板拉取初始化配置失败: %v（等待后端通过 WS 下发）", fetchErr)
-				return
-			}
-			cfgMgr.Protocols = pc
-			rt.cfg.Protocols = pc
-			log.Printf("[Agent] 已从面板拉取初始化配置，启用的协议: %v", pc.EnabledProtocolList())
-			// 持久化到缓存
-			if err := cfgMgr.SaveToCache(); err != nil {
-				log.Printf("[Agent] 保存协议缓存失败: %v", err)
-			}
-		}
+	if err := rt.loadBootProtocols(ctx, cfgMgr); err != nil {
+		log.Printf("[Agent] 启动配置未就绪，等待面板下发: %v", err)
+		return
 	}
 
 	// 确保自签证书存在
@@ -453,18 +448,17 @@ func (rt *Runtime) fetchAndBuildProtocolConfig(ctx context.Context) (*singbox.Pr
 	// 🆕 应用面板下发的自定义 SNI 配置（覆盖内置默认值）
 	applySNIConfig(pc, sniMap)
 
-	// 设置启用的协议
-	for _, proto := range enabledProtocols {
-		pc.SetEnabled(proto, true)
-	}
-
-	// 为每个启用的协议生成凭据并设置端口
+	// Never commit a partial first-boot cache. Subsequent starts prefer this
+	// file, so a bad inventory would otherwise survive panel corrections.
 	for _, proto := range enabledProtocols {
 		port := ports[proto]
-		if err := rt.generateProtocolCredentials(pc, proto, port); err != nil {
-			log.Printf("[Agent] 生成协议 %s 凭据失败: %v", proto, err)
-			// 不阻断其他协议，继续处理
+		if !singbox.ValidateProtocolName(proto) || port < 1 || port > 65535 {
+			return nil, fmt.Errorf("初始化协议或端口无效: %s (%d)", proto, port)
 		}
+		if err := rt.generateProtocolCredentials(pc, proto, port); err != nil {
+			return nil, fmt.Errorf("生成协议 %s 凭据失败: %w", proto, err)
+		}
+		pc.SetEnabled(proto, true)
 	}
 
 	return pc, nil
@@ -592,95 +586,81 @@ func (rt *Runtime) generateProtocolCredentials(pc *singbox.ProtocolConfig, proto
 		if port > 0 {
 			pc.VMess.TCPPort = port
 		}
-		rt.ensureVMessUUID(pc)
+		return ensureSharedUUID(&pc.VMess.UUID)
 	case singbox.ProtoVmessWS:
 		if port > 0 {
 			pc.VMess.WSPort = port
 		}
-		rt.ensureVMessUUID(pc)
+		return ensureSharedUUID(&pc.VMess.UUID)
 	case singbox.ProtoVmessHTTP:
 		if port > 0 {
 			pc.VMess.HTTPPort = port
 		}
-		rt.ensureVMessUUID(pc)
+		return ensureSharedUUID(&pc.VMess.UUID)
 	case singbox.ProtoVmessQUIC:
 		if port > 0 {
 			pc.VMess.QUICPort = port
 		}
-		rt.ensureVMessUUID(pc)
+		return ensureSharedUUID(&pc.VMess.UUID)
 	case singbox.ProtoVmessWST:
 		if port > 0 {
 			pc.VMess.WSTPort = port
 		}
-		rt.ensureVMessUUID(pc)
+		return ensureSharedUUID(&pc.VMess.UUID)
 	case singbox.ProtoVmessHUT:
 		if port > 0 {
 			pc.VMess.HUTPort = port
 		}
-		rt.ensureVMessUUID(pc)
+		return ensureSharedUUID(&pc.VMess.UUID)
 
 	// VLESS-TLS 族
 	case singbox.ProtoVlessWST:
 		if port > 0 {
 			pc.VlessTLS.WSTPort = port
 		}
-		rt.ensureVlessTLSUUID(pc)
+		return ensureSharedUUID(&pc.VlessTLS.UUID)
 	case singbox.ProtoVlessHUT:
 		if port > 0 {
 			pc.VlessTLS.HUTPort = port
 		}
-		rt.ensureVlessTLSUUID(pc)
+		return ensureSharedUUID(&pc.VlessTLS.UUID)
 
 	// Trojan-TLS 族
 	case singbox.ProtoTrojanWST:
 		if port > 0 {
 			pc.TrojanTLS.WSTPort = port
 		}
-		rt.ensureTrojanTLSPassword(pc)
+		return ensureTrojanTLSPassword(pc)
 	case singbox.ProtoTrojanHUT:
 		if port > 0 {
 			pc.TrojanTLS.HUTPort = port
 		}
-		rt.ensureTrojanTLSPassword(pc)
+		return ensureTrojanTLSPassword(pc)
 	}
 
 	return nil
 }
 
-// ensureVMessUUID 确保 VMess 族共用 UUID 已生成
-func (rt *Runtime) ensureVMessUUID(pc *singbox.ProtocolConfig) {
-	if pc.VMess.UUID == "" {
-		uuid, err := singbox.GenerateUUID()
-		if err != nil {
-			log.Printf("[Agent] 生成 VMess UUID 失败: %v", err)
-			return
-		}
-		pc.VMess.UUID = uuid
+func ensureSharedUUID(dst *string) error {
+	if *dst != "" {
+		return nil
 	}
+	uuid, err := singbox.GenerateUUID()
+	if err == nil {
+		*dst = uuid
+	}
+	return err
 }
 
-// ensureVlessTLSUUID 确保 VLESS-TLS 族共用 UUID 已生成
-func (rt *Runtime) ensureVlessTLSUUID(pc *singbox.ProtocolConfig) {
-	if pc.VlessTLS.UUID == "" {
-		uuid, err := singbox.GenerateUUID()
-		if err != nil {
-			log.Printf("[Agent] 生成 VLESS-TLS UUID 失败: %v", err)
-			return
-		}
-		pc.VlessTLS.UUID = uuid
+func ensureTrojanTLSPassword(pc *singbox.ProtocolConfig) error {
+	if pc.TrojanTLS.Password != "" {
+		return nil
 	}
-}
-
-// ensureTrojanTLSPassword 确保 Trojan-TLS 族共用密码已生成
-func (rt *Runtime) ensureTrojanTLSPassword(pc *singbox.ProtocolConfig) {
-	if pc.TrojanTLS.Password == "" {
-		pwd, err := singbox.GeneratePassword(16)
-		if err != nil {
-			log.Printf("[Agent] 生成 Trojan-TLS 密码失败: %v", err)
-			return
-		}
+	pwd, err := singbox.GeneratePassword(16)
+	if err == nil {
 		pc.TrojanTLS.Password = pwd
 	}
+	return err
 }
 
 func (rt *Runtime) discoverIPs(ctx context.Context) (string, string) {
@@ -844,9 +824,6 @@ func (rt *Runtime) shutdown() {
 	// 0. 输出日志去重器的累计信息
 	rt.logDedup.Flush()
 
-	if rt.cancel != nil {
-		rt.cancel()
-	}
 	rt.commandMu.Lock()
 	rt.wgRouteMu.Lock()
 	rt.stopWGRouteLease()
@@ -909,7 +886,14 @@ func (rt *Runtime) handleCommand(cmd ServerCommand, reply func(CommandResult)) {
 	case "reinstall-singbox":
 		rt.executeReinstallSingbox(cmd, reply)
 	case "check-agent-update":
-		rt.executeCheckAgentUpdate(reply)
+		var request struct {
+			Background bool `json:"background"`
+		}
+		if len(cmd.Payload) > 0 && json.Unmarshal(cmd.Payload, &request) != nil {
+			reply(CommandResult{Type: "result", Status: "error", Message: "更新参数无效"})
+			return
+		}
+		rt.executeAgentUpdate(request.Background, reply)
 	case "push-config":
 		rt.executePushConfig(cmd, reply)
 	case "tunnel-start":
@@ -939,7 +923,7 @@ func readBootID() string {
 	return id
 }
 
-func (rt *Runtime) executeCheckAgentUpdate(reply func(CommandResult)) {
+func (rt *Runtime) executeAgentUpdate(background bool, reply func(CommandResult)) {
 	if rt.updater == nil {
 		reply(CommandResult{Type: "result", Status: "error", Message: "更新器未初始化"})
 		return
@@ -959,11 +943,13 @@ func (rt *Runtime) executeCheckAgentUpdate(reply func(CommandResult)) {
 		}
 		updateCtx, cancel := context.WithTimeout(baseCtx, 5*time.Minute)
 		defer cancel()
-		outcome, targetVer, err := rt.updater.CheckAndUpdateWithNotify(updateCtx, func(targetVersion string) {
+		outcome, targetVer, err := rt.updater.checkAndUpdateWithNotify(updateCtx, background, func(targetVersion string) {
 			// 在 syscall.Exec 前同步命令锁与 WG 路由锁，停止租约并关闭 sing-box，
 			// 避免 execve 保留旧进程树导致活动 WG 路由脱离租约继续转发，或打断在途 WG 命令。
-			rt.commandMu.Lock()
-			lockedForReexec = true
+			if !background {
+				rt.commandMu.Lock()
+				lockedForReexec = true
+			}
 			rt.wgRouteMu.Lock()
 			rt.stopWGRouteLease()
 			if rt.singboxMgr != nil {
@@ -983,6 +969,8 @@ func (rt *Runtime) executeCheckAgentUpdate(reply func(CommandResult)) {
 			return
 		}
 		switch outcome {
+		case UpdateOutcomeSkipped:
+			reply(CommandResult{Type: "result", Status: "ok", Message: "节点正在转发或处理命令，已跳过静默更新"})
 		case UpdateOutcomeInProgress:
 			reply(CommandResult{Type: "result", Status: "ok", Message: "更新任务正在进行中，请稍候"})
 		case UpdateOutcomeLocked:
@@ -1216,55 +1204,61 @@ func (rt *Runtime) executePushConfig(cmd ServerCommand, reply func(CommandResult
 	reply(CommandResult{Type: "result", Status: "ok", Message: fmt.Sprintf("配置推送完成，已启用 %d 个协议", len(payload.Protocols))})
 }
 
-// executeResetLinks 重置节点链接
-// 使用内置 Go 代码（api.ResetHandler）执行重置
-// 后端下发 payload 中包含 {"protocols": ["ss", "hy2", ...]}
+// executeResetLinks keeps manual resets reversible, but never re-enables
+// pre-quota credentials after a failed threshold rotation.
 func (rt *Runtime) executeResetLinks(cmd ServerCommand, reply func(CommandResult)) {
 	var payload struct {
 		Protocols []string          `json:"protocols"`
+		Reason    string            `json:"reason"`
 		Tunnel    *tunnelCmdPayload `json:"tunnel,omitempty"`
 	}
-	if len(cmd.Payload) > 0 {
-		json.Unmarshal(cmd.Payload, &payload)
-	}
-	if len(payload.Protocols) == 0 {
-		reply(CommandResult{Type: "result", Status: "error", Message: "未收到协议列表，无法重置"})
+	if err := json.Unmarshal(cmd.Payload, &payload); err != nil {
+		reply(CommandResult{Type: "result", Status: "error", Message: "重置参数无效"})
 		return
 	}
-
-	// 确保 sing-box 管理器已初始化（Agent 负责管理 sing-box 完整生命周期）
-	rt.ensureSingboxManager()
-
-	// 第一时间强制杀死 sing-box，释放所有端口
-	reply(CommandResult{Type: "progress", Stage: "强制停止 sing-box，释放端口..."})
-	rt.singboxMgr.ForceKill()
-
-	reply(CommandResult{Type: "progress", Stage: "使用内置管理器重置链接..."})
-
-	cfgMgr := rt.singboxMgr.GetConfigManager()
-
-	// 创建重置处理器（链接上报已迁移至 WS 通道，由下方 reportLinksUpdate 负责）
-	resetHandler := api.NewResetHandler(cfgMgr, rt.singboxMgr, "")
-
-	// 执行批量重置：sing-box 子进程必须绑定常驻 baseCtx，避免命令返回时 defer cancel() 强杀 sing-box。
-	baseCtx := rt.commandCtx
-	if baseCtx == nil {
-		baseCtx = context.Background()
+	mgr := rt.ensureSingboxManager()
+	cm := mgr.GetConfigManager()
+	quota := payload.Reason == "traffic-threshold-stop"
+	if quota {
+		// The panel can be missing the last links_update. Revoke every
+		// credential actually served here, regardless of the reported subset.
+		mgr.ForceKill()
+		payload.Protocols = cm.Protocols.EnabledProtocolList()
+		if len(payload.Protocols) == 0 {
+			reply(CommandResult{Type: "result", Status: "ok", Message: "节点无已启用协议，服务已停止"})
+			return
+		}
 	}
-	ctx, cancel := context.WithTimeout(baseCtx, 3*time.Minute)
-	defer cancel()
-	if err := resetHandler.ResetMultiple(baseCtx, payload.Protocols); err != nil {
+	candidate := cm.ProtocolCandidate()
+	reply(CommandResult{Type: "progress", Stage: "正在重置协议凭据..."})
+	ctx := rt.commandCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rotated, err := api.ResetCredentials(candidate.Protocols, payload.Protocols)
+	if err == nil {
+		if quota {
+			// Persist before starting. Even if startup fails, an Agent restart
+			// must not load the old credentials from the cache.
+			cm.Protocols = candidate.Protocols
+			rt.cfg.Protocols = cm.Protocols
+			if err = cm.SaveToCache(); err == nil {
+				if err = cm.GenerateAndSave(); err == nil {
+					err = mgr.StartAndVerify(ctx, 3*time.Second)
+				}
+			}
+		} else {
+			err = mgr.ApplyProtocols(ctx, candidate, 3*time.Second, func() error {
+				return rt.refreshTunnelAfterCoreChange(payload.Tunnel, reply)
+			})
+		}
+	}
+	if err != nil {
 		reply(CommandResult{Type: "result", Status: "error", Message: fmt.Sprintf("重置链接失败: %v", err)})
 		return
 	}
-
-	// 通过 WS 上报链接更新
-	rt.reportLinksUpdate(ctx, "reset", payload.Protocols)
-
-	if err := rt.refreshTunnelAfterCoreChange(payload.Tunnel, reply); err != nil {
-		reply(CommandResult{Type: "result", Status: "error", Message: err.Error()})
-		return
-	}
+	rt.cfg.Protocols = cm.Protocols
+	rt.reportLinksUpdate(ctx, "reset", rotated)
 	reply(CommandResult{Type: "result", Status: "ok", Message: "重置链接完成"})
 }
 

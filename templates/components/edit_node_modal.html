@@ -1527,6 +1527,8 @@
     }
 
     let editRequest = 0;
+    let editRefresh = 0;
+    let savedProtocolState = null;
     async function openEditModal(uuid) {
         const request = ++editRequest;
         isInitializingEdit = true;
@@ -1717,6 +1719,7 @@
         }
 
         updateLayoutState();
+        savedProtocolState = readProtocolState();
         editModalCard.classList.add('has-content');
         if (typeof loadNodeWGEditor === 'function') {
             loadNodeWGEditor(uuid, prefetchedWG);
@@ -2095,7 +2098,10 @@
     }
 
     // 远程重置节点协议（流式输出 - 内嵌右栏，调用新版 reset-protocol 接口）
-    function confirmResetNodeLinks() {
+    async function confirmResetNodeLinks() {
+        const request = editRequest;
+        try { await waitForNodeAutoSave(); } catch (err) { alert(err.message); return; }
+        if (request !== editRequest) return;
         const uuid = document.getElementById('editNodeUUID').value;
         const name = document.getElementById('editNodeName').value || uuid;
         if (!uuid) return;
@@ -2107,7 +2113,7 @@
             return;
         }
 
-        const protocols = node.links ? Object.keys(node.links) : [];
+        const protocols = Object.keys(savedProtocolState.links);
         if (protocols.length === 0) {
             alert('该节点没有已知协议信息，无法重置。');
             return;
@@ -2129,15 +2135,17 @@
         })
         .then(res => res.json())
         .then(data => {
+            if (request !== editRequest) return;
             if (data.status === 'success' && data.command_id) {
-                streamCommandLog(data.command_id, ok => { if (ok) refreshOpenNodeModalData(uuid); });
+                streamCommandLog(data.command_id, ok => { if (ok && request === editRequest) refreshOpenNodeModalData(uuid); });
             } else if (data.status === 'success' && data.data && data.data.command_id) {
-                streamCommandLog(data.data.command_id, ok => { if (ok) refreshOpenNodeModalData(uuid); });
+                streamCommandLog(data.data.command_id, ok => { if (ok && request === editRequest) refreshOpenNodeModalData(uuid); });
             } else {
                 appendCmdLog({ type: 'error', message: data.message || (data.data && typeof data.data === 'string' ? data.data : '命令下发失败') });
             }
         })
         .catch(err => {
+            if (request !== editRequest) return;
             appendCmdLog({ type: 'error', message: '网络错误: ' + err.message });
         })
         .finally(() => {
@@ -2315,6 +2323,35 @@
         }
         if (editNodeSaveFailed) throw new Error('节点配置保存失败，请修正后重试');
     }
+    // Compare the rendered controls with the last successful save, never
+    // with allNodesData, which can change independently after an Agent report.
+    function readProtocolState() {
+        const links = {}, ports = {}, modes = {}, disabled = {};
+        for (const card of document.querySelectorAll('#protocolListContainer .protocol-card')) {
+            const proto = card.dataset.proto;
+            const input = card.querySelector('.link-textarea');
+            const port = parseInt(card.querySelector('.proto-port-input')?.value) || 0;
+            links[proto] = !input || input.value.includes('🔒') ? '__KEEP_EXISTING__' : input.value.trim();
+            if (port > 0) ports[proto] = port;
+            modes[proto] = parseInt(card.querySelector('.proto-ipmode-item.active')?.dataset.val) || 3;
+            if (!card.querySelector('.proto-switch').checked) disabled[proto] = true;
+        }
+        const ipv4 = document.getElementById('editNodeIPV4')?.value.trim() || '';
+        const ipv6 = document.getElementById('editNodeIPV6')?.value.trim() || '';
+        return { links, ports, modes, disabled, ipv4, ipv6 };
+    }
+
+    function protocolEdits(before, after) {
+        const edits = { ipv4: before.ipv4 !== after.ipv4, ipv6: before.ipv6 !== after.ipv6 };
+        for (const key of ['links', 'ports', 'modes', 'disabled']) {
+            const keys = new Set([...Object.keys(before[key]), ...Object.keys(after[key])]);
+            edits[key] = [...keys].filter(p => before[key][p] !== after[key][p]);
+        }
+        // Deleting a card or clearing the port retains its remembered port.
+        edits.ports = edits.ports.filter(p => after.ports[p] > 0);
+        return edits;
+    }
+
     function triggerNodeAutoSave(immediate = false) {
         updateIPModeVisibility();
 
@@ -2372,10 +2409,10 @@
 
             const trafficLimitType = document.getElementById('editNodeTrafficLimitType').value || 'total';
 
-            const v4El = document.getElementById('editNodeIPV4');
-            const v6El = document.getElementById('editNodeIPV6');
-            const ipv4 = v4El ? v4El.value.trim() : "";
-            const ipv6 = v6El ? v6El.value.trim() : "";
+            const submitted = readProtocolState();
+            const { links, ports, modes, disabled, ipv4, ipv6 } = submitted;
+            const edits = protocolEdits(savedProtocolState, submitted);
+            const nodeOriginal = window.allNodesData?.[uuid];
 
             let finalRoutingType = 1;
             let finalIsBlocked = false;
@@ -2387,77 +2424,6 @@
                 finalRoutingType = uiState;
             }
 
-            const links = {};
-            const disabledLinks = [];
-            const linkIPModes = {};
-            const linkPorts = {};
-
-            // 从内存中获取节点原始数据，用于保留未在卡片中显示的端口
-            const nodeOriginal = window.allNodesData && window.allNodesData[uuid];
-            const originalLinkPorts = (nodeOriginal && nodeOriginal.link_ports) ? nodeOriginal.link_ports : {};
-
-            // 先将原始端口全部拷贝，后续卡片中的值会覆盖对应协议
-            for (const [origProto, origPort] of Object.entries(originalLinkPorts)) {
-                if (origPort > 0) linkPorts[origProto] = origPort;
-            }
-
-            const listContainer = document.getElementById('protocolListContainer');
-            const cards = listContainer.querySelectorAll('.protocol-card');
-
-            cards.forEach(card => {
-                const proto = card.getAttribute('data-proto');
-                // ✨ 核心修复：更新获取输入框的 Class 名称为 .link-textarea
-                const input = card.querySelector('.link-textarea');
-                const toggle = card.querySelector('.proto-switch');
-
-                // Get proto-level IP mode
-                const capsule = card.querySelector('.proto-ipmode-capsule');
-                let pIpMode = 3; // Default dual stack
-                if (capsule) {
-                    const activeBtn = capsule.querySelector('.proto-ipmode-item.active');
-                    if (activeBtn) {
-                        pIpMode = parseInt(activeBtn.getAttribute('data-val')) || 3;
-                    }
-                }
-
-                // Get proto-level port
-                const portInput = card.querySelector('.proto-port-input');
-                let pPort = 0;
-                if (portInput && portInput.value) {
-                    pPort = parseInt(portInput.value) || 0;
-                }
-
-                // 只要开关存在，就说明协议卡片存在
-                if (toggle) { // 只要开关存在，说明卡片未被删除
-                    linkIPModes[proto] = pIpMode;
-                    // 卡片中的端口值覆盖原始值：用户输入了则用用户值，清空则保留原始默认端口
-                    if (pPort > 0) {
-                        linkPorts[proto] = pPort;
-                    }
-                    // 如果用户清空了端口输入框，不删除原始值（已在上面从 originalLinkPorts 拷贝）
-                    if (input) {
-                        // 1. 如果有输入框 (HTTPS模式 或 新添加的协议)，正常取值
-                        const linkVal = input.value.trim();
-                        if (linkVal && !linkVal.includes('🔒')) {
-                            links[proto] = linkVal;
-                        } else if (!linkVal) {
-                            // 2. [Agent适配] 允许保存空链接协议，配合 Agent 部署后自动上报填充
-                            links[proto] = "";
-                        }
-                    } else {
-                        // 3. [关键修改] HTTP模式下的旧协议没有输入框
-                        // 我们传入一个特殊标记，告诉后端保留数据库里的原值
-                        links[proto] = "__KEEP_EXISTING__";
-                    }
-
-                    if (!toggle.checked) disabledLinks.push(proto);
-                }
-            });
-
-            // linkPorts 中的端口信息永远不删除，只做修改。
-            // 即使用户删除了协议卡片（从 links 移除），link_ports 中的端口配置仍然保留，
-            // 以便该协议将来重新添加时能继续使用之前的端口。
-
             try {
                 const response = await fetch('/api/update-node', {
                     method: 'POST',
@@ -2468,11 +2434,12 @@
                         routing_type: finalRoutingType,
                         links,
                         is_blocked: finalIsBlocked,
-                        disabled_links: disabledLinks,
+                        disabled_links: Object.keys(disabled),
                         ipv4, ipv6,
                         ip_mode: ipMode,
-                        link_ip_modes: linkIPModes,
-                        link_ports: linkPorts,
+                        link_ip_modes: modes,
+                        link_ports: ports,
+                        protocol_edits: edits,
                         traffic_reset_mode: resetMode,
                         reset_day: resetDay,
                         traffic_reset_interval_days: resetIntervalDays,
@@ -2487,6 +2454,7 @@
                 editNodeSaveFailed = !response.ok || res.status !== 'success';
 
                 if (!editNodeSaveFailed) {
+                    savedProtocolState = submitted;
                     indicator.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"></path></svg> 已保存`;
                     setTimeout(() => indicator.style.opacity = '0', 2000);
 
@@ -2874,9 +2842,12 @@
 
     async function refreshOpenNodeModalData(uuid) {
         if (!uuid || document.getElementById('editNodeUUID')?.value !== uuid) return;
+        const request = editRequest, refresh = ++editRefresh;
+        const before = savedProtocolState;
         try {
             const resp = await fetch('/api/get-nodes', { cache: 'no-store' });
             const result = await resp.json();
+            if (request !== editRequest || refresh !== editRefresh || document.getElementById('editNodeUUID')?.value !== uuid) return;
             if (result.status !== 'success' || !result.data) return;
             window.allNodesData = window.allNodesData || {};
             const cacheNodes = (nodes) => {
@@ -2887,15 +2858,19 @@
             const node = window.allNodesData[uuid];
             if (node && document.getElementById('editNodeUUID')?.value === uuid) {
                 const links = node.links || {};
+                const clean = typeof nodeWGOrdinaryChanged === 'function' && !nodeWGOrdinaryChanged();
                 document.querySelectorAll('#protocolListContainer .protocol-card').forEach(card => {
                     const proto = card.getAttribute('data-proto');
                     const ta = card.querySelector('.link-textarea');
-                    if (ta && links[proto] && !links[proto].includes('🔒')) {
+                    // A slow deployment refresh must not erase edits typed or saved in the meantime.
+                    if (!ta || ta.value.trim() !== before.links[proto] || savedProtocolState.links[proto] !== before.links[proto] || editNodeSaveRunning) return;
+                    if (links[proto] && !links[proto].includes('🔒')) {
                         ta.value = links[proto];
+                        savedProtocolState.links[proto] = ta.value.trim();
                         if (card.classList.contains('expanded')) autoResizeTextarea(ta);
                     }
                 });
-                if (typeof nodeWGEditor !== 'undefined' && typeof nodeWGOrdinarySnapshot === 'function') {
+                if (clean && typeof nodeWGEditor !== 'undefined' && typeof nodeWGOrdinarySnapshot === 'function') {
                     nodeWGEditor.baseline = nodeWGOrdinarySnapshot();
                 }
             }

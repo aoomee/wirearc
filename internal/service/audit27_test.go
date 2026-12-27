@@ -185,7 +185,7 @@ func TestAudit27LinksUpdateValidatesAndRespectsWGProtection(t *testing.T) {
 	hub := &TrafficHub{}
 	badPayload, _ := json.Marshal(wsLinksUpdatePayload{
 		IPv4:  `1.2.3.4" onclick="alert(1)`,
-		Links: map[string]string{`"><script>alert(1)</script>`: "evil://x", "hy2": "hysteria2://ok"},
+		Links: map[string]string{`"><script>alert(1)</script>`: "evil://x", "hy2": "hysteria2://ok@198.51.100.1:8443", "reality": "vless://bad@198.51.100.1:99999", "ss": "ss://"},
 	})
 	hub.handleLinksUpdate(wsMessage{InstallID: "inst-lu", Payload: badPayload}, "127.0.0.1")
 
@@ -199,7 +199,10 @@ func TestAudit27LinksUpdateValidatesAndRespectsWGProtection(t *testing.T) {
 	if _, bad := got.Links[`"><script>alert(1)</script>`]; bad {
 		t.Fatal("unsupported/XSS protocol key was stored in links")
 	}
-	if got.Links["hy2"] != "hysteria2://ok" {
+	if got.Links["reality"] != "vless://orig" || len(got.Links) != 2 {
+		t.Fatal("malformed reports replaced a working link or created a broken one")
+	}
+	if got.Links["hy2"] != "hysteria2://ok@198.51.100.1:8443" {
 		t.Fatalf("valid hy2 link not stored: %+v", got.Links)
 	}
 

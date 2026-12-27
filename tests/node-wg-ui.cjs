@@ -102,6 +102,7 @@ const makeNode=(uuid,landing=false)=>({uuid,name:uuid==='a'?'入口 A':'落地 B
    await page.evaluate(()=>{document.getElementById('editNodeTrafficLimit').value='';triggerNodeAutoSave(true);});
    await page.waitForFunction(()=>editNodeAutoSaveTimer===null && editNodeSaveRunning===0 && !editNodeSaveFailed);
    assert.equal(saves.at(-1).traffic_limit,0,'clearing traffic limit input should save unlimited (0)');
+   assert.deepEqual(saves.at(-1).protocol_edits,{ipv4:false,ipv6:false,links:[],ports:[],modes:[],disabled:[]},'traffic edit must leave Agent reports untouched');
    saveDelay=150;
    await page.evaluate(()=>{document.getElementById('editNodeTrafficLimit').value='1 GB';triggerNodeAutoSave(true);});
    await page.waitForFunction(()=>editNodeSaveRunning===1);
@@ -304,6 +305,39 @@ const makeNode=(uuid,landing=false)=>({uuid,name:uuid==='a'?'入口 A':'落地 B
    assert.equal(await page.locator('#nodeWGSetupBadge').innerText(),'落地就绪');
    const overflow=await page.locator('#editNodeModal').evaluate(e=>Array.from(e.querySelectorAll('.edit-header, #nodeWGSetup, .edit-footer')).some(el=>el.scrollWidth>el.clientWidth+1));
    assert.equal(overflow,false,'readiness bar and footer must fit narrow screens');
+   await page.evaluate(()=>closeEditModal());
+   // A report may arrive while a user edits, or after reopening another node.
+   pair=null;nodes=[makeNode('a'),makeNode('b',true)];await open();
+   const rotated=reality.replace('11111111-', '22222222-');
+   nodes[0].links.reality=rotated;
+   await page.evaluate(()=>refreshOpenNodeModalData('a'));
+   assert.equal(await page.locator('#protocolListContainer .link-textarea').inputValue(),rotated);
+   await page.evaluate(async()=>{
+    document.querySelector('#protocolListContainer .proto-port-input').value='8443';
+    triggerNodeAutoSave(true);await waitForNodeAutoSave();
+   });
+   assert.deepEqual(saves.at(-1).protocol_edits.ports,['reality']);
+   assert.deepEqual(saves.at(-1).protocol_edits.links,[],'refresh should not count as a local credential edit');
+   await page.evaluate(async()=>{
+    const refresh=refreshOpenNodeModalData('a');
+    document.querySelector('#protocolListContainer .link-textarea').value='vless://edited@203.0.113.1:8443';
+    await refresh;
+    if(!nodeWGOrdinaryChanged())throw Error('refresh hid an unpushed edit');
+    triggerNodeAutoSave(true);await waitForNodeAutoSave();
+   });
+   assert.deepEqual(saves.at(-1).protocol_edits.links,['reality']);
+   assert.deepEqual(saves.at(-1).protocol_edits.ports,[]);
+   assert.equal(saves.at(-1).links.reality,'vless://edited@203.0.113.1:8443');
+   await page.evaluate(async()=>{
+    const fetchOriginal=window.fetch;
+    let release;
+    window.fetch=(...args)=>new Promise(resolve=>{release=()=>resolve(fetchOriginal(...args))});
+    const stale=refreshOpenNodeModalData('a');
+    window.fetch=fetchOriginal;
+    await openEditModal('b');
+    release();await stale;
+   });
+   assert.equal(await page.evaluate(()=>nodeWGEditor.uuid),'b','late refresh switched the active WG editor');
    await page.evaluate(()=>closeEditModal());
    assert.deepEqual(errors,[]);await page.close();
   }

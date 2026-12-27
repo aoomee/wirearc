@@ -34,6 +34,9 @@ func TestAuditProtocolEndpoints(t *testing.T) {
 				if link == "" {
 					t.Fatal("missing generated link")
 				}
+				if reported, port, ok := inspectReportedLink(link, "", ""); !ok || reported != link || port != 8443 {
+					t.Fatal("Agent-generated endpoint rejected or changed during reporting")
+				}
 				n := ParseLinkToClashNode(link, "")
 				if n == nil {
 					t.Fatal("missing parsed node")

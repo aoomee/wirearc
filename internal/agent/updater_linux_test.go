@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -82,7 +83,7 @@ func TestLinuxUpdaterReportsExactOutcomeAndErrorsToRuntime(t *testing.T) {
 		t.Helper()
 		resCh := make(chan CommandResult, 4)
 		rt := &Runtime{updater: u}
-		rt.executeCheckAgentUpdate(func(res CommandResult) {
+		rt.executeAgentUpdate(false, func(res CommandResult) {
 			if res.Type == "result" {
 				resCh <- res
 			}
@@ -180,6 +181,24 @@ func TestLinuxUpdaterReportsExactOutcomeAndErrorsToRuntime(t *testing.T) {
 	mode = "ok"
 	targetVer = "v1.0.99"
 	mu.Unlock()
+	// A relay created during download must prevent replacement.
+	u, selfPath, reexecDone = newTestUpdater()
+	checks := 0
+	u.setBackgroundGuard(func() func() {
+		checks++
+		if checks == 2 {
+			return nil
+		}
+		return func() {}
+	})
+	outcome, _, err := u.checkAndUpdateWithNotify(context.Background(), true, nil)
+	if err != nil || outcome != UpdateOutcomeSkipped || checks != 2 || len(reexecDone) != 0 {
+		t.Fatal("missed new relay", outcome, err)
+	}
+	if b, _ := os.ReadFile(selfPath); string(b) != "old-binary" {
+		t.Fatal("silent update replaced protected binary")
+	}
+
 	u, selfPath, reexecDone = newTestUpdater()
 	res = runCheck(u)
 	if res.Status != "ok" || !strings.Contains(res.Message, "已升级至 v1.0.99") {

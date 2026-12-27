@@ -179,7 +179,7 @@ func CheckAndHandleNodeTrafficThreshold(node *database.NodePool, usedBytes int64
 			// Do not mark an uncommitted action complete. Retry on the next report.
 			return true
 		}
-		go SendThresholdStopNotification(node.Name, node.TrafficThresholdPercent, usedBytes, thresholdBytes, node.TrafficLimit)
+		go currentThresholdNotifier().send(node.Name, node.TrafficThresholdPercent, usedBytes, thresholdBytes, node.TrafficLimit)
 	}
 
 	if !needAction {
@@ -199,7 +199,7 @@ func CheckAndHandleNodeTrafficThreshold(node *database.NodePool, usedBytes int64
 
 	// Rotate only the over-quota node. A landing's own quota stops ALL
 	// its routes, including clients using the same VLESS credentials directly.
-	matched, reserved := stopQuotaForwards(node.UUID)
+	_, reserved := stopQuotaForwards(node.UUID)
 	if !reserved {
 		return true
 	}
@@ -213,18 +213,8 @@ func CheckAndHandleNodeTrafficThreshold(node *database.NodePool, usedBytes int64
 		protocols = append(protocols, proto)
 	}
 	sort.Strings(protocols)
-	if len(protocols) == 0 {
-		setNodeTrafficThresholdState(node, true, false)
-		if matched {
-			logger.Log.Info("端口转发节点达到流量阈值，已持久化超限状态并暂停关联转发线路",
-				"uuid", node.UUID, "install_id", node.InstallID, "source", source,
-				"percent", node.TrafficThresholdPercent, "used", usedBytes, "threshold", thresholdBytes, "limit", node.TrafficLimit)
-		} else {
-			logger.Log.Warn("阈值停机: 节点无已知协议，跳过重置", "uuid", node.UUID)
-		}
-		return true
-	}
-
+	// An empty inventory does not prove that no credentials are active.
+	// Leave the stop pending until the agent confirms local enforcement.
 	payload := map[string]interface{}{
 		"protocols":                 protocols,
 		"reason":                    "traffic-threshold-stop",

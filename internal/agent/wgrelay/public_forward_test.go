@@ -35,6 +35,9 @@ func TestPublicForwardsRevisionFencingAndValidation(t *testing.T) {
 	pf.routes = map[string]publicRoute{
 		p5.PairID: {config: p5, proxy: startProxy(l, func(ctx context.Context) (net.Conn, error) { return nil, errors.New("unused") })},
 	}
+	if !pf.HasLiveRoutes() {
+		t.Fatal("live route not detected")
+	}
 
 	// Stale remove (rev 4 < 5) must be rejected and leave listener alive.
 	staleStop, _ := json.Marshal(Payload{PairID: p5.PairID, Revision: 4})
@@ -57,7 +60,7 @@ func TestPublicForwardsRevisionFencingAndValidation(t *testing.T) {
 	if err != nil || st.Phase != "removed" {
 		t.Fatalf("expected clean removal at rev 6, got st=%+v err=%v", st, err)
 	}
-	if _, ok := pf.routes[p5.PairID]; ok {
+	if _, ok := pf.routes[p5.PairID]; ok || pf.HasLiveRoutes() {
 		t.Fatal("route still present after removal")
 	}
 

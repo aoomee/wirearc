@@ -532,6 +532,11 @@ func (cm *ConfigManager) LoadFromCache() error {
 		return fmt.Errorf("解析协议缓存失败: %w", err)
 	}
 
+	// null and {} are valid JSON but not a saved protocol inventory.
+	// An explicitly empty map, in contrast, represents no enabled listeners.
+	if pc.EnabledProtocols == nil {
+		return fmt.Errorf("协议缓存缺少 enabled_protocols [%s]", cm.protocolsPath)
+	}
 	cm.Protocols = &pc
 	return nil
 }

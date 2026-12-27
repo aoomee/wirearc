@@ -110,6 +110,7 @@ func runAgentStartupSilentUpdateCheck(ctx context.Context) (retErr error) {
 
 	// ── 第一轮：纯版本号比较，筛选出需要更新的节点 ──
 	type needUpdateNode struct {
+		UUID      string
 		InstallID string
 		Name      string
 		DBVersion string
@@ -168,6 +169,7 @@ func runAgentStartupSilentUpdateCheck(ctx context.Context) (retErr error) {
 		}
 
 		needUpdate = append(needUpdate, needUpdateNode{
+			UUID:      node.UUID,
 			InstallID: installID,
 			Name:      nodeName,
 			DBVersion: dbVerRaw,
@@ -196,7 +198,11 @@ func runAgentStartupSilentUpdateCheck(ctx context.Context) (retErr error) {
 			continue
 		}
 
-		_, fireErr := FireCommandToNode(n.InstallID, "check-agent-update", map[string]interface{}{})
+		if WGNodeInUse(n.UUID) || PortForwardNodeInUse(n.UUID) {
+			skippedWG++
+			continue
+		}
+		_, fireErr := FireCommandToNode(n.InstallID, "check-agent-update", map[string]interface{}{"background": true})
 		if fireErr != nil {
 			skippedFireErr++
 			logger.Log.Debug("启动静默 Agent 更新命令下发失败",

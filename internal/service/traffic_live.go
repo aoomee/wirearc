@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"math"
 	"net/http"
 	"net/netip"
@@ -1735,6 +1736,18 @@ func (h *TrafficHub) handleNewMessageType(data []byte, msgType string, clientIP 
 	}
 }
 
+// Panel autosaves and Agent reports both merge JSON columns. Serialize
+// their read/modify/write sections without holding the WG command lock
+// on the websocket reader. Stripes keep memory bounded across node churn.
+var nodeReportLocks [64]sync.Mutex
+var nodeReportSeed = maphash.MakeSeed()
+
+func LockNodeReport(installID string) func() {
+	mu := &nodeReportLocks[maphash.String(nodeReportSeed, installID)%uint64(len(nodeReportLocks))]
+	mu.Lock()
+	return mu.Unlock
+}
+
 // handleNodeOnline 🆕 处理节点上线消息
 // 更新数据库中的节点 IP（IPv4+IPv6）、地区（Region）、协议列表、链接、版本等信息
 func (h *TrafficHub) handleNodeOnline(msg wsMessage, clientIP string) {
@@ -1745,6 +1758,7 @@ func (h *TrafficHub) handleNodeOnline(msg wsMessage, clientIP string) {
 	}
 
 	installID := msg.InstallID
+	defer LockNodeReport(installID)()
 
 	// 获取节点记录
 	var node database.NodePool
@@ -1861,6 +1875,7 @@ func (h *TrafficHub) handleLinksUpdate(msg wsMessage, clientIP string) {
 	}
 
 	installID := msg.InstallID
+	defer LockNodeReport(installID)()
 
 	// 获取节点记录
 	var node database.NodePool
@@ -2013,7 +2028,7 @@ func inspectReportedLink(raw, ipv4, ipv6 string) (string, int, bool) {
 			return raw, parsed.Port, true
 		}
 	}
-	return raw, 0, true
+	return "", 0, false
 }
 
 func sanitizeReportedIP(raw string, wantV4 bool) string {

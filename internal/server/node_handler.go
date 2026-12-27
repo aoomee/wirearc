@@ -4,9 +4,11 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -168,6 +170,94 @@ func apiRenameNode(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Older clients submit a complete protocol list. The editor additionally
+// identifies local edits so an old tab cannot undo an Agent credential rotation.
+type nodeProtocolEdits struct {
+	Links    []string `json:"links"`
+	Ports    []string `json:"ports"`
+	Modes    []string `json:"modes"`
+	Disabled []string `json:"disabled"`
+	IPv4     bool     `json:"ipv4"`
+	IPv6     bool     `json:"ipv6"`
+}
+
+func mergeProtocolEdits[T any](stored, submitted map[string]T, keys []string) map[string]T {
+	result := make(map[string]T, len(stored))
+	maps.Copy(result, stored)
+	for _, key := range keys {
+		if value, ok := submitted[key]; ok {
+			result[key] = value
+		} else {
+			delete(result, key)
+		}
+	}
+	return result
+}
+
+// Pointer fields distinguish omitted settings from explicit zero, false or empty values.
+type nodeUpdateRequest struct {
+	UUID                     string             `json:"uuid"`
+	Name                     *string            `json:"name"`
+	RoutingType              *int               `json:"routing_type"`
+	IsBlocked                *bool              `json:"is_blocked"`
+	IPV4                     *string            `json:"ipv4"`
+	IPV6                     *string            `json:"ipv6"`
+	IPMode                   *int               `json:"ip_mode"`
+	Links                    map[string]string  `json:"links"`
+	LinkPorts                map[string]int     `json:"link_ports"`
+	LinkIPModes              map[string]int     `json:"link_ip_modes"`
+	DisabledLinks            []string           `json:"disabled_links"`
+	TrafficLimitType         *string            `json:"traffic_limit_type"`
+	ResetDay                 *int               `json:"reset_day"`
+	TrafficResetMode         *string            `json:"traffic_reset_mode"`
+	TrafficResetIntervalDays *int               `json:"traffic_reset_interval_days"`
+	TrafficLimit             *int64             `json:"traffic_limit"`
+	TrafficLimitRaw          string             `json:"traffic_limit_raw"`
+	TrafficResetAnchorDate   string             `json:"traffic_reset_anchor_date"`
+	RegionOverride           *string            `json:"region_override"`
+	ProtocolEdits            *nodeProtocolEdits `json:"protocol_edits"`
+}
+
+func nodeEditValue[T any](value *T, stored T) T {
+	if value != nil {
+		return *value
+	}
+	return stored
+}
+
+func (n *nodeUpdateRequest) mergeProtocols(stored database.NodePool) {
+	edits := n.ProtocolEdits
+	if edits == nil {
+		if n.Links == nil {
+			n.Links = stored.Links
+		}
+		if n.LinkIPModes == nil {
+			n.LinkIPModes = stored.LinkIPModes
+		}
+		if n.DisabledLinks == nil {
+			n.DisabledLinks = stored.DisabledLinks
+		}
+		return
+	}
+	if !edits.IPv4 {
+		n.IPV4 = nil
+	}
+	if !edits.IPv6 {
+		n.IPV6 = nil
+	}
+	n.Links = mergeProtocolEdits(stored.Links, n.Links, edits.Links)
+	n.LinkPorts = mergeProtocolEdits(stored.LinkPorts, n.LinkPorts, edits.Ports)
+	n.LinkIPModes = mergeProtocolEdits(stored.LinkIPModes, n.LinkIPModes, edits.Modes)
+	disabled := slices.Clone(stored.DisabledLinks)
+	for _, key := range edits.Disabled {
+		disabled = slices.DeleteFunc(disabled, func(s string) bool { return s == key })
+		if slices.Contains(n.DisabledLinks, key) {
+			disabled = append(disabled, key)
+		}
+	}
+	n.DisabledLinks = disabled
+}
+
 // apiUpdateNode 更新节点信息
 // 功能：接收前端请求，更新节点的基础信息和协议链接，包含演示模式下对内置节点核心资产的保护与专业提示
 func apiUpdateNode(w http.ResponseWriter, r *http.Request) {
@@ -179,14 +269,7 @@ func apiUpdateNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req struct {
-		database.NodePool
-		TrafficLimit           *int64  `json:"traffic_limit"`
-		TrafficLimitRaw        string  `json:"traffic_limit_raw"`
-		TrafficResetAnchorDate string  `json:"traffic_reset_anchor_date"`
-		RegionOverride         *string `json:"region_override"`
-		// Add backwards compatibility explicitly if needed, but since we embedded NodePool, it has IPMode and LinkIPModes
-	}
+	var req nodeUpdateRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		sendJSON(w, "error", "无效的数据格式")
 		return
@@ -199,29 +282,23 @@ func apiUpdateNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 2. 先从数据库查出真实存在的节点 (确保拿到主键 ID 和 原有数据)
-	var targetNode database.NodePool
-	if err := database.DB.First(&targetNode, "uuid = ?", req.UUID).Error; err != nil {
-		logger.Log.Warn("更新失败: 节点不存在", "uuid", req.UUID, "ip", clientIP)
+	// Agent reports are keyed by install ID. Recheck both IDs after locking.
+	var identity database.NodePool
+	if err := database.DB.Select("install_id").First(&identity, "uuid = ?", req.UUID).Error; err != nil {
 		sendJSON(w, "error", "节点不存在")
 		return
 	}
-
-	// 记录更新前快照，用于输出精确变更日志
+	unlockReport := sync.OnceFunc(service.LockNodeReport(identity.InstallID))
+	defer unlockReport()
+	var targetNode database.NodePool
+	if err := database.DB.First(&targetNode, "uuid = ? AND install_id = ?", req.UUID, identity.InstallID).Error; err != nil {
+		sendJSON(w, "error", "节点不存在或安装信息已更改，请刷新重试")
+		return
+	}
 	oldNode := targetNode
-	oldNode.Links = make(map[string]string, len(targetNode.Links))
-	for k, v := range targetNode.Links {
-		oldNode.Links[k] = v
-	}
-	oldNode.LinkIPModes = make(map[string]int, len(targetNode.LinkIPModes))
-	for k, v := range targetNode.LinkIPModes {
-		oldNode.LinkIPModes[k] = v
-	}
-	oldNode.LinkPorts = make(map[string]int, len(targetNode.LinkPorts))
-	for k, v := range targetNode.LinkPorts {
-		oldNode.LinkPorts[k] = v
-	}
-	oldNode.DisabledLinks = append([]string(nil), targetNode.DisabledLinks...)
+	req.mergeProtocols(oldNode)
+	ipv4 := nodeEditValue(req.IPV4, oldNode.IPV4)
+	ipv6 := nodeEditValue(req.IPV6, oldNode.IPV6)
 
 	demoPath := filepath.Join("data", "debug", "demo")
 	if _, err := os.Stat(demoPath); err == nil {
@@ -229,7 +306,7 @@ func apiUpdateNode(w http.ResponseWriter, r *http.Request) {
 		if targetNode.CreatedAt.Before(AppStartTime) {
 
 			// 保护 1: 禁止修改或删除 IPv4 和 IPv6
-			if targetNode.IPV4 != req.IPV4 || targetNode.IPV6 != req.IPV6 {
+			if targetNode.IPV4 != ipv4 || targetNode.IPV6 != ipv6 {
 				logger.Log.Warn("演示模式拦截: 尝试修改或删除内置节点 IP", "uuid", req.UUID, "ip", clientIP)
 				sendJSON(w, "error", "【演示模式保护】禁止修改或清空。如需体验修改功能，请新建节点。")
 				return
@@ -259,13 +336,13 @@ func apiUpdateNode(w http.ResponseWriter, r *http.Request) {
 	// ---------------- [新增：演示模式严密保护逻辑 结束] ----------------
 
 	// 3. 将前端请求的基础字段更新到数据库对象上
-	targetNode.Name = req.Name
-	targetNode.RoutingType = req.RoutingType
-	targetNode.IsBlocked = req.IsBlocked
+	targetNode.Name = nodeEditValue(req.Name, oldNode.Name)
+	targetNode.RoutingType = nodeEditValue(req.RoutingType, oldNode.RoutingType)
+	targetNode.IsBlocked = nodeEditValue(req.IsBlocked, oldNode.IsBlocked)
 	targetNode.DisabledLinks = req.DisabledLinks
-	targetNode.IPV4 = req.IPV4
-	targetNode.IPV6 = req.IPV6
-	targetNode.IPMode = req.IPMode
+	targetNode.IPV4 = ipv4
+	targetNode.IPV6 = ipv6
+	targetNode.IPMode = nodeEditValue(req.IPMode, oldNode.IPMode)
 	if req.RegionOverride != nil {
 		code := strings.ToUpper(strings.TrimSpace(*req.RegionOverride))
 		if code == "" || code == "AUTO" {
@@ -287,13 +364,17 @@ func apiUpdateNode(w http.ResponseWriter, r *http.Request) {
 			targetNode.Region = code
 		}
 	}
-	rawResetDay := service.NormalizeNodeTrafficResetDay(req.ResetDay)
-	targetNode.TrafficResetMode = service.NormalizeTrafficResetMode(req.TrafficResetMode, rawResetDay)
+	rawResetDay := service.NormalizeNodeTrafficResetDay(nodeEditValue(req.ResetDay, oldNode.ResetDay))
+	resetMode := nodeEditValue(req.TrafficResetMode, oldNode.TrafficResetMode)
+	if req.ResetDay != nil && req.TrafficResetMode == nil {
+		resetMode = ""
+	} // legacy day-only client
+	targetNode.TrafficResetMode = service.NormalizeTrafficResetMode(resetMode, rawResetDay)
 	targetNode.ResetDay = rawResetDay
 	if targetNode.TrafficResetMode != service.TrafficResetModeFixedDay {
 		targetNode.ResetDay = 0
 	}
-	targetNode.TrafficResetIntervalDays = service.NormalizeTrafficResetIntervalDays(req.TrafficResetIntervalDays)
+	targetNode.TrafficResetIntervalDays = service.NormalizeTrafficResetIntervalDays(nodeEditValue(req.TrafficResetIntervalDays, oldNode.TrafficResetIntervalDays))
 	if anchor, err := service.ParseTrafficResetAnchorDate(req.TrafficResetAnchorDate); err != nil {
 		sendJSON(w, "error", err.Error())
 		return
@@ -304,7 +385,7 @@ func apiUpdateNode(w http.ResponseWriter, r *http.Request) {
 		a := service.ResolveTrafficResetAnchor(nil, targetNode.CreatedAt, time.Now())
 		targetNode.TrafficResetAnchorAt = &a
 	}
-	targetNode.TrafficLimitType = service.NormalizeTrafficLimitType(req.TrafficLimitType)
+	targetNode.TrafficLimitType = service.NormalizeTrafficLimitType(nodeEditValue(req.TrafficLimitType, oldNode.TrafficLimitType))
 	requestedLimit := targetNode.TrafficLimit
 	if req.TrafficLimit != nil {
 		requestedLimit = *req.TrafficLimit
@@ -365,109 +446,60 @@ func apiUpdateNode(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 5. 根据安全状态执行智能合并或全量覆盖
-	if !isSecure {
-		safeLinks := make(map[string]string)
-		safeLinkIPModes := make(map[string]int)
-		safeLinkPorts := make(map[string]int)
-
-		for k, v := range req.Links {
-			if v == "__KEEP_EXISTING__" {
-				if oldVal, ok := targetNode.Links[k]; ok {
-					safeLinks[k] = oldVal
-					// also keep existing ip mode
-					if oldMode, mok := targetNode.LinkIPModes[k]; mok {
-						safeLinkIPModes[k] = oldMode
-					}
-					// keep existing port
-					if oldPort, pok := targetNode.LinkPorts[k]; pok {
-						safeLinkPorts[k] = oldPort
-					}
+	// Preserve hidden links and remembered ports, including ports of removed cards.
+	targetNode.Links = make(map[string]string)
+	targetNode.LinkIPModes = make(map[string]int)
+	targetNode.LinkPorts = make(map[string]int)
+	maps.Copy(targetNode.LinkPorts, oldNode.LinkPorts)
+	for proto, port := range req.LinkPorts {
+		if port > 0 {
+			targetNode.LinkPorts[proto] = port
+		}
+	}
+	for proto, link := range req.Links {
+		oldLink, exists := oldNode.Links[proto]
+		if link == "__KEEP_EXISTING__" {
+			if exists {
+				targetNode.Links[proto] = oldLink
+				if mode, ok := oldNode.LinkIPModes[proto]; ok {
+					targetNode.LinkIPModes[proto] = mode
 				}
-			} else {
-				if _, exists := targetNode.Links[k]; exists {
-					safeLinks[k] = targetNode.Links[k]
-				} else {
-					safeLinks[k] = v
-				}
-				// allow updating link ip mode even if link value is safe-guarded
-				if newMode, ok := req.LinkIPModes[k]; ok {
-					safeLinkIPModes[k] = newMode
-				}
-				// allow updating link port
-				if newPort, ok := req.LinkPorts[k]; ok {
-					safeLinkPorts[k] = newPort
-				} else if oldPort, pok := targetNode.LinkPorts[k]; pok {
-					safeLinkPorts[k] = oldPort
+				if port, ok := oldNode.LinkPorts[proto]; ok {
+					targetNode.LinkPorts[proto] = port
 				}
 			}
+			continue
 		}
-
-		// 保留不在 req.Links 中但存在于 req.LinkPorts 或数据库 LinkPorts 中的端口配置。
-		// link_ports 中的端口信息永远不会被前端删除，只会被修改。
-		for proto, port := range req.LinkPorts {
-			if _, exists := safeLinkPorts[proto]; !exists && port > 0 {
-				safeLinkPorts[proto] = port
-			}
+		if !isSecure && exists {
+			link = oldLink
 		}
-		for proto, port := range targetNode.LinkPorts {
-			if _, exists := safeLinkPorts[proto]; !exists && port > 0 {
-				safeLinkPorts[proto] = port
-			}
+		targetNode.Links[proto] = link
+		if mode, ok := req.LinkIPModes[proto]; ok {
+			targetNode.LinkIPModes[proto] = mode
 		}
-
-		targetNode.Links = safeLinks
-		targetNode.LinkIPModes = safeLinkIPModes
-		targetNode.LinkPorts = safeLinkPorts
-	} else {
-		safeLinks := make(map[string]string)
-		safeLinkIPModes := make(map[string]int)
-		safeLinkPorts := make(map[string]int)
-
-		for k, v := range req.Links {
-			if v == "__KEEP_EXISTING__" {
-				if oldVal, ok := targetNode.Links[k]; ok {
-					safeLinks[k] = oldVal
-					if oldMode, mok := targetNode.LinkIPModes[k]; mok {
-						safeLinkIPModes[k] = oldMode
-					}
-					if oldPort, pok := targetNode.LinkPorts[k]; pok {
-						safeLinkPorts[k] = oldPort
-					}
-				}
-			} else {
-				safeLinks[k] = v
-				if newMode, ok := req.LinkIPModes[k]; ok {
-					safeLinkIPModes[k] = newMode
-				}
-				if newPort, ok := req.LinkPorts[k]; ok {
-					safeLinkPorts[k] = newPort
-				}
-			}
-		}
-
-		// 保留不在 req.Links 中但存在于 req.LinkPorts 或数据库 LinkPorts 中的端口配置。
-		// link_ports 中的端口信息永远不会被前端删除，只会被修改。
-		for proto, port := range req.LinkPorts {
-			if _, exists := safeLinkPorts[proto]; !exists && port > 0 {
-				safeLinkPorts[proto] = port
-			}
-		}
-		for proto, port := range targetNode.LinkPorts {
-			if _, exists := safeLinkPorts[proto]; !exists && port > 0 {
-				safeLinkPorts[proto] = port
-			}
-		}
-
-		targetNode.Links = safeLinks
-		targetNode.LinkIPModes = safeLinkIPModes
-		targetNode.LinkPorts = safeLinkPorts
 	}
 
-	// 6. 保存更新
-	// Never save a full snapshot over newer agent, accounting or tunnel state.
-	fields := []string{"Name", "RoutingType", "IsBlocked", "DisabledLinks", "IPV4", "IPV6", "IPMode",
-		"Links", "LinkIPModes", "LinkPorts", "TrafficLimitType", "TrafficLimit", "UpdatedAt"}
+	// Never write unchanged Agent state back from a panel snapshot.
+	fields := []string{"Name", "RoutingType", "IsBlocked", "IPMode",
+		"TrafficLimitType", "TrafficLimit", "UpdatedAt"}
+	if targetNode.IPV4 != oldNode.IPV4 {
+		fields = append(fields, "IPV4")
+	}
+	if targetNode.IPV6 != oldNode.IPV6 {
+		fields = append(fields, "IPV6")
+	}
+	if !maps.Equal(oldNode.Links, targetNode.Links) {
+		fields = append(fields, "Links")
+	}
+	if !maps.Equal(oldNode.LinkIPModes, targetNode.LinkIPModes) {
+		fields = append(fields, "LinkIPModes")
+	}
+	if !maps.Equal(oldNode.LinkPorts, targetNode.LinkPorts) {
+		fields = append(fields, "LinkPorts")
+	}
+	if !slices.Equal(oldNode.DisabledLinks, targetNode.DisabledLinks) {
+		fields = append(fields, "DisabledLinks")
+	}
 	if req.RegionOverride != nil {
 		fields = append(fields, "Region", "RegionManual")
 	}
@@ -486,10 +518,11 @@ func apiUpdateNode(w http.ResponseWriter, r *http.Request) {
 		sendJSON(w, "error", "数据库更新失败，请刷新后重试")
 		return
 	}
+	unlockReport()
 	// Reconciliation takes traffic locks and can acquire the WG lock itself.
 	unlockWG()
 	// Let the next report reload the committed threshold state, including pending work.
-	if req.TrafficLimit != nil || strings.TrimSpace(req.TrafficLimitRaw) != "" || req.TrafficLimitType != "" {
+	if req.TrafficLimit != nil || strings.TrimSpace(req.TrafficLimitRaw) != "" || req.TrafficLimitType != nil {
 		service.ReconcileNodeTrafficThresholdAfterConfigChange(targetNode.UUID)
 	}
 	service.DeleteNodeTrafficThresholdConfig(targetNode.InstallID)

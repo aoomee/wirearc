@@ -110,6 +110,20 @@ func (f *PublicForwards) Apply(ctx context.Context, raw []byte, remove bool) (St
 	return status, nil
 }
 
+// HasLiveRoutes is called under the Agent command lock. Expired listeners
+// can remain in the revision map until their next renewal or explicit stop.
+func (f *PublicForwards) HasLiveRoutes() bool {
+	for _, route := range f.routes {
+		route.proxy.mu.Lock()
+		active := !route.proxy.closed
+		route.proxy.mu.Unlock()
+		if active {
+			return true
+		}
+	}
+	return false
+}
+
 func (f *PublicForwards) Close() {
 	for id, r := range f.routes {
 		_ = r.proxy.close()

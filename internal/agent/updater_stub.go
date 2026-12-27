@@ -24,8 +24,10 @@ func (u *Updater) MarkHealthy() {}
 // Run 非 Linux 空操作（立即返回）
 func (u *Updater) Run(ctx context.Context) {}
 
-// SetSkipBackgroundUpdate 非 Linux 空操作
-func (u *Updater) SetSkipBackgroundUpdate(fn func() bool) {}
+func (u *Updater) setBackgroundGuard(func() func()) {}
+func (u *Updater) checkAndUpdateWithNotify(ctx context.Context, background bool, notify func(string)) (UpdateCheckOutcome, string, error) {
+	return u.CheckAndUpdateWithNotify(ctx, notify)
+}
 
 // TriggerCheck 非 Linux 不支持更新检查
 func (u *Updater) TriggerCheck(ctx context.Context) error {

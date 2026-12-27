@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"math"
 	"net"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 	"golang.org/x/net/proxy"
+	"gorm.io/gorm"
 )
 
 var (
@@ -485,7 +487,7 @@ type tgBotSocks5Config struct {
 	Pass    string
 }
 
-func loadTGBotSocks5Config() (tgBotSocks5Config, error) {
+func loadTGBotSocks5Config(db *gorm.DB) (tgBotSocks5Config, error) {
 	keys := []string{
 		"tg_bot_socks5_enabled",
 		"tg_bot_socks5_addr",
@@ -493,7 +495,7 @@ func loadTGBotSocks5Config() (tgBotSocks5Config, error) {
 		"tg_bot_socks5_pass",
 	}
 	var cfgList []database.SysConfig
-	if err := database.DB.Where("key IN ?", keys).Find(&cfgList).Error; err != nil {
+	if err := db.Where("key IN ?", keys).Find(&cfgList).Error; err != nil {
 		return tgBotSocks5Config{}, err
 	}
 
@@ -527,7 +529,11 @@ func (c telegramClient) Do(req *http.Request) (*http.Response, error) {
 }
 
 func newTelegramBotAPI(token string) (*tgbotapi.BotAPI, error) {
-	proxyCfg, err := loadTGBotSocks5Config()
+	return newTelegramBotForDB(database.DB, token)
+}
+
+func newTelegramBotForDB(db *gorm.DB, token string) (*tgbotapi.BotAPI, error) {
+	proxyCfg, err := loadTGBotSocks5Config(db)
 	if err != nil {
 		return nil, fmt.Errorf("读取 TG Bot Socks5 配置失败: %w", err)
 	}
@@ -878,12 +884,29 @@ func SendBatchSpeedTestNotification(subName, taskKey, status string, totalCount,
 	return sentAny
 }
 
-// SendThresholdStopNotification 节点达到流量阈值后发送停机通知。
-func SendThresholdStopNotification(nodeName string, thresholdPercent int, usedBytes, thresholdBytes, limitBytes int64) bool {
+// Capture dependencies before scheduling. A late worker must not use a
+// replacement database (including its bot credentials or proxy settings).
+type thresholdNotifier struct {
+	db  *gorm.DB
+	log *slog.Logger
+}
+
+func currentThresholdNotifier() thresholdNotifier {
+	log := logger.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	return thresholdNotifier{database.DB, log}
+}
+
+func (n thresholdNotifier) send(nodeName string, thresholdPercent int, usedBytes, thresholdBytes, limitBytes int64) bool {
+	if n.db == nil {
+		return false
+	}
 	keys := []string{"tg_bot_enabled", "tg_bot_token", "tg_bot_whitelist", "tg_threshold_stop_notify_enabled"}
 	var cfgList []database.SysConfig
-	if err := database.DB.Where("key IN ?", keys).Find(&cfgList).Error; err != nil {
-		logger.Log.Warn("读取 TG 阈值停机通知配置失败", "error", err)
+	if err := n.db.Where("key IN ?", keys).Find(&cfgList).Error; err != nil {
+		n.log.Warn("读取 TG 阈值停机通知配置失败", "error", err)
 		return false
 	}
 
@@ -912,9 +935,9 @@ func SendThresholdStopNotification(nodeName string, thresholdPercent int, usedBy
 		return false
 	}
 
-	bot, err := newTelegramBotAPI(token)
+	bot, err := newTelegramBotForDB(n.db, token)
 	if err != nil {
-		logger.Log.Warn("初始化 TG Bot 失败，无法发送阈值停机通知", "error", err)
+		n.log.Warn("初始化 TG Bot 失败，无法发送阈值停机通知", "error", err)
 		return false
 	}
 
@@ -928,7 +951,7 @@ func SendThresholdStopNotification(nodeName string, thresholdPercent int, usedBy
 	for _, uid := range users {
 		msg := tgbotapi.NewMessage(uid, msgText)
 		if _, err := bot.Send(msg); err != nil {
-			logger.Log.Warn("发送 TG 阈值停机通知失败", "user_id", uid, "node_name", nodeName, "error", err)
+			n.log.Warn("发送 TG 阈值停机通知失败", "user_id", uid, "node_name", nodeName, "error", err)
 			continue
 		}
 		sentAny = true
