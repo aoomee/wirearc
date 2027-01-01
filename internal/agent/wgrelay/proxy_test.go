@@ -192,3 +192,33 @@ func TestProxyTrafficCannotExtendLease(t *testing.T) {
 		}
 	})
 }
+
+func TestProxyThroughput(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, client, server := newPipeProxy()
+		defer p.close()
+		defer client.Close()
+		defer server.Close()
+		if p.throughput() != nil {
+			t.Fatal("missing interval published as idle")
+		}
+		for _, pair := range [][2]net.Conn{{client, server}, {server, client}} {
+			if _, err := pair[0].Write([]byte("test")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.ReadFull(pair[1], make([]byte, 4)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		synctest.Wait()
+		time.Sleep(2 * time.Second)
+		got := p.throughput()
+		if got == nil || *got != 32 || p.throughput() != got {
+			t.Fatal("invalid bidirectional sample")
+		}
+		time.Sleep(time.Second)
+		if *p.throughput() != 0 || *got != 32 {
+			t.Fatal("bad idle or previous sample")
+		}
+	})
+}

@@ -13,7 +13,8 @@ import (
 	"wirearc/internal/service"
 )
 
-func TestPortForwardAPIAndDeleteProtection(t *testing.T) {
+func setupForwardAPINodes(t *testing.T) (database.NodePool, database.NodePool) {
+	t.Helper()
 	wgTestDB(t)
 	if err := database.DB.AutoMigrate(&database.AgentIdentity{}, &database.WGPair{}, &database.WGPairNode{}, &database.ForwardGroup{}, &database.PortForward{}, &database.AirportNode{}, &database.CustomNode{}); err != nil {
 		t.Fatalf("automigrate: %v", err)
@@ -56,7 +57,11 @@ func TestPortForwardAPIAndDeleteProtection(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return entry, landing
+}
 
+func TestPortForwardAPIAndDeleteProtection(t *testing.T) {
+	entry, landing := setupForwardAPINodes(t)
 	// 1. POST /api/forwards creates a route on non-conflicting port 18443.
 	body, _ := json.Marshal(service.ForwardRequest{
 		EntryUUID: entry.UUID,
@@ -271,6 +276,28 @@ func TestForwardRecoveryRequestGuards(t *testing.T) {
 		apiForwards(rec, req)
 		if rec.Code != tc.code || rec.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("%s: %d", tc.url, rec.Code)
+		}
+	}
+}
+
+func TestRelayCanvasSecurity(t *testing.T) {
+	for _, tc := range []struct {
+		url, origin, header string
+		status              int
+	}{
+		{"http://example.org/api/relay-canvas", "", "1", 400},
+		{"https://example.org/api/relay-canvas", "", "", 403},
+		{"https://example.org/api/relay-canvas", "https://wrong.example", "1", 403},
+		{"https://example.org/api/relay-canvas", "https://example.org", "1", 409},
+	} {
+		req := httptest.NewRequest("POST", tc.url, strings.NewReader("{}"))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", tc.origin)
+		req.Header.Set("X-WireArc-WG", tc.header)
+		rec := httptest.NewRecorder()
+		apiRelayCanvas(rec, req)
+		if rec.Code != tc.status {
+			t.Errorf("got %d want %d: %s", rec.Code, tc.status, rec.Body.String())
 		}
 	}
 }

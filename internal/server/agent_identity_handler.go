@@ -14,6 +14,10 @@ import (
 // Admin handlers MUST be registered behind withAuthAndSecure. All credential
 // operations require HTTPS, directly or through an explicitly trusted proxy.
 func agentIdentityRequest(w http.ResponseWriter, r *http.Request, admin bool, body any) bool {
+	return decodeIdentityRequest(w, r, admin, body, 4096)
+}
+
+func decodeIdentityRequest(w http.ResponseWriter, r *http.Request, admin bool, body any, limit int64) bool {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	if r.Method != http.MethodPost {
@@ -43,7 +47,7 @@ func agentIdentityRequest(w http.ResponseWriter, r *http.Request, admin bool, bo
 			}
 		}
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	if d.Decode(body) != nil {

@@ -2055,6 +2055,22 @@
             font-size: 11px;
         }
     }
+    .sys-http-row {
+        align-items: center;
+        border: 1px solid transparent;
+        border-radius: 16px;
+        padding: 12px 16px;
+        margin-bottom: 16px;
+    }
+    .sys-http-warning { display: none; font-size: 12px; line-height: 1.5; }
+    .sys-http-row:has(:checked) {
+        border-color: rgba(255, 59, 48, 0.16);
+        background: #fff6f6;
+    }
+    .sys-http-row:has(:checked) :is(.sys-pref-title, .sys-http-warning) {
+        display: block;
+        color: #b42318;
+    }
 </style>
 
 <div class="sys-modal-overlay" id="systemSettingsModal">
@@ -2240,19 +2256,13 @@
                         </select>
                     </div>
 
-                    <div class="sys-pref-row" style="
-                            align-items: center;
-                            border: 1px solid rgba(255, 59, 48, 0.16);
-                            background: #fff6f6;
-                            border-radius: 16px;
-                            padding: 12px 16px;
-                            margin-bottom: 16px;
-                        ">
+                    <div class="sys-pref-row sys-http-row">
                         <div class="sys-pref-info">
-                            <span class="sys-pref-title" style="color: #d92d20">强制使用 HTTP（忽略安全）</span>
+                            <label class="sys-pref-title" for="sys_force_http">强制使用 HTTP</label>
+                            <span class="sys-http-warning" id="sysHttpWarning">HTTP 不加密传输，登录凭据可能泄露。</span>
                         </div>
                         <label class="sys-toggle-switch">
-                            <input type="checkbox" id="sys_force_http" onchange="triggerSysAutoSave()" />
+                            <input type="checkbox" id="sys_force_http" aria-describedby="sysHttpWarning" onchange="triggerSysAutoSave()" />
                             <span class="sys-toggle-slider"></span>
                         </label>
                     </div>

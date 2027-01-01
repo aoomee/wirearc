@@ -143,6 +143,20 @@ func forwardNodes(db *gorm.DB, r database.PortForward) (t forwardTarget, err err
 
 func CreateForward(q ForwardRequest) error {
 	q.GroupID = strings.TrimSpace(q.GroupID)
+	unlock := WGAcquireNodeLocks(q.EntryUUID, q.PeerUUID)
+	defer unlock()
+	var createdID string
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		return insertForward(tx, q, &createdID)
+	})
+	if err != nil && createdID != "" {
+		forgetForwardStops(createdID)
+	}
+	return err
+}
+
+// Caller holds the node locks and must discard stop proofs on rollback.
+func insertForward(tx *gorm.DB, q ForwardRequest, createdID *string) error {
 	if q.Priority <= 0 {
 		q.Priority = 10
 	}
@@ -152,86 +166,77 @@ func CreateForward(q ForwardRequest) error {
 	if q.Weight > 20 {
 		q.Weight = 20
 	}
-	unlock := WGAcquireNodeLocks(q.EntryUUID, q.PeerUUID)
-	defer unlock()
-	var createdID string
-	err := database.DB.Transaction(func(tx *gorm.DB) error {
-		if q.GroupID != "" {
-			var grp database.ForwardGroup
-			if err := lockForwardGroupRow(tx, q.GroupID, &grp); err != nil {
-				return errors.New("所属中转调度组不存在")
-			}
-			q.PeerUUID = grp.PeerUUID
-			q.Protocol = grp.Protocol
-			q.EntryPort = grp.EntryPort
+	if q.GroupID != "" {
+		var grp database.ForwardGroup
+		if err := lockForwardGroupRow(tx, q.GroupID, &grp); err != nil {
+			return errors.New("所属中转调度组不存在")
 		}
-		if q.EntryPort < 1 || q.EntryPort > 65535 || (q.Mode != "public" && q.Mode != "wireguard") || q.Protocol == "" {
-			return errors.New("端口、协议或传输方式无效")
-		}
-		id := uuid.New()
-		r := database.PortForward{
-			EntryRemoved: true,
-			PeerRemoved:  true,
-			Revision:     1,
-			ID:           strings.ReplaceAll(id.String(), "-", ""),
-			GroupID:      q.GroupID,
-			EntryUUID:    q.EntryUUID,
-			PeerUUID:     q.PeerUUID,
-			EntryPort:    q.EntryPort,
-			Mode:         q.Mode,
-			Protocol:     q.Protocol,
-			Priority:     q.Priority,
-			Weight:       q.Weight,
-			Enabled:      true,
-		}
-		t, err := forwardNodes(tx, r)
-		if err != nil {
-			return err
-		}
-		if err := entryPortConflict(tx, t.entry, q.EntryPort); err != nil {
-			return err
-		}
-		r.EntryInstallID = t.entry.InstallID
-		r.PeerInstallID = t.peer.InstallID
-		r.EntryIdentity = t.entryIdentity
-		r.PeerIdentity = t.peerIdentity
-		if q.Mode == "wireguard" {
-			var used []int
-			if err = tx.Model(&database.PortForward{}).Where("slot IS NOT NULL").Pluck("slot", &used).Error; err != nil {
-				return err
-			}
-			slots := make(map[int]bool, len(used))
-			for _, v := range used {
-				slots[v] = true
-			}
-			first := (int(id[0])<<8 | int(id[1])) % forwardMaxSlots
-			for i := 0; i < forwardMaxSlots; i++ {
-				slot := (first + i) % forwardMaxSlots
-				if !slots[slot] {
-					r.Slot = &slot
-					break
-				}
-			}
-			if r.Slot == nil {
-				return errors.New("没有可分配的 WG 端口与隧道地址")
-			}
-		}
-		if err = tx.Create(&r).Error; err != nil {
-			return errors.New("保存失败，请确认前置监听端口未被其他线路占用")
-		}
-		// Publish before commit so a worker cannot dispatch before we record
-		// that these newly allocated endpoints have never been touched.
-		createdID = r.ID
-		recordForwardStop(r, false)
-		if r.Mode == "wireguard" {
-			recordForwardStop(r, true)
-		}
-		return nil
-	})
-	if err != nil && createdID != "" {
-		forgetForwardStops(createdID)
+		q.PeerUUID = grp.PeerUUID
+		q.Protocol = grp.Protocol
+		q.EntryPort = grp.EntryPort
 	}
-	return err
+	if q.EntryPort < 1 || q.EntryPort > 65535 || (q.Mode != "public" && q.Mode != "wireguard") || q.Protocol == "" {
+		return errors.New("端口、协议或传输方式无效")
+	}
+	id := uuid.New()
+	r := database.PortForward{
+		EntryRemoved: true,
+		PeerRemoved:  true,
+		Revision:     1,
+		ID:           strings.ReplaceAll(id.String(), "-", ""),
+		GroupID:      q.GroupID,
+		EntryUUID:    q.EntryUUID,
+		PeerUUID:     q.PeerUUID,
+		EntryPort:    q.EntryPort,
+		Mode:         q.Mode,
+		Protocol:     q.Protocol,
+		Priority:     q.Priority,
+		Weight:       q.Weight,
+		Enabled:      true,
+	}
+	t, err := forwardNodes(tx, r)
+	if err != nil {
+		return err
+	}
+	if err := entryPortConflict(tx, t.entry, q.EntryPort); err != nil {
+		return err
+	}
+	r.EntryInstallID = t.entry.InstallID
+	r.PeerInstallID = t.peer.InstallID
+	r.EntryIdentity = t.entryIdentity
+	r.PeerIdentity = t.peerIdentity
+	if q.Mode == "wireguard" {
+		var used []int
+		if err = tx.Model(&database.PortForward{}).Where("slot IS NOT NULL").Pluck("slot", &used).Error; err != nil {
+			return err
+		}
+		slots := make(map[int]bool, len(used))
+		for _, v := range used {
+			slots[v] = true
+		}
+		first := (int(id[0])<<8 | int(id[1])) % forwardMaxSlots
+		for i := 0; i < forwardMaxSlots; i++ {
+			slot := (first + i) % forwardMaxSlots
+			if !slots[slot] {
+				r.Slot = &slot
+				break
+			}
+		}
+		if r.Slot == nil {
+			return errors.New("没有可分配的 WG 端口与隧道地址")
+		}
+	}
+	if err = tx.Create(&r).Error; err != nil {
+		return errors.New("保存失败，请确认前置监听端口未被其他线路占用")
+	}
+	// Publish before commit so a worker cannot dispatch before we record
+	// that these newly allocated endpoints have never been touched.
+	*createdID = r.ID
+	recordForwardStop(r, false)
+	if r.Mode == "wireguard" {
+		recordForwardStop(r, true)
+	}
+	return nil
 }
 
 func UpdateForwardMember(u ForwardMemberUpdate) error {
@@ -320,6 +325,7 @@ type forwardObservation struct {
 	consecutiveFails int
 	latencyMs        int64
 	activeConns      int64
+	throughputBPS    *float64
 }
 
 func forwardSpecHash(r database.PortForward, t forwardTarget) string {
@@ -973,6 +979,7 @@ func runForward(ctx context.Context, r database.PortForward) {
 			consecutiveFails: 0,
 			latencyMs:        syncedStatus.LatencyMs,
 			activeConns:      syncedStatus.ActiveConns,
+			throughputBPS:    syncedStatus.ThroughputBPS,
 		})
 		return
 	}
@@ -1042,20 +1049,22 @@ func RunPortForwards(ctx context.Context) {
 
 type ForwardView struct {
 	database.PortForward
-	CleanupConfirmation string  `json:"cleanup_confirmation,omitempty"`
-	Status              string  `json:"status"`
-	Healthy             bool    `json:"healthy"`
-	LatencyMs           int64   `json:"latency_ms,omitempty"`
-	ActiveConns         int64   `json:"active_conns,omitempty"`
-	WGPort              int     `json:"wg_port,omitempty"`
-	WGTarget            string  `json:"wg_target,omitempty"`
-	EntryName           string  `json:"entry_name,omitempty"`
-	EntryIP             string  `json:"entry_ip,omitempty"`
-	PeerName            string  `json:"peer_name,omitempty"`
-	UsedPercent         float64 `json:"used_percent,omitempty"`
-	HasTrafficLimit     bool    `json:"has_traffic_limit,omitempty"`
-	DaysUntilReset      int     `json:"days_until_reset"`
-	IsGroupActive       bool    `json:"is_group_active,omitempty"`
+	CleanupConfirmation string   `json:"cleanup_confirmation,omitempty"`
+	Status              string   `json:"status"`
+	Healthy             bool     `json:"healthy"`
+	LatencyMs           int64    `json:"latency_ms,omitempty"`
+	SampledAt           int64    `json:"sampled_at,omitempty"`
+	ThroughputBPS       *float64 `json:"throughput_bps,omitempty"`
+	ActiveConns         int64    `json:"active_conns,omitempty"`
+	WGPort              int      `json:"wg_port,omitempty"`
+	WGTarget            string   `json:"wg_target,omitempty"`
+	EntryName           string   `json:"entry_name,omitempty"`
+	EntryIP             string   `json:"entry_ip,omitempty"`
+	PeerName            string   `json:"peer_name,omitempty"`
+	UsedPercent         float64  `json:"used_percent,omitempty"`
+	HasTrafficLimit     bool     `json:"has_traffic_limit,omitempty"`
+	DaysUntilReset      int      `json:"days_until_reset"`
+	IsGroupActive       bool     `json:"is_group_active,omitempty"`
 }
 
 func ForwardList() ([]ForwardView, error) {
@@ -1085,6 +1094,12 @@ func ForwardList() ([]ForwardView, error) {
 				v.ActiveConns = obs.activeConns
 				ready := forwardRouteAgentsReady(r)
 				v.Healthy = ready && obs.fresh(time.Now())
+				if v.Healthy && !r.Removing && obs.message == "" {
+					v.SampledAt = obs.confirmedAt.UnixMilli()
+					if obs.throughputBPS != nil && *obs.throughputBPS >= 0 {
+						v.ThroughputBPS = obs.throughputBPS
+					}
+				}
 				switch {
 				case !ready:
 					v.Status = "等待 Agent 重新连接"

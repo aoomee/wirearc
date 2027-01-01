@@ -20,7 +20,7 @@ func apiForwards(w http.ResponseWriter, r *http.Request) {
 			wgPairError(w, 500, "读取线路失败")
 			return
 		}
-		groups, err := service.ListForwardGroups()
+		groups, err := service.ForwardGroupsWithRoutes(routes)
 		if err != nil {
 			wgPairError(w, 500, "读取中转调度组失败")
 			return
@@ -273,4 +273,29 @@ func apiForwardProvider(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(b)
+}
+
+func relayStudio(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := tmpl.ExecuteTemplate(w, "relays.html", nil); err != nil {
+		http.Error(w, "无法加载线路画布", 500)
+	}
+}
+
+func apiRelayCanvas(w http.ResponseWriter, r *http.Request) {
+	var q service.CanvasRequest
+	if !decodeIdentityRequest(w, r, true, &q, 128<<10) {
+		return
+	}
+	id, err := service.ApplyCanvas(q)
+	if err != nil {
+		wgPairError(w, http.StatusConflict, err.Error())
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]string{"canvas_id": id})
 }

@@ -70,18 +70,19 @@ type record struct {
 
 // Status contains no private keys, ownership tokens, or command output.
 type Status struct {
-	RouteActive       bool   `json:"route_active,omitempty"`
-	SourceDigest      string `json:"source_digest,omitempty"`
-	PairID            string `json:"pair_id"`
-	Revision          uint64 `json:"revision"`
-	Role              string `json:"role,omitempty"`
-	Interface         string `json:"interface,omitempty"`
-	PublicKey         string `json:"public_key,omitempty"`
-	Phase             string `json:"phase"`
-	TargetTCPVerified bool   `json:"target_tcp_verified"`
-	ProxyListening    bool   `json:"proxy_listening"`
-	LatencyMs         int64  `json:"latency_ms,omitempty"`
-	ActiveConns       int64  `json:"active_conns,omitempty"`
+	RouteActive       bool     `json:"route_active,omitempty"`
+	SourceDigest      string   `json:"source_digest,omitempty"`
+	PairID            string   `json:"pair_id"`
+	Revision          uint64   `json:"revision"`
+	Role              string   `json:"role,omitempty"`
+	Interface         string   `json:"interface,omitempty"`
+	PublicKey         string   `json:"public_key,omitempty"`
+	Phase             string   `json:"phase"`
+	TargetTCPVerified bool     `json:"target_tcp_verified"`
+	ProxyListening    bool     `json:"proxy_listening"`
+	LatencyMs         int64    `json:"latency_ms,omitempty"`
+	ThroughputBPS     *float64 `json:"throughput_bps,omitempty"`
+	ActiveConns       int64    `json:"active_conns,omitempty"`
 }
 
 func decodePayload(raw json.RawMessage) (Payload, error) {

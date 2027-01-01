@@ -499,6 +499,7 @@ func TestMigrateSQLitePreservesDisabledForwardsAndSwitchbackFalse(t *testing.T) 
 		t.Fatal(err)
 	}
 	if err := srcDB.Create(&ForwardGroup{
+		CanvasID: "canvas-one", CanvasName: "跨区中转",
 		ID: "grp-false", Name: "关闭自动回切组", PeerUUID: "peer-1", Protocol: "reality", EntryPort: 19001, Strategy: "failover", Switchback: true,
 	}).Error; err != nil {
 		t.Fatal(err)
@@ -527,6 +528,9 @@ func TestMigrateSQLitePreservesDisabledForwardsAndSwitchbackFalse(t *testing.T) 
 		var g ForwardGroup
 		if err := db.First(&g, "id = ?", "grp-false").Error; err != nil {
 			t.Fatalf("%s load group failed: %v", label, err)
+		}
+		if g.CanvasID != "canvas-one" || g.CanvasName != "跨区中转" {
+			t.Fatalf("%s lost relay canvas during migration", label)
 		}
 		if g.Switchback {
 			t.Fatalf("%s expected Switchback=false after migration, got true", label)
@@ -723,5 +727,35 @@ func TestAirportNodeLegacyUpgrade(t *testing.T) {
 	}
 	if err := db.Model(&AirportNode{}).Count(&count).Error; err != nil || count != 0 {
 		t.Fatalf("cascade left %d nodes: %v", count, err)
+	}
+}
+
+func TestRelayCanvasLegacySchemaUpgrade(t *testing.T) {
+	db := openIsolatedSQLite(t, filepath.Join(t.TempDir(), "legacy.db"))
+	if err := db.AutoMigrate(&ForwardGroup{}); err != nil {
+		t.Fatal(err)
+	}
+	// Reproduce an existing installation without the two canvas columns.
+	for _, stmt := range []string{
+		"DROP INDEX idx_forward_groups_canvas_id",
+		"ALTER TABLE forward_groups DROP COLUMN canvas_id",
+		"ALTER TABLE forward_groups DROP COLUMN canvas_name",
+		"INSERT INTO forward_groups (id, name, peer_uuid, protocol, entry_port, active_route_id, ddns_key_secret, switchback) VALUES ('legacy', '旧线路', 'peer', 'reality', 18443, 'active', 'test-only', 0)",
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if err := autoMigrateAll(db); err != nil {
+			t.Fatal(err)
+		}
+		var g ForwardGroup
+		if err := db.First(&g, "id = ?", "legacy").Error; err != nil {
+			t.Fatal(err)
+		}
+		if g.CanvasID != "" || g.CanvasName != "" || g.Name != "旧线路" || g.ActiveRouteID != "active" || g.Switchback || g.DDNSKeySecret != "test-only" {
+			t.Fatal("upgrade modified legacy group state")
+		}
 	}
 }

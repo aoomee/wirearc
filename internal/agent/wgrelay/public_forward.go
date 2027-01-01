@@ -106,6 +106,7 @@ func (f *PublicForwards) Apply(ctx context.Context, raw []byte, remove bool) (St
 	status.LatencyMs = latencyMs
 	if cur, ok := f.routes[p.PairID]; ok && cur.proxy != nil {
 		status.ActiveConns = cur.proxy.activeCount()
+		status.ThroughputBPS = cur.proxy.throughput()
 	}
 	return status, nil
 }

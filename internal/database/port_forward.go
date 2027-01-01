@@ -20,6 +20,9 @@ func (DNSProvider) TableName() string { return "dns_providers" }
 // and one unified listening port so the scheduler can dynamically switch the
 // active entry IP via DDNS and order subscription fallbacks.
 type ForwardGroup struct {
+	// Empty for legacy groups, which each present as a separate canvas.
+	CanvasID          string     `gorm:"size:32;index;default:''" json:"canvas_id,omitempty"`
+	CanvasName        string     `gorm:"size:64;default:''" json:"canvas_name,omitempty"`
 	ID                string     `gorm:"primaryKey;column:id;size:32" json:"id"`
 	Name              string     `gorm:"column:name;size:128;not null" json:"name"`
 	PeerUUID          string     `gorm:"column:peer_uuid;index;size:36;not null" json:"peer_uuid"`

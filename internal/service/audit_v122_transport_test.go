@@ -513,3 +513,92 @@ func TestForwardRecoveryPartial(t *testing.T) {
 		t.Fatal("partial cleanup did not converge")
 	}
 }
+
+// Use the production proxy and authenticated Agent command path. Only the
+// kernel tunnel and remote target are replaced by the audit loopback fixture.
+func TestRelayCanvasTelemetryOverWSS(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	must23(t, err)
+	addr := ln.Addr().String()
+	port := ln.Addr().(*net.TCPAddr).Port
+	must23(t, ln.Close())
+
+	// The fixture creates a dormant standalone route. Only activate the new
+	// canvas branch so that its traffic cannot be attributed to the first one.
+	ctx, _, _, dormant := auditForwardAgents(t, 1+port%65535)
+	db := database.DB
+	must23(t, db.AutoMigrate(&database.ForwardGroup{}))
+	change := CanvasChange{
+		Port: port, Protocol: dormant.Protocol, PeerUUID: dormant.PeerUUID,
+		Entries: []CanvasEntry{{UUID: dormant.EntryUUID, Mode: "wireguard"}},
+	}
+	canvasID, err := ApplyCanvas(CanvasRequest{Name: "回环联调", Changes: []CanvasChange{change}})
+	must23(t, err)
+	var route database.PortForward
+	must23(t, db.First(&route, "entry_port = ?", port).Error)
+	t.Cleanup(func() { forwardHealth.Delete(route.ID); forgetForwardStops(route.ID) })
+	sample := func() ForwardGroupView {
+		t.Helper()
+		var current database.PortForward
+		must23(t, db.First(&current, "id = ?", route.ID).Error)
+		runForward(ctx, current)
+		reconcileForwardGroups(ctx)
+		routes, err := ForwardList()
+		must23(t, err)
+		for _, r := range routes {
+			if r.ID == dormant.ID && (r.ThroughputBPS != nil || r.SampledAt != 0) {
+				t.Fatal("canvas measurements leaked into an unrelated route")
+			}
+		}
+		groups, err := ForwardGroupsWithRoutes(routes)
+		must23(t, err)
+		if len(groups) != 1 || groups[0].CanvasID != canvasID || len(groups[0].Members) != 1 {
+			t.Fatal("wrong canvas membership")
+		}
+		g := groups[0]
+		r := g.Members[0]
+		if !r.Healthy || !r.IsGroupActive || r.LatencyMs <= 0 || r.SampledAt == 0 {
+			t.Fatalf("missing verified route or latency: %s", r.Status)
+		}
+		return g
+	}
+	initial := sample()
+	conn, err := net.DialTimeout("tcp4", addr, time.Second)
+	must23(t, err)
+	defer conn.Close()
+	must23(t, conn.SetDeadline(time.Now().Add(3*time.Second)))
+	payload := strings.Repeat("wirearc", 4096)
+	_, err = io.WriteString(conn, payload)
+	must23(t, err)
+	out := make([]byte, len(payload))
+	_, err = io.ReadFull(conn, out)
+	must23(t, err)
+	if string(out) != payload {
+		t.Fatal("forwarded bytes did not match")
+	}
+	time.Sleep(1100 * time.Millisecond)
+	live := sample()
+	member := live.Members[0]
+	if member.ThroughputBPS == nil || *member.ThroughputBPS <= 0 || member.ActiveConns != 1 || member.SampledAt <= initial.Members[0].SampledAt {
+		t.Fatal("active TCP stream was not reported over WSS")
+	}
+	must23(t, conn.Close())
+	time.Sleep(1100 * time.Millisecond)
+	idle := sample()
+	if r := idle.Members[0]; r.ThroughputBPS == nil || *r.ThroughputBPS != 0 || r.ActiveConns != 0 {
+		t.Fatal("previous traffic was still being reported after idle")
+	}
+	if initial.CanvasVersion != live.CanvasVersion || live.CanvasVersion != idle.CanvasVersion {
+		t.Fatal("telemetry invalidated an unchanged draft")
+	}
+	change.ID, change.Version, change.Delete = initial.ID, initial.CanvasVersion, true
+	_, err = ApplyCanvas(CanvasRequest{ID: canvasID, Name: initial.CanvasName, Changes: []CanvasChange{change}})
+	must23(t, err)
+	var pending database.PortForward
+	must23(t, db.First(&pending, "id = ?", route.ID).Error)
+	runForward(ctx, pending)
+	if c, err := net.DialTimeout("tcp4", addr, time.Second); err == nil {
+		c.Close()
+		t.Fatal("listener survived canvas removal")
+	}
+}

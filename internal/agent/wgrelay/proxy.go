@@ -21,6 +21,9 @@ type proxy struct {
 	mu          sync.Mutex
 	sessions    map[net.Conn]struct{}
 	activeConns atomic.Int64
+	transferred atomic.Uint64
+	sampledAt   time.Time
+	lastBPS     *float64
 	closed      bool
 	lease       *time.Timer
 	wg          sync.WaitGroup
@@ -28,7 +31,7 @@ type proxy struct {
 
 func startProxy(listener net.Listener, dial func(context.Context) (net.Conn, error)) *proxy {
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &proxy{listener: listener, cancel: cancel, sessions: make(map[net.Conn]struct{})}
+	p := &proxy{sampledAt: time.Now(), listener: listener, cancel: cancel, sessions: make(map[net.Conn]struct{})}
 	// A disconnected/revoked controller must not leave an untracked public relay.
 	p.lease = time.AfterFunc(90*time.Second, func() { _ = p.close() })
 	slots := make(chan struct{}, maxSessions)
@@ -77,8 +80,8 @@ func startProxy(listener net.Listener, dial func(context.Context) (net.Conn, err
 				})
 				defer idle.Stop()
 				done := make(chan struct{})
-				go func() { copyHalf(upstream, client, idle); close(done) }()
-				copyHalf(client, upstream, idle)
+				go func() { p.copyHalf(upstream, client, idle); close(done) }()
+				p.copyHalf(client, upstream, idle)
 				<-done
 			}()
 		}
@@ -90,6 +93,26 @@ func (p *proxy) activeCount() int64 {
 		return 0
 	}
 	return p.activeConns.Load()
+}
+
+// Snapshot both TCP directions. Verify and activate may arrive back to back.
+// Never renew a lease or mistake the first sample for an idle listener.
+func (p *proxy) throughput() *float64 {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return nil
+	}
+	now := time.Now()
+	if span := now.Sub(p.sampledAt); span >= time.Second {
+		bps := float64(p.transferred.Swap(0)) * 8 / span.Seconds()
+		p.lastBPS = &bps
+		p.sampledAt = now
+	}
+	return p.lastBPS
 }
 
 func (p *proxy) renew() bool {
@@ -105,20 +128,22 @@ func (p *proxy) renew() bool {
 }
 
 type activityWriter struct {
-	dst  io.Writer
-	idle *time.Timer
+	dst         io.Writer
+	transferred *atomic.Uint64
+	idle        *time.Timer
 }
 
 func (w activityWriter) Write(b []byte) (int, error) {
 	n, err := w.dst.Write(b)
 	if n > 0 {
+		w.transferred.Add(uint64(n))
 		w.idle.Reset(sessionIdleTimeout)
 	}
 	return n, err
 }
 
-func copyHalf(dst, src net.Conn, idle *time.Timer) {
-	_, err := io.Copy(activityWriter{dst, idle}, src)
+func (p *proxy) copyHalf(dst, src net.Conn, idle *time.Timer) {
+	_, err := io.Copy(activityWriter{dst, &p.transferred, idle}, src)
 	if err != nil {
 		_ = dst.Close()
 		_ = src.Close()

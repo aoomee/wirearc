@@ -29,6 +29,13 @@ const assert = require('node:assert/strict');
    await page.goto('http://calendar.test/');
    await page.waitForFunction(() => document.getElementById('ts-status').textContent !== '加载中...');
    assert.equal(await page.locator('#ts-status').textContent(), '', `Initialization failed: ${errors.join('; ')}`);
+   for (const selector of ['#ts-trend-switch [data-mode="total"]', '#ts-dist-switch [data-interval="2"]']) {
+    await page.locator(selector).click();
+    await page.locator(selector + '.active').waitFor({ timeout: 3000 });
+   }
+   for (const chart of await page.locator('.ts-panel, .ts-svg').all()) {
+    assert.equal(await chart.evaluate(el => getComputedStyle(el).transform), 'none', 'charts stay upright at ' + width);
+   }
    const trigger = page.locator('#ts-rank-date-trigger');
    const popover = page.locator('#ts-custom-cal-popover');
    await trigger.click();

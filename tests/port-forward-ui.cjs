@@ -1,4 +1,4 @@
-// Verify the smart-relay + global DNS providers modal UI: single-row 7-tile quick actions,
+// Verify the smart-relay + global DNS providers modal UI: single-row 6-tile quick actions,
 // rounded geometry, AGENTS.md button sizes, default-collapsed drawers, global DNS provider CRUD,
 // group DDNS provider selection, XSS-safe errors, no-flicker DOM reuse, and responsive overflow.
 const { chromium } = require('playwright');
@@ -25,13 +25,16 @@ const html = `<!doctype html>
 ${indexStyle}
 </head>
 <body>
+${rawIndex.match(/<a href="\/relays" id="pfOpen"[\s\S]*?<\/a>/)[0]}
 <main class="main-content">
   <div class="top-section-grid">
     <div class="sub-card"><div class="stats-grid"><div class="stat-item"><div class="stat-num">4</div><div class="stat-label">可用总数</div></div></div></div>
     ${quickCardMarkup}
   </div>
 </main>
-${rawModal}
+</body></html>`;
+const studio = fs.readFileSync(path.join(root, 'templates/relays.html'), 'utf8')
+  .replace('{{template "port_forward_modal.html" .}}', () => rawModal) + `
 <script>
 window.__waConfirmCalls = [];
 window.waConfirm = async (msg, opts) => {
@@ -63,6 +66,7 @@ window.waConfirm = async (msg, opts) => {
 
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
+      if (url.pathname === '/relays') return route.fulfill({contentType:'text/html', body:studio});
       if (url.pathname === '/') {
         return route.fulfill({ contentType: 'text/html', body: html });
       }
@@ -168,7 +172,7 @@ window.waConfirm = async (msg, opts) => {
     ));
     await waitFiniteAnimations();
 
-    // Verify all 7 quick-action tiles stay on one single desktop row with zero overflow.
+    // Verify all 6 quick-action tiles stay on one single desktop row with zero overflow.
     for (const width of [1280, 900]) {
       await page.setViewportSize({ width, height: 800 });
       const rowCheck = await page.evaluate(() => {
@@ -181,13 +185,15 @@ window.waConfirm = async (msg, opts) => {
           docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
         };
       });
-      assert.equal(rowCheck.count, 7, 'quick-actions must render all 7 tiles');
-      assert.equal(new Set(rowCheck.tops).size, 1, `all 7 quick-action tiles must stay on one row at ${width}px: ${rowCheck.tops.join(',')}`);
+      assert.equal(rowCheck.count, 6, 'quick-actions must render all 6 tiles');
+      assert.equal(new Set(rowCheck.tops).size, 1, `all 6 quick-action tiles must stay on one row at ${width}px: ${rowCheck.tops.join(',')}`);
       assert.ok(rowCheck.gridOverflow <= 1, `quick-actions grid overflow at ${width}px: ${rowCheck.gridOverflow}`);
       assert.ok(rowCheck.docOverflow <= 1, `document overflow at ${width}px: ${rowCheck.docOverflow}`);
     }
 
     await page.setViewportSize({ width: 1280, height: 800 });
+    await page.click('#pfOpen');
+    await page.waitForURL('**/relays');
     await page.click('#pfOpen');
     await page.waitForSelector('#portForwardModal.active');
     await page.waitForSelector('#pfGroupsList .pf-state-center');
@@ -205,6 +211,8 @@ window.waConfirm = async (msg, opts) => {
         dnsDrawerHidden: document.getElementById('pfDNSDrawer').hidden,
         modalRadius: getComputedStyle(document.querySelector('.pf-modal-card')).borderRadius,
         tabsRadius: getComputedStyle(document.querySelector('.pf-tabs')).borderRadius,
+        activeTab: getComputedStyle(document.querySelector('.pf-tab-btn.active')).backgroundColor,
+        newButton: getComputedStyle(document.getElementById('pfNewBtn')).backgroundColor,
         hasFooterHint: !!document.querySelector('.pf-footer-hint'),
         hasEmptyCta: !!document.querySelector('#pfGroupsList .pf-empty-cta'),
         headH: Math.round(headBtn.height),
@@ -220,6 +228,8 @@ window.waConfirm = async (msg, opts) => {
     assert.equal(metrics.dnsDrawerHidden, true, 'create DNS provider drawer must start collapsed');
     assert.equal(metrics.modalRadius, '26px', 'modal card must use WireArc 26px rounded corners');
     assert.equal(metrics.tabsRadius, '999px', 'segmented tabs must use pill corners');
+    assert.equal(metrics.activeTab, 'rgb(234, 234, 234)', 'selected tab uses the relay toolbar highlight');
+    assert.equal(metrics.newButton, metrics.activeTab, 'primary and selected states share the same surface');
     assert.equal(metrics.hasFooterHint, false, 'footer must stay clean without redundant hint text');
     assert.equal(metrics.hasEmptyCta, true, 'empty state must provide a direct action button');
     assert.equal(metrics.headH, 30, 'header action button must be 30px tall');

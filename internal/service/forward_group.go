@@ -52,6 +52,7 @@ type ForwardGroupRequest struct {
 // ForwardGroupView is the safe API DTO for a ForwardGroup. Secrets are never exposed.
 type ForwardGroupView struct {
 	database.ForwardGroup
+	CanvasVersion        string        `json:"canvas_version"`
 	PeerName             string        `json:"peer_name"`
 	DDNSProviderName     string        `json:"ddns_provider_name,omitempty"`
 	DDNSKeyIDHint        string        `json:"ddns_key_id_hint,omitempty"`
@@ -304,49 +305,55 @@ func CreateForwardGroup(req ForwardGroupRequest) (database.ForwardGroup, error) 
 	req.ID = "" // A new group cannot exclude an existing domain owner.
 	var created database.ForwardGroup
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
-		if err := validateForwardGroupReq(tx, &req); err != nil {
-			return err
-		}
-		switchback := true
-		if req.Switchback != nil {
-			switchback = *req.Switchback
-		}
-		g := database.ForwardGroup{
-			ID:                strings.ReplaceAll(uuid.New().String(), "-", ""),
-			Name:              req.Name,
-			PeerUUID:          strings.TrimSpace(req.PeerUUID),
-			Protocol:          strings.TrimSpace(req.Protocol),
-			EntryPort:         req.EntryPort,
-			Strategy:          req.Strategy,
-			Switchback:        switchback,
-			QuotaRelayPercent: req.QuotaRelayPercent,
-			CooldownSec:       req.CooldownSec,
-			DDNSEnabled:       req.DDNSEnabled,
-			DDNSProviderID:    req.DDNSProviderID,
-			DDNSProvider:      req.DDNSProvider,
-			DDNSDomain:        req.DDNSDomain,
-			DDNSTTL:           req.DDNSTTL,
-			DDNSKeyID:         strings.TrimSpace(req.DDNSKeyID),
-			DDNSKeySecret:     strings.TrimSpace(req.DDNSKeySecret),
-		}
-		if g.DDNSProviderID != "" {
-			g.DDNSKeyID, g.DDNSKeySecret = "", ""
-		}
-		if err := requireSingleWrite(sensitiveDB(tx).Create(&g)); err != nil {
-			return err
-		}
-		// GORM omits zero-value booleans on fields tagged `default:true` during INSERT;
-		// explicitly persist false inside the same transaction when requested.
-		if !switchback {
-			if err := requireSingleWrite(tx.Model(&database.ForwardGroup{}).Where("id = ?", g.ID).Update("switchback", false)); err != nil {
-				return err
-			}
-			g.Switchback = false
-		}
-		created = g
-		return nil
+		return insertForwardGroup(tx, req, "", "", &created)
 	})
 	return created, err
+}
+
+func insertForwardGroup(tx *gorm.DB, req ForwardGroupRequest, canvasID, canvasName string, created *database.ForwardGroup) error {
+	if err := validateForwardGroupReq(tx, &req); err != nil {
+		return err
+	}
+	switchback := true
+	if req.Switchback != nil {
+		switchback = *req.Switchback
+	}
+	g := database.ForwardGroup{
+		CanvasID:          canvasID,
+		CanvasName:        canvasName,
+		ID:                strings.ReplaceAll(uuid.New().String(), "-", ""),
+		Name:              req.Name,
+		PeerUUID:          strings.TrimSpace(req.PeerUUID),
+		Protocol:          strings.TrimSpace(req.Protocol),
+		EntryPort:         req.EntryPort,
+		Strategy:          req.Strategy,
+		Switchback:        switchback,
+		QuotaRelayPercent: req.QuotaRelayPercent,
+		CooldownSec:       req.CooldownSec,
+		DDNSEnabled:       req.DDNSEnabled,
+		DDNSProviderID:    req.DDNSProviderID,
+		DDNSProvider:      req.DDNSProvider,
+		DDNSDomain:        req.DDNSDomain,
+		DDNSTTL:           req.DDNSTTL,
+		DDNSKeyID:         strings.TrimSpace(req.DDNSKeyID),
+		DDNSKeySecret:     strings.TrimSpace(req.DDNSKeySecret),
+	}
+	if g.DDNSProviderID != "" {
+		g.DDNSKeyID, g.DDNSKeySecret = "", ""
+	}
+	if err := requireSingleWrite(sensitiveDB(tx).Create(&g)); err != nil {
+		return err
+	}
+	// GORM omits zero-value booleans on fields tagged `default:true` during INSERT;
+	// explicitly persist false inside the same transaction when requested.
+	if !switchback {
+		if err := requireSingleWrite(tx.Model(&database.ForwardGroup{}).Where("id = ?", g.ID).Update("switchback", false)); err != nil {
+			return err
+		}
+		g.Switchback = false
+	}
+	*created = g
+	return nil
 }
 
 // Adding a member, editing the shared destination and deleting a group must
@@ -451,6 +458,28 @@ func UpdateForwardGroup(req ForwardGroupRequest) (database.ForwardGroup, error) 
 	return updated, err
 }
 
+func deleteForwardGroupTx(tx *gorm.DB, cur database.ForwardGroup, memberIDs *[]string) error {
+	id := cur.ID
+	if _, busy := forwardGroupOps.Load(id); busy {
+		return errors.New("调度组正在同步，请稍后再删除")
+	}
+	// Mark all member routes for agent cleanup and detach from group so no listeners orphan.
+	if err := tx.Model(&database.PortForward{}).Where("group_id = ?", id).Pluck("id", memberIDs).Error; err != nil {
+		return err
+	}
+	result := tx.Model(&database.PortForward{}).Where("group_id = ?", id).Updates(map[string]interface{}{
+		"removing": true,
+		"group_id": "",
+	})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != int64(len(*memberIDs)) {
+		return errors.New("调度组成员未全部移除，已取消删除")
+	}
+	return requireSingleWrite(tx.Delete(&cur))
+}
+
 func DeleteForwardGroup(id string) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -462,24 +491,7 @@ func DeleteForwardGroup(id string) error {
 		if err := lockForwardGroupRow(tx, id, &cur); err != nil {
 			return errors.New("中转调度组不存在")
 		}
-		if _, busy := forwardGroupOps.Load(id); busy {
-			return errors.New("调度组正在同步，请稍后再删除")
-		}
-		// Mark all member routes for agent cleanup and detach from group so no listeners orphan.
-		if err := tx.Model(&database.PortForward{}).Where("group_id = ?", id).Pluck("id", &memberIDs).Error; err != nil {
-			return err
-		}
-		result := tx.Model(&database.PortForward{}).Where("group_id = ?", id).Updates(map[string]interface{}{
-			"removing": true,
-			"group_id": "",
-		})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != int64(len(memberIDs)) {
-			return errors.New("调度组成员未全部移除，已取消删除")
-		}
-		return requireSingleWrite(tx.Delete(&cur))
+		return deleteForwardGroupTx(tx, cur, &memberIDs)
 	})
 	if err != nil {
 		return err
@@ -1014,6 +1026,11 @@ func sendForwardGroupTelegramAlert(db *gorm.DB, text string) {
 }
 
 func ListForwardGroups() ([]ForwardGroupView, error) {
+	return ForwardGroupsWithRoutes(nil)
+}
+
+// ForwardGroupsWithRoutes uses the same route observations for the list and its nested groups.
+func ForwardGroupsWithRoutes(allForwards []ForwardView) ([]ForwardGroupView, error) {
 	if database.DB == nil || !database.DB.Migrator().HasTable(&database.ForwardGroup{}) {
 		return []ForwardGroupView{}, nil
 	}
@@ -1021,9 +1038,12 @@ func ListForwardGroups() ([]ForwardGroupView, error) {
 	if err := database.DB.Order("created_at ASC").Find(&groups).Error; err != nil {
 		return nil, err
 	}
-	allForwards, err := ForwardList()
-	if err != nil {
-		return nil, err
+	if allForwards == nil {
+		var err error
+		allForwards, err = ForwardList()
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	var nodes []database.NodePool
@@ -1088,6 +1108,7 @@ func ListForwardGroups() ([]ForwardGroupView, error) {
 		})
 		out = append(out, ForwardGroupView{
 			ForwardGroup:         g,
+			CanvasVersion:        canvasVersion(g, members),
 			PeerName:             nodeByUUID[g.PeerUUID].Name,
 			DDNSProviderName:     dnsNames[g.DDNSProviderID],
 			DDNSKeyIDHint:        maskCredentialHint(creds.KeyID),

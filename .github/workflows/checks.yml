@@ -49,7 +49,7 @@ jobs:
       - name: Flush final traffic on SIGTERM
         run: python3 tests/traffic_shutdown.py
       - name: WireGuard forwarding over authenticated WSS
-        run: go test -race -tags auditv122 -run '^Test(V122WGColdStartRevision|ForwardPreCreationBackup|ForwardRecoveryPartial|ForwardQuotaAndDeletionOverWSS)$' ./internal/service
+        run: go test -race -tags auditv122 -run '^Test(V122WGColdStartRevision|ForwardPreCreationBackup|ForwardRecoveryPartial|ForwardQuotaAndDeletionOverWSS|RelayCanvasTelemetryOverWSS)$' ./internal/service
       - name: PostgreSQL migration and rollback
         run: |
           go test -count=1 -v -run '^TestMigrateToRealPostgresIfConfigured$' ./internal/database
@@ -66,11 +66,14 @@ jobs:
         run: |
           export CHROME_PATH="$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')"
           node tests/node-wg-ui.cjs
+          node tests/panel-ui.cjs
           node tests/traffic-calendar-ui.cjs
           node tests/browser-assets-ui.cjs
           node tests/password-ui.cjs
           node tests/settings-ui.cjs
           node tests/port-forward-ui.cjs
+          node tests/relay-canvas-ui.cjs
+          WIREARC_TEST_RELAY_BROWSER=1 go test -count=1 -run "^TestRelayCanvasBrowser$" ./internal/server
           node tests/sub-links-ui.cjs
           node tests/airport-ui.cjs
       - run: bash -n scripts/smoke-docker.sh

@@ -48,6 +48,13 @@ func TestIndexTemplatesRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	rendered := b.String()
+	b.Reset()
+	if err := tmpl.ExecuteTemplate(&b, "relays.html", nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "portForwardModal") || !strings.Contains(b.String(), "/api/relay-canvas") || !strings.Contains(rendered, `href="/relays"`) {
+		t.Fatal("relay studio or advanced controls missing")
+	}
 	if !strings.Contains(rendered, "WireArc") || !strings.Contains(rendered, "nodeWGEditor") {
 		t.Fatal("WireArc or Agent WG UI missing from rendered index.html")
 	}

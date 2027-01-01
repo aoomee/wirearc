@@ -118,6 +118,9 @@ const makeNode=(uuid,landing=false)=>({uuid,name:uuid==='a'?'入口 A':'落地 B
    assert.equal(await page.locator('#editNodeTrafficLimit').inputValue(),'1025.00 MB');
    assert.equal(await page.locator('#editNodeModal .edit-disclosure.is-open').count(),0,'all disclosure cards start collapsed on modal open');
    assert.equal(await page.locator('#protocolListContainer .protocol-card.expanded').count(),0,'existing protocol cards start collapsed on modal open');
+   for (const id of ['editNodeName', 'editNodeRegion']) {
+    assert.ok(await page.locator('#'+id).evaluate(input=>input.labels.length && input.labels[0].getBoundingClientRect().bottom <= input.getBoundingClientRect().top), 'label above '+id);
+   }
    await page.locator('.segment-option[data-type="1"]').focus();await page.keyboard.press('Space');
    assert.equal(await page.locator('.segment-option[data-type="1"]').getAttribute('aria-pressed'),'true');
    assert.equal(await page.locator('.segment-option[data-ipmode="0"]').getAttribute('aria-pressed'),'true','routing selection must preserve the independent IP mode');

@@ -520,6 +520,7 @@ func (m *Manager) snapshot(r *record) Status {
 		ProxyListening:    p != nil,
 		LatencyMs:         r.LastLatencyMs,
 		ActiveConns:       p.activeCount(),
+		ThroughputBPS:     p.throughput(),
 	}
 }
 func (m *Manager) result(r *record) (json.RawMessage, error) { return json.Marshal(m.snapshot(r)) }

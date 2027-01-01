@@ -3,7 +3,7 @@
     .traffic-stats-card {
         margin-top: 0;
         padding: 13px 15px 14px !important;
-        border-radius: 20px !important;
+        border-radius: 26px !important;
     }
 
     .ts-layout {
@@ -22,9 +22,9 @@
     }
 
     .ts-panel {
-        border: 1px solid #e5eaf1;
+        border: 1px solid #eee;
         border-radius: 16px;
-        background: #f8fafc;
+        background: #f6f6f6;
         box-shadow: 0 1px 3px rgba(15, 23, 42, 0.025);
         padding: 12px 14px;
         display: flex;
@@ -35,7 +35,7 @@
     }
 
     .ts-panel:hover {
-        border-color: #d6dfeb;
+        border-color: #dedede;
         box-shadow: 0 4px 12px rgba(15, 23, 42, 0.045);
     }
 
@@ -55,10 +55,13 @@
         gap: 8px;
     }
 
+    .ts-head-right { min-width: 0; }
+
     .ts-panel-title {
+        flex-shrink: 0;
         font-size: 14.5px;
         font-weight: 600;
-        color: #0f172a;
+        color: #242424;
         letter-spacing: -0.02em;
         display: inline-flex;
         align-items: center;
@@ -69,25 +72,25 @@
     .ts-rank-title .ui-icon-badge {
         border-radius: 50% !important;
         background: #ffffff !important;
-        color: #475569 !important;
-        border: 1px solid #e2e8f0;
+        color: #515151 !important;
+        border: 1px solid #eaeaea;
         box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
     }
 
     .ts-switch {
         display: inline-flex;
         align-items: center;
-        background: #eef2f6;
+        background: white;
         border-radius: 999px;
-        border: 1px solid #e2e8f0;
-        padding: 2px;
+        box-shadow: var(--shadow-dock);
+        padding: 3px;
         gap: 2px;
     }
 
     .ts-switch button {
         border: 1px solid transparent;
         background: transparent;
-        color: #64748b;
+        color: #696969;
         height: 24px;
         padding: 0 11px;
         border-radius: 999px;
@@ -102,22 +105,21 @@
     }
 
     .ts-switch button:hover {
-        color: #0f172a;
+        color: #242424;
     }
 
     .ts-switch button.active {
-        background: #ffffff;
-        color: #3749b8;
+        background: var(--primary-tint);
+        color: var(--primary);
         font-weight: 600;
-        border-color: #d6dfeb;
-        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
     }
 
     /* 瓷白极简选中节点指示器 */
     .ts-selected-node {
+        min-width: 0;
         font-size: 12px;
         font-weight: 600;
-        color: #0f172a;
+        color: #242424;
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -127,7 +129,7 @@
         background: #ffffff;
         padding: 0 11px;
         border-radius: 999px;
-        border: 1px solid #e2e8f0;
+        border: 1px solid #eaeaea;
         box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
     }
 
@@ -135,12 +137,17 @@
         width: 7px;
         height: 7px;
         border-radius: 50%;
+        background: #10b981;
+        box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+        flex-shrink: 0;
+    }
+    .ts-selected-node.offline .dot {
         background: #ef4444;
         box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.16);
-        flex-shrink: 0;
     }
 
     .ts-selected-node .ts-node-main {
+        min-width: 0;
         display: inline-flex;
         align-items: center;
         gap: 5px;
@@ -148,12 +155,17 @@
     }
 
     .ts-selected-node .ts-node-name {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
         display: inline-block;
         line-height: 1.1;
         font-weight: 700;
     }
 
     .ts-selected-node .ts-node-sub {
+        white-space: nowrap;
+        flex-shrink: 0;
         display: inline-block;
         margin-left: 5px;
         padding-left: 7px;
@@ -167,7 +179,7 @@
 
     .ts-trend-metric {
         font-size: 11.5px;
-        color: #475569;
+        color: #515151;
         font-weight: 600;
         height: 28px;
         line-height: 1;
@@ -177,7 +189,7 @@
         background: #ffffff;
         padding: 0 11px;
         border-radius: 999px;
-        border: 1px solid #e2e8f0;
+        border: 1px solid #eaeaea;
         box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
     }
 
@@ -266,7 +278,7 @@
     .ts-enable-sample-btn {
         border: none;
         border-radius: 999px;
-        background: linear-gradient(180deg, #1a90ff 0%, #007aff 100%);
+        background: linear-gradient(180deg, #1a90ff 0%, #292929 100%);
         color: #fff;
         font-size: 12.5px;
         font-weight: 600;
@@ -295,7 +307,7 @@
         position: absolute;
         pointer-events: none;
         background: rgba(15, 23, 42, 0.94);
-        color: #f8fafc;
+        color: #f6f6f6;
         font-size: 11.5px;
         font-weight: 600;
         padding: 8px 12px;
@@ -357,11 +369,11 @@
         padding: 0 13px;
         border-radius: 999px;
         background: #ffffff;
-        border: 1px solid #e2e8f0;
+        border: 1px solid #eaeaea;
         font-size: 11.5px;
         font-weight: 500;
         line-height: 1;
-        color: #64748b;
+        color: #696969;
     }
 
     .ts-legend > span {
@@ -381,9 +393,9 @@
     }
 
     .ts-right {
-        border: 1px solid #e5eaf1;
+        border: 1px solid #eee;
         border-radius: 16px;
-        background: #f8fafc;
+        background: #f6f6f6;
         box-shadow: 0 1px 3px rgba(15, 23, 42, 0.025);
         padding: 13px 14px;
         display: flex;
@@ -407,7 +419,7 @@
     .ts-rank-title {
         font-size: 14px;
         font-weight: 600;
-        color: #0f172a;
+        color: #242424;
         letter-spacing: -0.015em;
         display: inline-flex;
         align-items: center;
@@ -418,7 +430,7 @@
     .ts-rank-date {
         position: relative;
         height: 28px;
-        border: 1px solid #e2e8f0;
+        border: 1px solid #eaeaea;
         border-radius: 999px;
         padding: 0 10px;
         font-size: 11px;
@@ -437,15 +449,15 @@
     }
 
     .ts-rank-date:hover {
-        border-color: rgba(79, 107, 237, 0.45);
+        border-color: rgba(45, 45, 45, 0.45);
         background: #ffffff;
-        color: #3749b8;
+        color: #373737;
     }
 
     .ts-rank-date svg {
         width: 12px;
         height: 12px;
-        color: #4f6bed;
+        color: #484848;
         flex-shrink: 0;
     }
 
@@ -522,9 +534,9 @@
     }
 
     .ts-cal-nav-btn:hover {
-        background: #eff6ff;
-        border-color: rgba(37, 99, 235, 0.25);
-        color: #2563eb;
+        background: #eee;
+        border-color: rgba(0, 0, 0, 0.25);
+        color: #292929;
     }
 
     .ts-cal-weekdays {
@@ -560,8 +572,8 @@
     }
 
     .ts-cal-day:hover:not(.other-month):not(.selected) {
-        background: #eff6ff;
-        color: #2563eb;
+        background: #eee;
+        color: #292929;
     }
 
     .ts-cal-day.other-month {
@@ -570,14 +582,14 @@
     }
 
     .ts-cal-day.today:not(.selected) {
-        color: #2563eb;
-        background: #eff6ff;
+        color: #292929;
+        background: #eee;
     }
 
     .ts-cal-day.selected {
-        background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%);
+        background: linear-gradient(180deg, #494949 0%, #292929 100%);
         color: #ffffff;
-        box-shadow: 0 2px 6px rgba(37, 99, 235, 0.3);
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
     }
 
     .ts-cal-foot {
@@ -592,7 +604,7 @@
     .ts-cal-foot-btn {
         border: 1px solid rgba(15, 23, 42, 0.07);
         background: #f5f7fa;
-        color: #2563eb;
+        color: #292929;
         font-size: 11.5px;
         font-weight: 600;
         padding: 4px 12px;
@@ -602,8 +614,8 @@
     }
 
     .ts-cal-foot-btn:hover {
-        background: #eff6ff;
-        border-color: rgba(37, 99, 235, 0.25);
+        background: #eee;
+        border-color: rgba(0, 0, 0, 0.25);
     }
 
     .ts-rank-summary {
@@ -611,7 +623,7 @@
         margin-bottom: 10px;
         background: #ffffff;
         border-radius: 999px;
-        border: 1px solid #e2e8f0;
+        border: 1px solid #eaeaea;
         box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
     }
 
@@ -639,7 +651,7 @@
     .ts-rank-kpi .k {
         font-size: 10px;
         font-weight: 500;
-        color: #64748b;
+        color: #696969;
         line-height: 1.2;
         margin-bottom: 2px;
     }
@@ -647,7 +659,7 @@
     .ts-rank-kpi .v {
         font-size: 11.5px;
         font-weight: 700;
-        color: #475569;
+        color: #515151;
         line-height: 1.2;
         font-variant-numeric: tabular-nums;
     }
@@ -657,14 +669,15 @@
     }
 
     .ts-rank-kpi .v.down {
-        color: #3749b8;
+        color: #373737;
     }
 
     .ts-rank-kpi .v.all {
-        color: #6452d6;
+        color: #414141;
     }
 
     .ts-rank-list {
+        container: ranking / inline-size;
         overflow-y: auto;
         overflow-x: hidden;
         display: flex;
@@ -684,14 +697,15 @@
     }
 
     .ts-rank-item {
-        border: 1px solid #e5eaf1;
-        border-radius: 999px;
+        border: 1px solid #eee;
+        border-radius: 18px;
         padding: 8px 12px;
         flex-shrink: 0;
         cursor: pointer;
-        display: flex;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
         align-items: center;
-        gap: 8px;
+        gap: 6px;
         min-width: 0;
         container-type: inline-size;
         contain: layout style paint;
@@ -701,9 +715,9 @@
     }
 
     .ts-rank-item:hover {
-        border-color: #c7d2fe;
+        border-color: #dedede;
         background: #ffffff;
-        box-shadow: 0 3px 10px rgba(79, 107, 237, 0.08);
+        box-shadow: 0 3px 10px rgba(45, 45, 45, 0.08);
     }
 
     .ts-rank-item:active {
@@ -712,9 +726,9 @@
 
     .ts-rank-item.active,
     .ts-rank-item.active:hover {
-        border-color: #a5b4fc;
-        background: #f4f7ff;
-        box-shadow: 0 2px 10px rgba(79, 107, 237, 0.1);
+        border-color: transparent;
+        background: var(--primary-tint);
+        box-shadow: none;
     }
 
     /* 离线节点斜纹警示底纹 */
@@ -736,25 +750,7 @@
         border-color: rgba(255, 59, 48, 0.45);
     }
 
-    .ts-rank-ident,
-    .ts-rank-total-col {
-        flex: 0 0 clamp(68px, 16%, 108px);
-        min-width: 0;
-        align-self: stretch;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-    }
-
-    .ts-rank-ident {
-        padding-right: 8px;
-        border-right: 1px solid rgba(148, 163, 184, 0.22);
-    }
-
-    .ts-rank-total-col {
-        padding-left: 8px;
-        border-left: 1px solid rgba(148, 163, 184, 0.22);
-    }
+    .ts-rank-ident { min-width: 0; display: flex; }
 
     .ts-rank-name {
         font-size: 12px;
@@ -776,13 +772,7 @@
         min-width: 0;
     }
 
-    .ts-rank-body {
-        flex: 1;
-        min-width: 0;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-    }
+    .ts-rank-body { grid-column: 1 / -1; grid-row: 2; min-width: 0; }
 
     .ts-rank-total {
         font-size: 11.5px;
@@ -796,18 +786,10 @@
 
     .ts-rank-bar {
         position: relative;
-        width: 100%;
-        min-width: 0;
-        min-height: 26px;
+        height: 4px;
         border-radius: 999px;
-        background: #f1f5f9;
-        box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04), 0 0 0 1px #e2e8f0;
-        margin-top: 0;
+        background: #eceef1;
         overflow: hidden;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 3px 10px;
     }
 
     .ts-rank-bar-fill {
@@ -825,15 +807,9 @@
         pointer-events: none;
     }
 
-    .ts-rank-bar-up {
-        background: linear-gradient(180deg, rgba(16, 185, 129, 0.2) 0%, rgba(16, 185, 129, 0.13) 100%);
-        box-shadow: inset 0 -2px 0 rgba(16, 185, 129, 0.7);
-        transition: width 0.38s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-
-    .ts-rank-bar-down {
-        background: linear-gradient(180deg, rgba(79, 107, 237, 0.18) 0%, rgba(79, 107, 237, 0.11) 100%);
-        box-shadow: inset 0 -2px 0 rgba(79, 107, 237, 0.68);
+    .ts-rank-bar-up { background: #10b981; }
+    .ts-rank-bar-down { background: #89919c; }
+    .ts-rank-bar-up, .ts-rank-bar-down {
         transition: width 0.38s cubic-bezier(0.22, 1, 0.36, 1);
     }
 
@@ -904,107 +880,20 @@
     }
 
     .ts-rank-meta {
-        position: relative;
-        z-index: 2;
-        width: 100%;
-        margin-top: 0;
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr);
-        align-items: center;
-        gap: 6px;
-        font-size: 10.5px;
-        font-weight: 600;
-        line-height: 1.2;
-        color: #475569;
-        font-variant-numeric: tabular-nums;
-        letter-spacing: -0.015em;
-        text-shadow: 0 1px 0 rgba(255, 255, 255, 0.65);
-    }
-    .ts-rank-meta-totals,
-    .ts-live-rate {
         display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 5px;
-        min-width: 0;
-        text-align: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-top: 5px;
+        font-size: 10.5px;
+        font-weight: 550;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.2;
     }
-    .ts-meta-sep {
-        width: 1px;
-        height: 10px;
-        background: rgba(15, 23, 42, 0.16);
-        justify-self: center;
-        flex-shrink: 0;
-    }
-    .ts-rank-meta-totals span,
-    .ts-live-rate span {
-        white-space: nowrap;
-    }
-    .ts-live-rate .ts-rate-offline {
-        color: #64748b;
-    }
-    @container (max-width: 440px) {
-        .ts-rank-ident,
-        .ts-rank-total-col {
-            flex-basis: 76px;
-        }
-        .ts-rank-ident {
-            padding-right: 6px;
-        }
-        .ts-rank-total-col {
-            padding-left: 6px;
-        }
-        .ts-rank-bar {
-            min-height: 34px;
-            border-radius: 17px;
-            padding: 4px 8px;
-        }
-        .ts-rank-meta {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            gap: 2px;
-            font-size: 9.8px;
-            letter-spacing: -0.015em;
-        }
-        .ts-meta-sep {
-            display: none;
-        }
-        .ts-rank-meta-totals,
-        .ts-live-rate {
-            width: 100%;
-            justify-content: center;
-            gap: 6px;
-        }
-        .ts-rank-total {
-            font-size: 11px;
-        }
-        .ts-rank-name {
-            font-size: 11.5px;
-            gap: 4px;
-        }
-    }
-    @container (max-width: 285px) {
-        .ts-rank-ident,
-        .ts-rank-total-col {
-            flex-basis: 58px;
-        }
-        .ts-rank-bar {
-            min-height: 32px;
-            padding: 3px 6px;
-        }
-        .ts-rank-meta {
-            font-size: 9px;
-        }
-        .ts-rank-meta-totals,
-        .ts-live-rate {
-            gap: 4px;
-        }
-        .ts-rank-total {
-            font-size: 10.5px;
-        }
-    }
+    .ts-rank-meta-totals, .ts-live-rate { display: flex; gap: 6px; white-space: nowrap; }
+    .ts-live-rate:empty { display: none; }
+    .ts-rank-meta .tx { color: #0d805d; }
+    .ts-rank-meta .rx { color: #515151; }
 
     .ts-status {
         display: none;
@@ -1044,8 +933,7 @@
         }
     }
 
-    /* 手机端：桌面不显示旋转容器样式 */
-    .ts-rotate-wrap {
+    .ts-panel-wrap {
         display: contents;
     }
 
@@ -1068,8 +956,8 @@
             width: 100%;
             box-sizing: border-box;
             border-radius: 16px;
-            border: 1px solid #e5eaf1;
-            background: #f8fafc;
+            border: 1px solid #eee;
+            background: #f6f6f6;
             box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
             padding: 9px 10px;
         }
@@ -1081,86 +969,21 @@
             width: 100%;
         }
 
-        /*
-         * 手机端图表旋转90度显示
-         * 图表原本是宽>高的横向布局，旋转90度后变成纵向，更适合手机浏览
-         *
-         * 原理：
-         * - .ts-panel 的渲染宽度设为较大值（利用手机纵向空间），高度设为容器宽度
-         * - 旋转90度后，原来的宽度变成纵向高度，原来的高度变成横向宽度
-         * - .ts-rotate-wrap 预留旋转后的占位高度
-         */
-        .ts-rotate-wrap {
-            display: block;
-            position: relative;
-            width: 100%;
-            /* 占位高度 = 面板渲染宽度（旋转后变纵向） */
-            --panel-render-w: min(82vh, 640px);
-            height: var(--panel-render-w);
-            overflow: visible;
+        .ts-panel {
+            padding: 12px;
+            background: var(--card-bg);
+            border-radius: 22px;
+            box-shadow: var(--shadow-card);
         }
 
-        .ts-rotate-wrap .ts-panel {
-            position: absolute;
-            /* 渲染宽度：利用纵向空间，设为视口高度的82%或640px取小值 */
-            width: var(--panel-render-w);
-            /* 渲染高度：旋转后安全贴合移动端内容区宽度（预留滚动条与边距） */
-            height: calc(100vw - 32px);
-            /* 居中于容器 */
-            top: 50%;
-            left: 50%;
-            transform: translate(-50%, -50%) rotate(90deg);
-            transform-origin: center center;
-            box-sizing: border-box;
-            padding: 10px 14px;
-            transition: none;
-        }
-
-        .ts-rotate-wrap .ts-svg {
-            flex: 1;
-            min-height: 0;
-            height: auto;
-        }
-
-        .ts-rotate-wrap .ts-chart-wrap {
-            flex: 1;
-            min-height: 0;
-        }
-
-        .ts-rotate-wrap .ts-panel-header {
-            flex-wrap: wrap;
-            margin-bottom: 4px;
-            flex-shrink: 0;
-        }
-
-        .ts-rotate-wrap .ts-panel-title {
-            font-size: 14px;
-        }
-
-        .ts-rotate-wrap .ts-selected-node {
-            font-size: 13px;
-        }
-
-        .ts-rotate-wrap .ts-selected-node .ts-node-sub {
-            font-size: 11px;
-        }
-
-        .ts-rotate-wrap .ts-trend-metric {
-            font-size: 11px;
-        }
-
-        .ts-rotate-wrap .ts-legend {
-            margin-top: 2px;
-            margin-bottom: 0;
-            font-size: 12px;
-            flex-shrink: 0;
-        }
-
-        .ts-svg {
-            flex: none;
-            height: clamp(220px, 34vh, 280px);
-            min-height: 220px;
-        }
+        .ts-panel-header { flex-wrap: wrap; }
+        .ts-head-left { flex: 1 0 auto; justify-content: space-between; }
+        .ts-head-right { max-width: 100%; }
+        .ts-selected-node { max-width: 100%; font-size: 12px; }
+        .ts-selected-node .ts-node-sub { font-size: 11px; }
+        .ts-svg { height: 180px; min-height: 180px; }
+        .ts-chart-wrap { flex: none; }
+        .ts-chart-wrap .ts-svg { min-width: 0; }
 
         .ts-rank-date input {
             min-width: 108px;
@@ -1180,7 +1003,7 @@
 <div class="sub-card traffic-stats-card" id="traffic-stats-card">
     <div class="ts-layout">
         <div class="ts-left">
-            <div class="ts-rotate-wrap">
+            <div class="ts-panel-wrap">
                 <div class="ts-panel">
                     <div class="ts-panel-header">
                         <div class="ts-head-left">
@@ -1211,12 +1034,12 @@
                     </div>
                     <div class="ts-legend">
                         <span><i class="ts-dot" style="background:#10b981"></i>上传</span>
-                        <span><i class="ts-dot" style="background:#4f6bed"></i>下载</span>
+                        <span><i class="ts-dot" style="background:#89919c"></i>下载</span>
                     </div>
                 </div>
             </div>
 
-            <div class="ts-rotate-wrap">
+            <div class="ts-panel-wrap">
                 <div class="ts-panel">
                     <div class="ts-panel-header">
                         <div class="ts-head-left">
@@ -1246,8 +1069,8 @@
                     </div>
                     <div class="ts-legend">
                         <span><i class="ts-dot" style="background:#10b981"></i>上传</span>
-                        <span><i class="ts-dot" style="background:#4f6bed"></i>下载</span>
-                        <span><i class="ts-dot" style="background:#7c6af2"></i>总计</span>
+                        <span><i class="ts-dot" style="background:#89919c"></i>下载</span>
+                        <span><i class="ts-dot" style="background:#414141"></i>总计</span>
                     </div>
                 </div>
             </div>
@@ -1349,6 +1172,7 @@
             liveRates: {},
             // 实时累计（来自 WS 推送）: node_uuid -> { traffic_up, traffic_down, total_bytes }
             liveTotals: {},
+            todayRank: null,
             // 节点在线状态（由后端实时流量消息判定）: node_uuid -> { offline, last_live_at }
             nodeStatus: {},
             liveWs: null,
@@ -1369,24 +1193,11 @@
             return `${y}-${m}-${day}`;
         }
 
-        function getXAxisTickLimit() {
-            return window.innerWidth <= 768 ? 6 : 10;
-        }
-
-        function buildTickIndexSet(length, maxTicks) {
-            if (length <= 0) return new Set();
-            if (length <= maxTicks) {
-                return new Set(Array.from({ length }, (_, i) => i));
-            }
-            const step = Math.ceil((length - 1) / (maxTicks - 1));
-            const idx = [];
-            for (let i = 0; i < length; i += step) {
-                idx.push(i);
-            }
-            if (idx[idx.length - 1] !== length - 1) {
-                idx.push(length - 1);
-            }
-            return new Set(idx);
+        // Keep the endpoints and distribute the remaining labels across the available plot.
+        function buildTickIndexSet(length, width) {
+            const count = Math.min(length, Math.max(2, Math.floor(width / 64) + 1));
+            return new Set(Array.from({ length: count }, (_, i) =>
+                Math.round(i * (length - 1) / Math.max(1, count - 1))));
         }
 
         function fmtAxisLabel(raw) {
@@ -1450,7 +1261,7 @@
             const upper = String(code || '').toUpperCase();
             const isCountry = /^[A-Z]{2}$/.test(upper);
             if (!isCountry) {
-                const globeSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#eaf4ff"/><circle cx="12" cy="12" r="7.2" fill="none" stroke="#007aff" stroke-width="1.8"/><line x1="4.8" y1="12" x2="19.2" y2="12" stroke="#007aff" stroke-width="1.6"/><path d="M12 4.8a11 11 0 0 1 2.8 7.2 11 11 0 0 1-2.8 7.2 11 11 0 0 1-2.8-7.2 11 11 0 0 1 2.8-7.2z" fill="none" stroke="#007aff" stroke-width="1.6"/></svg>`;
+                const globeSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#eee"/><circle cx="12" cy="12" r="7.2" fill="none" stroke="#292929" stroke-width="1.8"/><line x1="4.8" y1="12" x2="19.2" y2="12" stroke="#292929" stroke-width="1.6"/><path d="M12 4.8a11 11 0 0 1 2.8 7.2 11 11 0 0 1-2.8 7.2 11 11 0 0 1-2.8-7.2 11 11 0 0 1 2.8-7.2z" fill="none" stroke="#292929" stroke-width="1.6"/></svg>`;
                 return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(globeSvg)}`;
             }
             const emoji = String.fromCodePoint(...upper.split('').map(c => 127397 + c.charCodeAt(0)));
@@ -1474,7 +1285,7 @@
             return `<img src="https://flagcdn.com/${isoCode}.svg" width="18" height="13" decoding="async" alt="${isoCode}" onerror="this.onerror=null;this.src='${fallback}'" style="width: 18px; height: 13px; object-fit: cover; vertical-align: middle; display: inline-block; border-radius: 4px; background: #f2f3f7; box-shadow: 0 1px 2px rgba(0,0,0,0.12); flex-shrink: 0;">`;
         }
 
-        function fmtBytes(v, noUnit) {
+        function fmtBytes(v, precision = 2) {
             const n = Number(v || 0);
             const units = ['B', 'KB', 'MB', 'GB', 'TB'];
             let i = 0;
@@ -1483,8 +1294,7 @@
                 val /= 1024;
                 i++;
             }
-            if (noUnit) return val.toFixed(2);
-            return val.toFixed(2) + ' ' + units[i];
+            return val.toFixed(precision) + ' ' + units[i];
         }
 
         function fmtGb(v) {
@@ -1517,6 +1327,7 @@
         // 格式化速率 (bps → KB/s 或 MB/s)
         function fmtRate(bps) {
             if (!bps || bps <= 0) return '0 KB/s';
+            if (bps < 1024) return bps + ' B/s';
             const kbs = bps / 1024;
             if (kbs >= 1024) return (kbs / 1024).toFixed(1) + ' MB/s';
             if (kbs >= 100) return kbs.toFixed(0) + ' KB/s';
@@ -1551,29 +1362,93 @@
 
         function buildLiveRateHtml(nodeUUID, offline) {
             const live = state.liveRates[nodeUUID];
-            if (live && !offline) {
-                return '<span style="color:#0d8a64;">↑' + fmtRate(live.tx_rate_bps) + '</span><span style="color:#3749b8;">↓' + fmtRate(live.rx_rate_bps) + '</span>';
-            }
-            return '<span class="ts-rate-offline">--</span>';
+            if (!live || offline) return '';
+            const tx = live.tx_rate_bps;
+            const rx = live.rx_rate_bps;
+            return (tx > 0 ? '<span class="tx">↑' + fmtRate(tx) + '</span>' : '')
+                + (rx > 0 ? '<span class="rx">↓' + fmtRate(rx) + '</span>' : '');
         }
 
-        function applyLiveTotalToRank(nodeUUID, totalRXBytes, totalTXBytes) {
-            if (!isTodayView()) return;
-            const rank = state.rank;
-            if (!rank || !Array.isArray(rank.items)) return;
-            const target = rank.items.find(x => x.uuid === nodeUUID);
-            if (!target) return;
+        // 顶部始终使用今日快照，切换历史日期不会改变总览。
+        function updateOverview() {
+            const online = document.getElementById('waOnline');
+            if (!online || !window.allNodesData) return;
+            let count = 0, blocked = 0, offline = 0, rate = 0;
+            const labels = {blocked:'已屏蔽', offline:'离线', pending:'待上报', online:'在线'};
+            for (const row of document.querySelectorAll('#node-manager-card .node-item[data-uuid]')) {
+                const id = row.dataset.uuid;
+                const status = window.allNodesData[id]?.is_blocked ? 'blocked'
+                    : !state.nodeStatus[id] ? 'pending' : isNodeOffline(id) ? 'offline' : 'online';
+                if (row.dataset.status !== status) {
+                    row.dataset.status = status;
+                    row.querySelector('.node-status-label').textContent = labels[status];
+                }
+                if (status === 'blocked') blocked++;
+                if (status === 'offline') offline++;
+                if (status === 'online') {
+                    count++;
+                    const live = state.liveRates[id];
+                    rate += (live?.tx_rate_bps || 0) + (live?.rx_rate_bps || 0);
+                }
+            }
+            // 同一对 WG 节点只在入口侧计一次。
+            const pairs = Object.values(window.allWGPairs || {}).filter(p =>
+                p?.role === 'entry' && ['blocked', 'failed'].includes(p.status)).length;
+            const alerts = document.getElementById('waAlerts');
+            alerts.textContent = String(blocked + offline + pairs);
+            alerts.classList.toggle('is-alert', blocked + offline + pairs > 0);
+            alerts.title = `离线 ${offline} · 屏蔽 ${blocked} · 中转异常 ${pairs}`;
+            online.textContent = String(count);
+            const today = state.todayRank;
+            const bytes = today?.date === todayDateStr()
+                ? today.items.reduce((sum, item) => sum + Number(item.total_bytes || 0), 0) : null;
+            showMetric('waToday', bytes, '');
+            showMetric('waRate', rate, '/s');
+        }
 
-            target.traffic_up = Number(totalTXBytes || 0);
-            target.traffic_down = Number(totalRXBytes || 0);
-            target.total_bytes = Number(totalTXBytes || 0) + Number(totalRXBytes || 0);
+        function showMetric(id, bytes, suffix) {
+            const el = document.getElementById(id);
+            const value = bytes == null ? '–' : fmtBytes(bytes) + suffix;
+            if (el.title === value) return;
+            el.title = value;
+            if (bytes == null) {
+                el.textContent = '–';
+                return;
+            }
+            const [number, unit] = fmtBytes(bytes, 1).split(' ');
+            const small = document.createElement('small');
+            small.textContent = ' ' + unit + suffix;
+            el.replaceChildren(number.replace(/\.0$/, ''), small);
+        }
+
+        window.refreshNodeOverview = updateOverview;
+        let overviewFrame;
+        function scheduleOverview() {
+            if (overviewFrame) return;
+            overviewFrame = requestAnimationFrame(() => {
+                overviewFrame = null;
+                updateOverview();
+            });
+        }
+
+        // 计费周期的累计值只用于计算增量。首个快照没有基线时保留服务端日用量。
+        function applyLiveTotalToRank(nodeUUID, previous, current) {
+            const daily = state.todayRank;
+            if (!previous || daily?.date !== todayDateStr()) return;
+            const target = daily.items.find(x => x.uuid === nodeUUID);
+            if (!target) return;
+            const delta = (value, last) => value >= last ? value - last : value;
+            target.traffic_up = Number(target.traffic_up || 0) + delta(current.traffic_up, previous.traffic_up);
+            target.traffic_down = Number(target.traffic_down || 0) + delta(current.traffic_down, previous.traffic_down);
+            target.total_bytes = target.today_total_bytes = target.traffic_up + target.traffic_down;
             if (Number(target.traffic_up || 0) > 0) {
                 target.upload_ratio = (Number(target.traffic_down || 0) / Number(target.traffic_up || 0)).toFixed(2);
             } else {
                 target.upload_ratio = '0.00';
             }
 
-            recalcRankSummaryFromItems(rank.items);
+            if (daily.items !== state.rank?.items) return;
+            scheduleRankRerender();
             if (nodeUUID === state.selectedNodeUUID) updateSelectedBadge();
         }
 
@@ -1626,16 +1501,18 @@
                             updated_at_ms: nowMs
                         };
                         if (typeof msg.total_rx_bytes === 'number' && typeof msg.total_tx_bytes === 'number') {
+                            const previous = state.liveTotals[msg.node_uuid];
                             state.liveTotals[msg.node_uuid] = {
                                 traffic_up: msg.total_tx_bytes || 0,
                                 traffic_down: msg.total_rx_bytes || 0,
                                 total_bytes: (msg.total_tx_bytes || 0) + (msg.total_rx_bytes || 0)
                             };
-                            if (isTodayView()) {
-                                applyLiveTotalToRank(msg.node_uuid, msg.total_rx_bytes || 0, msg.total_tx_bytes || 0);
-                                scheduleRankRerender();
-                            }
+                            applyLiveTotalToRank(msg.node_uuid, previous, state.liveTotals[msg.node_uuid]);
                         }
+                        if (msg.node_uuid === state.selectedNodeUUID) {
+                            document.getElementById('ts-selected-node').classList.toggle('offline', !!msg.offline);
+                        }
+                        scheduleOverview();
                         // 仅更新该节点的速率文字和离线状态，不整体重渲染
                         updateRankItemLive(msg.node_uuid);
                     }
@@ -1701,6 +1578,8 @@
                 ? Number((selectedItem.today_total_bytes !== undefined && selectedItem.today_total_bytes !== null) ? selectedItem.today_total_bytes : (selectedItem.total_bytes || 0))
                 : 0;
             const dayLabel = isTodayView() ? '今日流量' : '当日流量';
+            el.classList.toggle('offline', isNodeOffline(state.selectedNodeUUID));
+            el.title = node.name || "";
             el.innerHTML = `<span class="dot"></span><span class="ts-node-main">${flagEmoji(node.region)} <span class="ts-node-name">${esc(node.name || '--')}</span><span class="ts-node-sub">${dayLabel}: ${fmtBytes(dayTotal)}</span></span>`;
         }
 
@@ -1793,7 +1672,7 @@
                     };
                 }
 
-                if (it.has_live_total && !state.liveTotals[it.uuid]) {
+                if (it.has_live_total && (todayMode || !state.liveTotals[it.uuid])) {
                     const liveUp = Number(it.live_total_up || 0);
                     const liveDown = Number(it.live_total_down || 0);
                     state.liveTotals[it.uuid] = {
@@ -1812,14 +1691,6 @@
                     };
                 }
 
-                if (todayMode && state.liveTotals[it.uuid]) {
-                    const lt = state.liveTotals[it.uuid];
-                    it.traffic_up = Number(lt.traffic_up || 0);
-                    it.traffic_down = Number(lt.traffic_down || 0);
-                    it.total_bytes = Number(lt.total_bytes || 0);
-                    it.upload_ratio = it.traffic_up > 0 ? (it.traffic_down / it.traffic_up).toFixed(2) : '0.00';
-                }
-
                 if (!state.nodeMap[it.uuid]) {
                     state.nodeMap[it.uuid] = {
                         uuid: it.uuid,
@@ -1836,6 +1707,8 @@
                 }
             });
 
+            if (todayMode && state.rank) state.todayRank = {date: state.rankDate, items};
+            updateOverview();
             if (todayMode && items.length > 1) {
                 items.sort((a, b) => Number(b.total_bytes || 0) - Number(a.total_bytes || 0));
             }
@@ -1879,35 +1752,14 @@
 
         function renderRank() {
             const list = document.getElementById('ts-rank-list');
-            const items = (state.rank && Array.isArray(state.rank.items)) ? [...state.rank.items] : [];
+            const items = (state.rank && Array.isArray(state.rank.items)) ? state.rank.items : [];
 
             if (!items.length) {
                 list.innerHTML = '<div style="padding:8px; color:#999; font-size:12px;">暂无流量数据</div>';
                 return;
             }
 
-            const todayMode = isTodayView();
-            items.forEach(item => {
-                const liveTotal = state.liveTotals[item.uuid];
-                if (item.today_total_bytes === undefined || item.today_total_bytes === null) {
-                    item.today_total_bytes = Number(item.total_bytes || 0);
-                }
-                if (todayMode && liveTotal) {
-                    item.traffic_up = Number(liveTotal.traffic_up || 0);
-                    item.traffic_down = Number(liveTotal.traffic_down || 0);
-                    item.total_bytes = Number(liveTotal.total_bytes || 0);
-                    if (Number(item.traffic_up || 0) > 0) {
-                        item.upload_ratio = (Number(item.traffic_down || 0) / Number(item.traffic_up || 0)).toFixed(2);
-                    } else {
-                        item.upload_ratio = '0.00';
-                    }
-                }
-            });
-
             items.sort((a, b) => Number(b.total_bytes || 0) - Number(a.total_bytes || 0));
-            if (state.rank && Array.isArray(state.rank.items)) {
-                state.rank.items = items;
-            }
             recalcRankSummaryFromItems(items);
             updateSelectedBadge();
             updateTrendUsageMetric();
@@ -2022,14 +1874,13 @@
                                     <div class="ts-rank-bar-up" style="width:${upPct.toFixed(2)}%"></div>
                                     <div class="ts-rank-bar-down" style="width:${(100 - upPct).toFixed(2)}%"></div>
                                 </div>
-                                <div class="ts-rank-meta">
-                                    <div class="ts-rank-meta-totals">
-                                        <span style="color:#0d8a64;">↑${fmtGb(up)}</span>
-                                        <span style="color:#3749b8;">↓${fmtGb(down)}</span>
-                                    </div>
-                                    <span class="ts-meta-sep" aria-hidden="true"></span>
-                                    <div class="ts-live-rate">${rateHtml}</div>
+                            </div>
+                            <div class="ts-rank-meta">
+                                <div class="ts-rank-meta-totals">
+                                    <span class="tx">↑${fmtGb(up)}</span>
+                                    <span class="rx">↓${fmtGb(down)}</span>
                                 </div>
+                                <div class="ts-live-rate">${rateHtml}</div>
                             </div>
                         </div>
                         <div class="ts-rank-total-col">
@@ -2126,29 +1977,15 @@
             }
         }
 
-        function isMobileRotated() {
-            return window.innerWidth <= 768;
-        }
-
         function getChartFontSize() {
-            return isMobileRotated() ? { axis: '12', tick: '13', yAxis: '12' } : { axis: '10.2', tick: '11.5', yAxis: '10.2' };
+            return { tick: '11', yAxis: '10' };
         }
 
         function getChartSize(svg) {
-            let w, h;
-            if (isMobileRotated() && svg) {
-                // 手机旋转模式：直接使用 SVG 容器的实际像素尺寸
-                // 这样 viewBox 和容器比例一致，不会产生多余空白
-                w = Math.max(400, Math.floor(svg.clientWidth || 400));
-                h = Math.max(180, Math.floor(svg.clientHeight || 200));
-            } else {
-                w = Math.max(960, Math.floor((svg && svg.clientWidth) || 960));
-                h = Math.max(170, Math.floor((svg && svg.clientHeight) || 180));
-            }
-            if (svg) {
-                svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
-                svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-            }
+            const w = Math.max(240, Math.floor(svg.clientWidth || 960));
+            const h = Math.max(140, Math.floor(svg.clientHeight || 180));
+            svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+            svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
             return { w, h };
         }
 
@@ -2170,8 +2007,8 @@
             const chartH = h - top - bottom;
             const maxV = Math.max(1, ...points.map(p => Number(p.total_bytes || 0)));
             const groupW = chartW / points.length;
-            const barW = Math.max(4, Math.min(20, groupW * 0.72));
-            const tickSet = buildTickIndexSet(points.length, getXAxisTickLimit());
+            const barW = Math.min(20, groupW * 0.72);
+            const tickSet = buildTickIndexSet(points.length, chartW);
 
             let out = '';
             for (let i = 0; i <= 5; i++) {
@@ -2210,12 +2047,12 @@
                         const uH = upH - 1;
                         const rDown = Math.min(maxR, dH / 2);
                         const rUp = Math.min(maxR, uH / 2);
-                        out += `<rect x="${x.toFixed(2)}" y="${yDown.toFixed(2)}" width="${barW.toFixed(2)}" height="${dH.toFixed(2)}" fill="#4f6bed" rx="${rDown.toFixed(2)}" ry="${rDown.toFixed(2)}"/>`;
+                        out += `<rect x="${x.toFixed(2)}" y="${yDown.toFixed(2)}" width="${barW.toFixed(2)}" height="${dH.toFixed(2)}" fill="#89919c" rx="${rDown.toFixed(2)}" ry="${rDown.toFixed(2)}"/>`;
                         out += `<rect x="${x.toFixed(2)}" y="${(yUp + 1).toFixed(2)}" width="${barW.toFixed(2)}" height="${uH.toFixed(2)}" fill="#10b981" rx="${rUp.toFixed(2)}" ry="${rUp.toFixed(2)}"/>`;
                     } else {
                         if (downH > 0) {
                             const rDown = Math.min(maxR, downH / 2);
-                            out += `<rect x="${x.toFixed(2)}" y="${yDown.toFixed(2)}" width="${barW.toFixed(2)}" height="${downH.toFixed(2)}" fill="#4f6bed" rx="${rDown.toFixed(2)}" ry="${rDown.toFixed(2)}"/>`;
+                            out += `<rect x="${x.toFixed(2)}" y="${yDown.toFixed(2)}" width="${barW.toFixed(2)}" height="${downH.toFixed(2)}" fill="#89919c" rx="${rDown.toFixed(2)}" ry="${rDown.toFixed(2)}"/>`;
                         }
                         if (upH > 0) {
                             const rUp = Math.min(maxR, upH / 2);
@@ -2250,7 +2087,7 @@
                     const down = Number(p.down_bytes || 0);
                     const total = Number(p.total_bytes || 0);
                     const label = p.label || '';
-                    tip.innerHTML = `<div class="tt-label">${esc(label)}</div><div class="tt-row"><span class="tt-dot" style="background:#10b981"></span>上传: ${esc(fmtBytes(up))}</div><div class="tt-row"><span class="tt-dot" style="background:#4f6bed"></span>下载: ${esc(fmtBytes(down))}</div><div class="tt-row" style="border-top:1px solid rgba(255,255,255,0.12);padding-top:3px;margin-top:2px;"><span class="tt-dot" style="background:#94a3b8"></span>总计: ${esc(fmtBytes(total))}</div>`;
+                    tip.innerHTML = `<div class="tt-label">${esc(label)}</div><div class="tt-row"><span class="tt-dot" style="background:#10b981"></span>上传: ${esc(fmtBytes(up))}</div><div class="tt-row"><span class="tt-dot" style="background:#89919c"></span>下载: ${esc(fmtBytes(down))}</div><div class="tt-row" style="border-top:1px solid rgba(255,255,255,0.12);padding-top:3px;margin-top:2px;"><span class="tt-dot" style="background:#94a3b8"></span>总计: ${esc(fmtBytes(total))}</div>`;
                     tip.classList.add('visible');
                     positionTooltip(tip, wrap, e);
                 });
@@ -2338,7 +2175,7 @@
             const chartH = Math.max(1, h - top - bottom);
             const baseY = top + chartH;
             const maxV = Math.max(1, ...points.map(p => Number(p.total_bytes || 0)));
-            const tickSet = buildTickIndexSet(points.length, getXAxisTickLimit());
+            const tickSet = buildTickIndexSet(points.length, chartW);
 
             function xy(i, v) {
                 const x = left + (points.length <= 1 ? chartW / 2 : (chartW * i / (points.length - 1)));
@@ -2394,21 +2231,21 @@
             if (points.length === 1) {
                 singlePointMark = `
                     <circle cx="${upCoords[0][0].toFixed(2)}" cy="${upCoords[0][1].toFixed(2)}" r="4" fill="#10b981" stroke="#fff" stroke-width="1.8"/>
-                    <circle cx="${downCoords[0][0].toFixed(2)}" cy="${downCoords[0][1].toFixed(2)}" r="4" fill="#4f6bed" stroke="#fff" stroke-width="1.8"/>
-                    <circle cx="${totalCoords[0][0].toFixed(2)}" cy="${totalCoords[0][1].toFixed(2)}" r="4.5" fill="#7c6af2" stroke="#fff" stroke-width="2"/>
+                    <circle cx="${downCoords[0][0].toFixed(2)}" cy="${downCoords[0][1].toFixed(2)}" r="4" fill="#89919c" stroke="#fff" stroke-width="1.8"/>
+                    <circle cx="${totalCoords[0][0].toFixed(2)}" cy="${totalCoords[0][1].toFixed(2)}" r="4.5" fill="#414141" stroke="#fff" stroke-width="2"/>
                 `;
             }
 
             svg.innerHTML = `
                 <defs>
                     <linearGradient id="ts-grad-total" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stop-color="#7c6af2" stop-opacity="0.16"/>
-                        <stop offset="65%" stop-color="#7c6af2" stop-opacity="0.03"/>
-                        <stop offset="100%" stop-color="#7c6af2" stop-opacity="0"/>
+                        <stop offset="0%" stop-color="#414141" stop-opacity="0.16"/>
+                        <stop offset="65%" stop-color="#414141" stop-opacity="0.03"/>
+                        <stop offset="100%" stop-color="#414141" stop-opacity="0"/>
                     </linearGradient>
                     <linearGradient id="ts-grad-down" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stop-color="#4f6bed" stop-opacity="0.13"/>
-                        <stop offset="100%" stop-color="#4f6bed" stop-opacity="0"/>
+                        <stop offset="0%" stop-color="#89919c" stop-opacity="0.13"/>
+                        <stop offset="100%" stop-color="#89919c" stop-opacity="0"/>
                     </linearGradient>
                     <linearGradient id="ts-grad-up" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="0%" stop-color="#10b981" stop-opacity="0.12"/>
@@ -2416,20 +2253,20 @@
                     </linearGradient>
                 </defs>
                 ${yGuides}
-                <line x1="${left}" y1="${baseY.toFixed(2)}" x2="${w - right}" y2="${baseY.toFixed(2)}" stroke="#e2e8f0" stroke-width="1"/>
+                <line x1="${left}" y1="${baseY.toFixed(2)}" x2="${w - right}" y2="${baseY.toFixed(2)}" stroke="#eaeaea" stroke-width="1"/>
                 ${totalAreaPath ? `<path class="ts-line-area${animate ? ' ts-area-anim' : ''}" d="${totalAreaPath}" fill="url(#ts-grad-total)" stroke="none"/>` : ''}
                 ${downAreaPath ? `<path class="ts-line-area${animate ? ' ts-area-anim' : ''}" d="${downAreaPath}" fill="url(#ts-grad-down)" stroke="none"/>` : ''}
                 ${upAreaPath ? `<path class="ts-line-area${animate ? ' ts-area-anim' : ''}" d="${upAreaPath}" fill="url(#ts-grad-up)" stroke="none"/>` : ''}
                 <path class="ts-line-stroke" data-order="2" d="${upPath}" fill="none" stroke="#10b981" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-                <path class="ts-line-stroke" data-order="1" d="${downPath}" fill="none" stroke="#4f6bed" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-                <path class="ts-line-stroke" data-order="0" d="${totalPath}" fill="none" stroke="#7c6af2" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+                <path class="ts-line-stroke" data-order="1" d="${downPath}" fill="none" stroke="#89919c" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+                <path class="ts-line-stroke" data-order="0" d="${totalPath}" fill="none" stroke="#414141" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
                 ${singlePointMark}
                 ${axisLabels}
                 <g class="ts-line-hover-group" style="display:none;pointer-events:none;">
                     <line class="ts-crosshair-line" x1="0" y1="${top}" x2="0" y2="${baseY.toFixed(2)}" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="3 3"/>
                     <circle class="ts-focus-up" r="4" fill="#10b981" stroke="#ffffff" stroke-width="2"/>
-                    <circle class="ts-focus-down" r="4" fill="#4f6bed" stroke="#ffffff" stroke-width="2"/>
-                    <circle class="ts-focus-total" r="4.8" fill="#7c6af2" stroke="#ffffff" stroke-width="2.2"/>
+                    <circle class="ts-focus-down" r="4" fill="#89919c" stroke="#ffffff" stroke-width="2"/>
+                    <circle class="ts-focus-total" r="4.8" fill="#414141" stroke="#ffffff" stroke-width="2.2"/>
                 </g>
                 <rect class="ts-line-hit-area" x="${left}" y="${top}" width="${chartW.toFixed(2)}" height="${chartH.toFixed(2)}" fill="transparent" style="cursor:crosshair;"/>
             `;
@@ -2497,7 +2334,7 @@
                     const down = Number(p.down_bytes || 0);
                     const total = Number(p.total_bytes || 0);
                     const label = p.label || '';
-                    tip.innerHTML = `<div class="tt-label">${esc(label)}</div><div class="tt-row"><span class="tt-dot" style="background:#10b981"></span>上传: ${esc(fmtBytes(up))}</div><div class="tt-row"><span class="tt-dot" style="background:#4f6bed"></span>下载: ${esc(fmtBytes(down))}</div><div class="tt-row" style="border-top:1px solid rgba(255,255,255,0.12);padding-top:3px;margin-top:2px;"><span class="tt-dot" style="background:#7c6af2"></span>总计: ${esc(fmtBytes(total))}</div>`;
+                    tip.innerHTML = `<div class="tt-label">${esc(label)}</div><div class="tt-row"><span class="tt-dot" style="background:#10b981"></span>上传: ${esc(fmtBytes(up))}</div><div class="tt-row"><span class="tt-dot" style="background:#89919c"></span>下载: ${esc(fmtBytes(down))}</div><div class="tt-row" style="border-top:1px solid rgba(255,255,255,0.12);padding-top:3px;margin-top:2px;"><span class="tt-dot" style="background:#414141"></span>总计: ${esc(fmtBytes(total))}</div>`;
                 }
                 hoverGroup.style.display = '';
                 tip.classList.add('visible');

@@ -38,12 +38,13 @@
         opacity: 1;
     }
 
-    /* 窄模式 380px，展开后 800px */
+    /* 窄模式 380px，展开后 900px；高度随内容自适应 */
     .edit-modal-card {
         background: #ffffff;
         width: 100%;
         max-width: 900px;
-        height: 85vh;
+        height: auto;
+        max-height: 85vh;
         border-radius: 26px;
         box-shadow: 0 24px 56px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.04);
         display: flex;
@@ -200,14 +201,16 @@
 
     /* 主布局 */
     .edit-form-wrapper {
-        flex: 1;
+        flex: 1 1 auto;
+        min-height: 0;
         display: flex;
         flex-direction: column;
         overflow: hidden;
     }
 
     .edit-body {
-        flex: 1;
+        flex: 1 1 auto;
+        min-height: 0;
         display: flex;
         flex-direction: row;
         background: #fff;
@@ -217,6 +220,7 @@
     /* 左侧面板 */
     .edit-left-col {
         width: 344px;
+        overflow-y: auto;
         flex-shrink: 0;
         padding: 12px 14px;
         border-right: 1px solid rgba(15, 23, 42, 0.06);
@@ -934,7 +938,7 @@
         }
         .edit-modal-card {
             max-width: 95%;
-            height: 85vh;
+            max-height: 85dvh;
         }
 
         .edit-modal-card.has-content {
@@ -986,6 +990,7 @@
         display: none;
         flex-direction: column;
         height: 100%;
+        min-height: 300px;
     }
     #cmdLogPanel.active { display: flex; }
     .cmd-log-header {
@@ -1175,19 +1180,15 @@
 
             <div class="edit-body no-scrollbar">
                 <div class="edit-left-col no-scrollbar">
-                    <div class="edit-section"
-                        style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px;">
-                        <label class="section-label"
-                            style="margin-bottom: 0; white-space: nowrap; width: 70px;">节点名称</label>
+                    <div class="edit-section">
+                        <label class="section-label" for="editNodeName">节点名称</label>
                         <input type="text" id="editNodeName" class="title-input" placeholder="例如：HK-CN2"
-                            oninput="triggerNodeRenameSave()" onblur="triggerNodeRenameSave(true)" style="flex: 1;">
+                            oninput="triggerNodeRenameSave()" onblur="triggerNodeRenameSave(true)">
                     </div>
 
-                    <div class="edit-section"
-                        style="display: flex; align-items: center; justify-content: space-between; gap: 10px;">
-                        <label class="section-label"
-                            style="margin-bottom: 0; white-space: nowrap; width: 70px;">地区旗帜</label>
-                        <select id="editNodeRegion" class="title-input" onchange="saveNodeRegionOverride()" style="flex: 1;">
+                    <div class="edit-section">
+                        <label class="section-label" for="editNodeRegion">地区旗帜</label>
+                        <select id="editNodeRegion" class="title-input" onchange="saveNodeRegionOverride()">
                             <option value="" data-flag="auto">自动识别 (GeoIP)</option>
                             <option value="HK" data-flag="hk">香港 (HK)</option>
                             <option value="TW" data-flag="tw">台湾 (TW)</option>
@@ -2491,27 +2492,24 @@
         const v6 = ipv6 || '';
         let html = '';
 
-        // [修改点] 将 v4Html 更改为 Flex 横向布局，标签限宽，输入框居中
         const v4Html = `
-            <div class="edit-section" id="section-ipv4" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
-                <label class="section-label" style="margin-bottom: 0; white-space: nowrap; width: 70px;">IPv4 地址</label>
-                <input type="text" id="editNodeIPV4" class="ip-input" value="${escIP(v4)}" placeholder="x.x.x.x" oninput="triggerNodeAutoSave()" style="flex: 1; text-align: center;">
+            <div class="edit-section" id="section-ipv4">
+                <label class="section-label" for="editNodeIPV4">IPv4 地址</label>
+                <input type="text" id="editNodeIPV4" class="ip-input" value="${escIP(v4)}" placeholder="x.x.x.x" oninput="triggerNodeAutoSave()">
             </div>`;
 
-        // [修改点] 将 v6Html 更改为 Flex 横向布局，标签限宽，输入框居中
         const v6Html = `
-            <div class="edit-section" id="section-ipv6" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
-                <label class="section-label" style="margin-bottom: 0; white-space: nowrap; width: 70px;">IPv6 地址</label>
-                <input type="text" id="editNodeIPV6" class="ip-input" value="${escIP(v6)}" placeholder="::1" oninput="triggerNodeAutoSave()" style="flex: 1; text-align: center;">
+            <div class="edit-section" id="section-ipv6">
+                <label class="section-label" for="editNodeIPV6">IPv6 地址</label>
+                <input type="text" id="editNodeIPV6" class="ip-input" value="${escIP(v6)}" placeholder="::1" oninput="triggerNodeAutoSave()">
             </div>`;
 
         if (v4 && v6) {
             html = v4Html + v6Html;
         } else if ((v4 && !v6) || (!v4 && !v6)) {
-            // [逻辑未变] 保留原有的 IPv6 隐藏折叠逻辑
-            html = v4Html + `<div style="text-align:right; margin-top:-5px; margin-bottom: 15px;"><a class="add-ip-link" onclick="appendIPField('v6')">+ 补充 IPv6</a></div>`;
+            html = v4Html + `<div style="text-align:right; margin-top:-4px; margin-bottom: 10px;"><a class="add-ip-link" onclick="appendIPField('v6')">+ 补充 IPv6</a></div>`;
         } else if (!v4 && v6) {
-            html = v6Html + `<div style="text-align:right; margin-top:-5px; margin-bottom: 15px;"><a class="add-ip-link" onclick="appendIPField('v4')">+ 补充 IPv4</a></div>`;
+            html = v6Html + `<div style="text-align:right; margin-top:-4px; margin-bottom: 10px;"><a class="add-ip-link" onclick="appendIPField('v4')">+ 补充 IPv4</a></div>`;
         }
         ipContainer.innerHTML = html;
         updateIPModeVisibility();
@@ -2522,19 +2520,18 @@
         const links = ipContainer.querySelectorAll('.add-ip-link');
         links.forEach(l => l.parentElement.remove());
 
-        // [修改点] 同步更新追加的输入框样式为横向 Flex 布局
         if (type === 'v6' && !document.getElementById('editNodeIPV6')) {
             const v6Html = `
-                <div class="edit-section" id="section-ipv6" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px; animation: fadeIn 0.3s;">
-                    <label class="section-label" style="margin-bottom: 0; white-space: nowrap; width: 70px;">IPv6 地址</label>
-                    <input type="text" id="editNodeIPV6" class="ip-input" value="" placeholder="::1" oninput="triggerNodeAutoSave()" style="flex: 1; text-align: center;">
+                <div class="edit-section" id="section-ipv6" style="animation: fadeIn 0.3s;">
+                    <label class="section-label" for="editNodeIPV6">IPv6 地址</label>
+                    <input type="text" id="editNodeIPV6" class="ip-input" value="" placeholder="::1" oninput="triggerNodeAutoSave()">
                 </div>`;
             ipContainer.insertAdjacentHTML('beforeend', v6Html);
         } else if (type === 'v4' && !document.getElementById('editNodeIPV4')) {
             const v4Html = `
-                <div class="edit-section" id="section-ipv4" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px; animation: fadeIn 0.3s;">
-                    <label class="section-label" style="margin-bottom: 0; white-space: nowrap; width: 70px;">IPv4 地址</label>
-                    <input type="text" id="editNodeIPV4" class="ip-input" value="" placeholder="x.x.x.x" oninput="triggerNodeAutoSave()" style="flex: 1; text-align: center;">
+                <div class="edit-section" id="section-ipv4" style="animation: fadeIn 0.3s;">
+                    <label class="section-label" for="editNodeIPV4">IPv4 地址</label>
+                    <input type="text" id="editNodeIPV4" class="ip-input" value="" placeholder="x.x.x.x" oninput="triggerNodeAutoSave()">
                 </div>`;
             ipContainer.insertAdjacentHTML('afterbegin', v4Html);
         }

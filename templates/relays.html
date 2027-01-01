@@ -1,0 +1,4113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>智能中转 · WireArc</title>
+<style>
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: linear-gradient(155deg, #fafafa, #f2f3f5 65%, #eeeff2);
+  font:
+    13px/1.5 "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  --ink: #242424;
+  --ink-sec: #515151;
+  --mut: #707070;
+  --soft: #f5f5f5;
+  --soft-hover: #ededed;
+  --line: rgba(0, 0, 0, .075);
+  --line-strong: rgba(0, 0, 0, .14);
+  --dock-ink: #292929;
+  --dock-muted: #767676;
+  --dock-selected: #eaeaea;
+  --dock-shadow: 0 4px 16px rgba(26, 26, 30, .055), 0 1px 3px rgba(0, 0, 0, .035);
+  --ring: rgba(0, 0, 0, .09);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+main {
+  --green: var(--success, #109b72);
+  --green-tint: color-mix(in srgb, var(--green) 11%, var(--paper));
+  --notice: var(--warning, #c97a16);
+  --notice-tint: color-mix(in srgb, var(--notice) 12%, var(--paper));
+  --danger: var(--destructive, #d13b47);
+  --danger-tint: color-mix(in srgb, var(--danger) 10%, var(--paper));
+  --paper: var(--card, #ffffff);
+  --glass: rgba(255, 255, 255, 0.78);
+  --glass-strong: rgba(255, 255, 255, 0.86);
+  --glass-edge: rgba(255, 255, 255, 0.88);
+  --shadow-card: 0 8px 26px rgba(15, 23, 42, 0.045), 0 1px 2px rgba(15, 23, 42, 0.025), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --shadow-hover: 0 14px 36px rgba(15, 23, 42, 0.075), 0 2px 6px rgba(15, 23, 42, 0.03), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  --shadow-node: 0 8px 22px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.03), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  max-width: 1460px;
+  margin: 0 auto;
+  padding: 18px 24px 24px;
+}
+
+main header,
+main footer,
+main .line,
+main .controls,
+main .legend,
+main .buttons,
+main .choice,
+main .badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+main header,
+main footer,
+main .buttons,
+main .line {
+  flex-wrap: wrap;
+}
+
+main svg {
+  vertical-align: middle;
+  flex: none;
+}
+
+main button,
+main select,
+main input {
+  color: inherit;
+  min-width: 0;
+  font: inherit;
+}
+
+main button,
+main select {
+  background-color: var(--glass-strong);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  font-size: 12px;
+  font-weight: 570;
+  border-radius: 999px;
+  height: 30px;
+  min-height: 30px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.035), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+main button {
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+main select {
+  text-align: left;
+  padding: 0 28px 0 12px;
+  line-height: 28px;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23515151' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 12px 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+main select::picker-icon {
+  display: none;
+}
+
+main button:hover:not(:disabled),
+main select:hover {
+  border-color: var(--line-strong);
+  background-color: var(--paper);
+}
+
+main button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+main button:focus-visible,
+main select:focus-visible,
+main input:focus-visible,
+main a:focus-visible {
+  outline: 2px solid var(--dock-ink);
+  outline-offset: 2px;
+}
+
+main button.primary {
+  background: var(--dock-selected);
+  color: var(--dock-ink);
+  border-color: transparent;
+  box-shadow: none;
+  font-weight: 650;
+}
+
+main button.primary:hover:not(:disabled) {
+  background: #dedede;
+  border-color: transparent;
+}
+
+main button.bare {
+  background: transparent;
+  border-color: transparent;
+  color: var(--mut);
+  padding: 0 6px;
+  box-shadow: none;
+}
+
+main button.bare:hover:not(:disabled) {
+  background: var(--soft);
+  border-color: transparent;
+  color: var(--ink);
+}
+
+main button.link {
+  color: var(--dock-ink);
+  background: none;
+  border: none;
+  height: auto;
+  min-height: 24px;
+  padding: 0 2px;
+  font-weight: 560;
+  box-shadow: none;
+}
+
+main button.link:hover:not(:disabled) {
+  opacity: 0.78;
+  background: none;
+}
+
+main button.remove {
+  color: var(--danger);
+  font-size: 11.5px;
+  border-radius: 999px;
+}
+
+main button.remove:hover:not(:disabled) {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+main .push {
+  margin-left: auto;
+}
+
+main small,
+main footer,
+main .muted {
+  font-size: 12px;
+  color: var(--mut);
+  font-weight: 450;
+}
+
+main b {
+  font-weight: 630;
+}
+
+main .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #cecece;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+[data-health="up"] .dot {
+  background: var(--green);
+}
+
+[data-health="down"] .dot {
+  background: var(--danger);
+}
+
+.danger,
+#error,
+.conflict {
+  color: var(--danger);
+}
+
+.highLag {
+  color: var(--danger) !important;
+}
+
+.rate {
+  color: var(--dock-ink);
+}
+
+/* ===== Global Notice Banner ===== */
+#note {
+  position: sticky;
+  top: 10px;
+  z-index: 20;
+  margin-bottom: 12px;
+  padding: 10px 16px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid color-mix(in srgb, var(--dock-ink) 20%, transparent);
+  color: var(--dock-ink);
+  font-size: 12.5px;
+  font-weight: 560;
+  box-shadow: var(--shadow-card);
+  overflow-wrap: anywhere;
+}
+
+#note.error {
+  background: #fff5f5;
+  border-color: color-mix(in srgb, var(--danger) 24%, transparent);
+  color: var(--danger);
+}
+
+/* ===== Library View ===== */
+#library {
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+#library > header,
+#studio > header {
+  background: var(--glass);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  border: 1px solid var(--glass-edge);
+  border-radius: 999px;
+  padding: 5px 5px 5px 10px;
+  box-shadow: var(--shadow-card);
+}
+
+#library > header {
+  margin-bottom: 14px;
+  gap: 10px;
+}
+
+.return {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--ink-sec);
+  font-size: 12px;
+  font-weight: 560;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.return:hover {
+  background: var(--soft-hover);
+  color: var(--ink);
+}
+
+.brandMark {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--soft);
+  color: var(--dock-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+#library h2 {
+  font-size: 16.5px;
+  font-weight: 680;
+  letter-spacing: -0.02em;
+  margin: 0;
+  white-space: nowrap;
+}
+
+/* A single frosted surface for related controls. */
+.dock {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 3px;
+  border: 1px solid rgba(255, 255, 255, .96);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .82);
+  backdrop-filter: blur(18px) saturate(115%);
+  -webkit-backdrop-filter: blur(18px) saturate(115%);
+  box-shadow: var(--dock-shadow);
+}
+
+.dock button {
+  position: relative;
+  height: 40px;
+  width: 56px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  color: var(--dock-muted);
+  background: transparent;
+  box-shadow: none;
+}
+
+.dock button:hover:not(:disabled) {
+  color: var(--dock-ink);
+  background: rgba(0, 0, 0, .04);
+}
+
+.dock button:active:not(:disabled) {
+  background: #e2e2e2;
+}
+
+.dock svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.toolbar {
+  margin-left: auto;
+}
+
+.toolbar button {
+  width: 44px;
+  height: 30px;
+}
+
+.toolbar svg {
+  width: 18px;
+  height: 18px;
+}
+
+.toolbar .mainAction:enabled {
+  background: var(--dock-selected);
+  color: var(--dock-ink);
+}
+
+.toolbar .mainAction:hover:enabled {
+  background: #dedede;
+}
+
+#save {
+  min-width: 44px;
+  width: auto;
+  padding: 0 7px;
+  gap: 3px;
+}
+
+#changeCount {
+  min-width: 15px;
+  padding: 0 3px;
+  border-radius: 999px;
+  color: #fff;
+  background: var(--dock-ink);
+  font: 600 10px/15px system-ui, sans-serif;
+}
+
+.filters {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0 14px;
+  padding: 0 4px 0 12px;
+}
+
+.filters h3 {
+  display: flex;
+  align-items: baseline;
+  flex: 1;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  color: var(--dock-ink);
+  white-space: nowrap;
+}
+
+#number {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dock-muted);
+}
+
+.filters .mode {
+  position: relative;
+  isolation: isolate;
+}
+
+.filters .mode::before {
+  content: "";
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: calc((100% - 6px) / 4);
+  border-radius: inherit;
+  background: var(--dock-selected);
+  transition: transform .22s cubic-bezier(.2, .8, .25, 1);
+  z-index: -1;
+}
+
+.mode:has([data-filter="ready"][aria-pressed="true"])::before {
+  transform: translateX(200%);
+}
+
+.mode:has([data-filter="dirty"][aria-pressed="true"])::before {
+  transform: translateX(300%);
+}
+
+#query:focus + .mode::before {
+  transform: translateX(100%);
+}
+
+#query:not(:focus) + .mode button[aria-pressed="true"],
+#query:focus + .mode #toggleQuery {
+  color: var(--dock-ink);
+}
+
+#query:not(:focus) + .mode [data-filter="all"][aria-pressed="true"] svg {
+  fill: currentColor;
+}
+
+#query {
+  width: min(42%, 360px);
+  min-width: 0;
+  height: 42px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .95);
+  font-size: 13px;
+}
+
+#cleanup {
+  margin: 0 0 12px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--notice-tint);
+  color: var(--notice);
+  font-size: 12px;
+  height: auto;
+}
+
+#cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* ===== Library Route Card (Collapsed by Default) ===== */
+.librow {
+  display: flex;
+  flex-direction: column;
+  background: var(--glass);
+  border: 1px solid var(--glass-edge);
+  border-radius: 24px;
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+  overflow: hidden;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+}
+
+.librow:hover {
+  background: var(--glass-strong);
+  border-color: rgba(255, 255, 255, 0.96);
+  box-shadow: var(--shadow-hover);
+}
+
+.libHead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 74px auto;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px 11px 12px;
+  min-width: 0;
+}
+
+.libToggle {
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 9px;
+  border-color: transparent;
+  background-color: transparent;
+  box-shadow: none;
+  color: var(--mut);
+  flex-shrink: 0;
+}
+
+.libToggle[aria-expanded="true"],
+.libToggle:hover:not(:disabled) {
+  background-color: var(--soft);
+  border-color: transparent;
+  color: var(--ink);
+}
+
+.libToggle svg {
+  transition: transform 0.18s ease;
+}
+
+.librow.isOpen .libToggle svg {
+  transform: rotate(90deg);
+}
+
+.librow .info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.librow .info h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 660;
+  letter-spacing: -0.015em;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.librow .badge {
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 620;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--green-tint);
+  color: var(--green);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.librow .badge .dot {
+  width: 6px;
+  height: 6px;
+  background: var(--green);
+}
+
+.librow .badge.wait {
+  background: var(--notice-tint);
+  color: var(--notice);
+}
+
+.librow .badge.wait .dot {
+  background: var(--notice);
+}
+
+.librow .badge.down {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.librow .badge.down .dot {
+  background: var(--danger);
+}
+
+.libRate {
+  font-size: 12.5px;
+  font-weight: 640;
+  color: var(--dock-ink);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.libRate.isEmpty {
+  color: var(--mut);
+  font-weight: 500;
+}
+
+/* Topology summary and canvas shortcut */
+.nodeMap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 13px;
+  border-radius: 9px;
+  background: var(--soft);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  color: var(--ink-sec);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: none;
+  flex-shrink: 0;
+}
+
+.nodeMap:hover:not(:disabled) {
+  background: var(--dock-selected);
+  border-color: color-mix(in srgb, var(--dock-ink) 26%, transparent);
+  color: var(--dock-ink);
+}
+
+.nodeMap .mapArrow {
+  color: var(--mut);
+  font-size: 11px;
+}
+
+.nodeMap:hover .mapArrow {
+  color: var(--dock-ink);
+}
+
+.libDetails {
+  padding: 10px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid rgba(15, 23, 42, 0.05);
+  min-width: 0;
+}
+
+/* ===== Library Branch Ledger (Strictly Aligned Columns) ===== */
+.branchList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.branchItem {
+  width: 100%;
+  height: auto;
+  min-height: 40px;
+  padding: 7px 14px;
+  border-radius: 16px;
+  border: 1px solid transparent;
+  background: var(--soft);
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr) 76px 56px;
+  align-items: center;
+  gap: 14px;
+  text-align: left;
+  white-space: normal;
+  justify-content: stretch;
+  box-shadow: none;
+}
+
+.branchItem:hover:not(:disabled) {
+  background: var(--soft-hover);
+  border-color: color-mix(in srgb, var(--dock-ink) 22%, transparent);
+}
+
+.branchDest {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-right: 6px;
+}
+
+.branchName {
+  font-size: 12.5px;
+  font-weight: 620;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.branchPort {
+  font-size: 11px;
+  color: var(--mut);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.branchEntry {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.pillPrimary {
+  font-size: 10px;
+  font-weight: 660;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--dock-selected);
+  color: var(--dock-ink);
+  flex-shrink: 0;
+  line-height: 1.5;
+}
+
+.pillPrimary.idle {
+  background: rgba(100, 116, 139, 0.12);
+  color: var(--mut);
+}
+
+.pillPrimary.warn {
+  background: var(--notice-tint);
+  color: var(--notice);
+}
+
+.branchEntryName {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--ink-sec);
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.branchBackup {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--mut);
+  background: var(--paper);
+  border-radius: 999px;
+  padding: 0 7px;
+  line-height: 18px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.branchRate {
+  font-size: 12px;
+  font-weight: 640;
+  color: var(--dock-ink);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.branchLag {
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--mut);
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* Instant Hover Tooltip for Truncated Long Names */
+#tip {
+  position: fixed;
+  z-index: 80;
+  pointer-events: none;
+  max-width: min(380px, calc(100vw - 24px));
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.9);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 520;
+  line-height: 1.45;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.24);
+  overflow-wrap: anywhere;
+}
+
+#library .empty {
+  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44vh;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 26px;
+  padding: 32px 20px;
+  color: var(--ink-sec);
+  font-weight: 560;
+  box-shadow: var(--shadow-card);
+}
+
+.empty small {
+  max-width: 90%;
+  overflow-wrap: anywhere;
+}
+
+/* ===== Studio View ===== */
+#studio > header {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+
+#back {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: var(--ink-sec);
+  background-color: var(--soft);
+  border-color: transparent;
+}
+
+#back:hover:not(:disabled) {
+  background-color: var(--soft-hover);
+  border-color: transparent;
+  color: var(--ink);
+}
+
+#routes {
+  max-width: min(42%, 196px);
+  height: 30px;
+  font-size: 14px;
+  font-weight: 660;
+  border-color: transparent;
+  background-color: var(--soft);
+  padding: 0 32px 0 13px;
+  border-radius: 999px;
+}
+
+#routes:hover {
+  border-color: transparent;
+  background-color: var(--soft-hover);
+}
+
+.state {
+  font-size: 11px;
+  font-weight: 620;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--mut);
+  white-space: nowrap;
+}
+
+.state[data-tone="ready"] {
+  background: var(--green-tint);
+  color: var(--green);
+}
+
+.state[data-tone="dirty"] {
+  background: var(--notice-tint);
+  color: var(--notice);
+}
+
+.state[data-tone="conflict"] {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+#telemetry {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 8px 0 10px;
+  padding: 2px 6px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+#telemetry .sample-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink-sec);
+  font-size: 12px;
+  font-weight: 560;
+}
+
+#telemetry .sample-label:before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 18%, transparent);
+}
+
+#telemetry.frozen .sample-label:before {
+  background: #999;
+  box-shadow: none;
+}
+
+.flightLabel {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--mut);
+  font-size: 12px;
+}
+
+#liveTotal {
+  font-size: 13.5px;
+  font-weight: 680;
+  color: var(--ink);
+  min-width: 64px;
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.traffic {
+  gap: 4px;
+  padding-left: 13px;
+}
+
+.traffic button {
+  width: 38px;
+  height: 30px;
+}
+
+.traffic svg {
+  width: 16px;
+  height: 16px;
+}
+
+#pause[aria-pressed="true"] {
+  color: var(--dock-ink);
+  background: var(--dock-selected);
+}
+
+#pause[aria-pressed="true"] .pauseIcon,
+#pause[aria-pressed="false"] .playIcon {
+  display: none;
+}
+
+#reload {
+  color: var(--ink-sec);
+  gap: 6px;
+  background: var(--glass);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--dock-shadow);
+}
+
+#reload:hover {
+  color: var(--ink);
+  background: var(--paper);
+}
+
+/* ===== Studio 3-Column Workspace ===== */
+.workspace {
+  display: grid;
+  grid-template-columns: 204px minmax(0, 1fr) 288px;
+  gap: 12px;
+  min-width: 0;
+}
+
+.workspace > * {
+  min-width: 0;
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-edge);
+  border-radius: 26px;
+  box-shadow: var(--shadow-card);
+}
+
+aside {
+  padding: 16px;
+  min-width: 0;
+}
+
+#pool {
+  display: flex;
+  flex-direction: column;
+}
+
+#props {
+  overflow-x: hidden;
+}
+
+aside h3 {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+  font-weight: 660;
+  letter-spacing: -0.01em;
+}
+
+#pool .find {
+  display: block;
+  width: 100%;
+  height: 34px;
+  border-radius: 999px;
+  background: var(--soft);
+  border: 1px solid transparent;
+  padding: 0 12px 0 34px;
+  font-size: 12px;
+  margin: 0 0 10px;
+}
+
+#pool .find:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--dock-ink) 55%, transparent);
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+#items {
+  overflow-y: auto;
+  max-height: 540px;
+}
+
+.kind {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mut);
+  margin: 12px 2px 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.kind:first-child {
+  margin-top: 2px;
+}
+
+.poolNode {
+  width: 100%;
+  height: 34px;
+  min-height: 34px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  box-shadow: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 10px;
+  text-align: left;
+  background: transparent;
+  margin-bottom: 2px;
+}
+
+.poolNode:hover:not(:disabled) {
+  background: var(--soft);
+  border-color: transparent;
+}
+
+.poolNode span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 540;
+}
+
+.poolNode small {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mut);
+  flex-shrink: 0;
+}
+
+.poolNode[aria-current="true"] {
+  color: var(--dock-ink);
+  background: var(--dock-selected);
+}
+
+.poolNode[aria-current="true"] span {
+  font-weight: 650;
+}
+
+.nodeSearch {
+  position: relative;
+}
+
+.nodeSearch svg {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  width: 15px;
+  height: 15px;
+  color: var(--mut);
+  pointer-events: none;
+}
+
+/* ===== Canvas Stage ===== */
+.stage {
+  position: relative;
+  min-height: 540px;
+  overflow: hidden;
+  background-color: #fafafa;
+  background-image: radial-gradient(rgba(0, 0, 0, .1) .85px, transparent 1px);
+  background-size: 24px 24px;
+  background-position: 0 2px;
+  isolation: isolate;
+}
+
+.legend {
+  position: relative;
+  z-index: 4;
+  padding: 12px 14px 4px;
+  font-size: 11px;
+  gap: 8px;
+  color: var(--mut);
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+
+.legend .pillGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(15, 23, 42, 0.05);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+}
+
+.legend span {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.legend i {
+  width: 16px;
+  border-top: 2.2px solid var(--dock-ink);
+  display: inline-block;
+}
+
+.legend .backup {
+  border-top: 2px dashed #8a8a8a;
+}
+
+#summary {
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(15, 23, 42, 0.05);
+  font-weight: 600;
+  color: var(--ink-sec);
+}
+
+#plane {
+  position: absolute;
+  inset: 44px 0 56px;
+  transform-origin: center;
+  touch-action: none;
+  cursor: grab;
+}
+
+#plane svg.wires {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+  width: 100%;
+  height: 100%;
+}
+
+.wires .hit {
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.hit:hover + path {
+  stroke: var(--dock-ink);
+  opacity: 1;
+  stroke-width: 3;
+}
+
+.wires .packet {
+  pointer-events: none;
+  animation: relayFlow 3s linear infinite;
+}
+
+.wires .packet[data-lit="true"] {
+  filter: drop-shadow(0 0 2px white);
+}
+
+@keyframes relayFlow {
+  to {
+    stroke-dashoffset: -50;
+  }
+}
+
+#ghost {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+}
+
+/* ===== Canvas Node Cards ===== */
+.node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 6px;
+  height: auto;
+  white-space: normal;
+  background: var(--paper);
+  border: 1.5px solid rgba(255, 255, 255, 0.95);
+  text-align: left;
+  width: 28%;
+  min-width: 144px;
+  max-width: 204px;
+  min-height: 66px;
+  border-radius: 22px;
+  padding: 11px 14px;
+  box-shadow: var(--shadow-node);
+  z-index: 2;
+  touch-action: none;
+  user-select: none;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+}
+
+.node:hover {
+  border-color: color-mix(in srgb, var(--dock-ink) 38%, rgba(255, 255, 255, 0.9));
+}
+
+.node.isPrimaryNode {
+  border-color: var(--line-strong);
+  box-shadow: 0 0 0 3px rgba(0, 0, 0, .04), var(--shadow-node);
+}
+
+.node.selected {
+  border-color: var(--dock-ink);
+  box-shadow: 0 0 0 3px var(--ring), var(--shadow-node);
+}
+
+.node.dim {
+  opacity: 0.72;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.035), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.node.dim:hover {
+  opacity: 0.98;
+}
+
+.node .cap {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.node .cap b {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 680;
+  color: var(--ink);
+  margin: 0;
+  line-height: 1.28;
+  letter-spacing: -0.015em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node.selected .cap b {
+  color: var(--dock-ink);
+}
+
+.node .cap .rolePill {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 650;
+  padding: 2px 7px;
+  border-radius: 999px;
+  line-height: 1.35;
+  color: var(--dock-ink);
+  background: var(--dock-selected);
+  max-width: 48%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.node .cap .rolePill:empty {
+  display: none;
+}
+
+.node .cap .rolePill.isMain {
+  background: var(--dock-ink);
+  color: #ffffff;
+}
+
+.node .cap .rolePill.isBackup {
+  background: var(--soft);
+  color: var(--ink-sec);
+}
+
+.node .cap .rolePill.isNew {
+  background: var(--notice-tint);
+  color: var(--notice);
+}
+
+.node .cap .rolePill.isDown {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.node.dim .cap .rolePill {
+  background: var(--soft);
+  color: var(--mut);
+}
+
+.node .metaRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--mut);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.node .metaRow:empty {
+  display: none;
+}
+
+.node .metaRow .metaPrimary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.node .metaRow .metaPort {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-weight: 560;
+  color: var(--mut);
+}
+
+.node .reading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  line-height: 16px;
+  font-size: 11.5px;
+  font-weight: 630;
+  min-height: 16px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.node .reading .subLeft {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--mut);
+}
+
+.node .reading > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.node.dim .reading .rate {
+  color: var(--mut);
+}
+
+.node .reading .lag {
+  color: var(--ink-sec);
+}
+
+.node .reading .highLag:before {
+  content: "! ";
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.node.to:after {
+  position: absolute;
+  content: "";
+  box-sizing: border-box;
+  width: 11px;
+  height: 11px;
+  background: var(--paper);
+  border: 2px solid var(--dock-ink);
+  border-radius: 50%;
+  top: 50%;
+  left: 0;
+  transform: translate(-54%, -50%);
+}
+
+.node.to.dim:after {
+  border-color: #cecece;
+}
+
+.jack {
+  cursor: crosshair;
+  position: absolute;
+  right: -12px;
+  top: calc(50% - 12px);
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  z-index: 3;
+}
+
+.jack:before {
+  content: "";
+  box-sizing: border-box;
+  width: 11px;
+  height: 11px;
+  background: var(--paper);
+  border-radius: 50%;
+  border: 2px solid var(--dock-ink);
+  transition: transform 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.jack:hover:before,
+.connecting .jack:before {
+  background: var(--dock-ink);
+  box-shadow: 0 0 0 4px var(--ring);
+}
+
+.connecting .node.to {
+  border-color: var(--dock-ink);
+  border-style: dashed;
+}
+
+.connecting .node.to.target {
+  border-style: solid;
+  background: var(--dock-selected);
+  box-shadow: 0 0 0 4px var(--ring);
+}
+
+/* ===== Canvas Floating Bottom Controls ===== */
+.controls {
+  position: absolute;
+  bottom: 9px;
+  left: 14px;
+  right: 14px;
+  gap: 6px;
+  z-index: 4;
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+
+.controls > * {
+  pointer-events: auto;
+}
+
+.controls .dock button {
+  height: 36px;
+  width: 44px;
+}
+
+.controls .size {
+  min-width: 50px;
+  font-size: 12px;
+  font-weight: 640;
+  color: var(--dock-ink);
+  background: var(--dock-selected);
+}
+
+.controls .dock svg {
+  width: 18px;
+  height: 18px;
+}
+
+.controls .add {
+  margin-left: auto;
+  gap: 6px;
+  height: 40px;
+  color: var(--dock-ink);
+  border: 1px solid white;
+  background: rgba(255,255,255,.94);
+  box-shadow: 0 3px 12px rgba(0,0,0,.06);
+}
+
+.controls .add svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* ===== Right Inspector Panel ===== */
+#props {
+  overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+#props .section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#props .section .line {
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#props .line b:not(.props-title) {
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.props-title {
+  margin: 0;
+  font-weight: 680;
+  font-size: 16px;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#props .tag {
+  color: var(--dock-ink);
+  background: var(--paper);
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 630;
+  white-space: nowrap;
+}
+
+#metrics {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.metric {
+  min-width: 0;
+  padding: 10px 11px;
+  border-radius: 18px;
+  background: var(--soft);
+}
+
+.metric span {
+  font-size: 11px;
+  color: var(--mut);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.metric strong {
+  font-size: 21px;
+  line-height: 1.35;
+  font-weight: 680;
+  letter-spacing: -0.5px;
+  color: var(--ink);
+}
+
+.metric small {
+  font-size: 11px;
+  margin-left: 2px;
+}
+
+.metric svg {
+  margin-top: 4px;
+  width: 100%;
+  height: 34px;
+  overflow: visible;
+  display: block;
+}
+
+.metric i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+#metrics.warming svg {
+  display: none;
+}
+
+#metrics .metric .highLag:before {
+  display: none;
+}
+
+#metrics .history {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--mut);
+  padding: 0 4px;
+}
+
+#studio .subwarning {
+  color: var(--danger);
+  background: var(--danger-tint);
+  border-radius: 12px;
+  font-size: 11.5px;
+  font-weight: 580;
+  padding: 7px 11px;
+}
+
+#studio .subwarning.pending {
+  color: var(--notice);
+  background: var(--notice-tint);
+}
+
+.specChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.specChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--soft);
+  font-size: 11.5px;
+  color: var(--ink-sec);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.specChip b {
+  font-size: 11.5px;
+  font-weight: 620;
+  color: var(--ink);
+}
+
+#props .branchDetail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+#props .choice {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  min-height: 0;
+  padding: 10px 12px;
+  border-radius: 16px;
+  border: 1px solid transparent;
+  background: var(--soft);
+  font-size: 12px;
+}
+
+#props .choice.isActive {
+  background: var(--dock-selected);
+  border-color: transparent;
+}
+
+#props .choiceRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+#props .choiceSub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-left: 14px;
+  min-width: 0;
+}
+
+.choice .name {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  font-size: 12.5px;
+  font-weight: 630;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+#props .status {
+  color: var(--mut);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+#props .choiceMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+#props .choice .lag {
+  font-size: 11px;
+  color: var(--ink-sec);
+  font-weight: 560;
+  white-space: nowrap;
+}
+
+#props .choice .choiceRate {
+  font-size: 11px;
+  color: var(--dock-ink);
+  font-weight: 620;
+  white-space: nowrap;
+}
+
+#props .choice button.push {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 10px;
+  font-size: 11px;
+  border-radius: 999px;
+}
+
+#props .toolbar button {
+  width: 36px;
+}
+
+#props .toolbar svg {
+  width: 16px;
+  height: 16px;
+}
+
+#props .toolbar .remove:hover {
+  color: var(--danger);
+  background: var(--danger-tint);
+}
+
+main > footer {
+  max-width: 100%;
+  margin: 12px auto 0;
+  padding: 0 6px;
+  font-size: 11px;
+  color: var(--mut);
+  gap: 8px;
+}
+
+main:has(#library:not([hidden])) > footer {
+  max-width: 1120px;
+}
+
+/* ===== Dialog ===== */
+#dialog {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  max-width: min(416px, calc(100vw - 24px));
+  width: 100%;
+  max-height: 88dvh;
+  padding: 22px 22px 0;
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  border-radius: 28px;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.18), 0 4px 14px rgba(15, 23, 42, 0.05), inset 0 1px 0 #ffffff;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+#dialog::backdrop {
+  background: rgba(15, 23, 42, 0.34);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+#dialog h3 {
+  margin: 0 0 14px;
+  font-size: 16px;
+  font-weight: 680;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+#dialog label {
+  display: block;
+  font-size: 12px;
+  font-weight: 580;
+  color: var(--ink-sec);
+  margin-bottom: 12px;
+}
+
+#dialog .find,
+#fields select {
+  width: 100%;
+  height: 36px;
+  min-height: 36px;
+  margin: 6px 0 0;
+  padding: 0 13px;
+  border-radius: 13px;
+  background-color: var(--soft);
+  border: 1px solid transparent;
+  font-size: 12.5px;
+  font-weight: 540;
+  color: var(--ink);
+}
+
+#dialog .find {
+  display: block;
+}
+
+#fields select {
+  background-color: var(--soft);
+  padding: 0 30px 0 13px;
+  line-height: 34px;
+}
+
+#dialog .find:focus,
+#fields select:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--dock-ink) 55%, transparent);
+  background-color: var(--paper);
+  box-shadow: 0 0 0 4px var(--ring);
+}
+
+#fields p {
+  font-size: 12.5px;
+  color: var(--mut);
+  margin: 6px 0;
+}
+
+#fields .danger {
+  color: var(--danger);
+}
+
+#fields .opts {
+  display: grid;
+  gap: 7px;
+  margin: 7px 0 12px;
+  max-height: 34dvh;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+#fields .opt {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: var(--soft);
+  cursor: pointer;
+  min-width: 0;
+}
+
+#fields .opt:has(:checked) {
+  background: var(--dock-selected);
+  border-color: transparent;
+}
+
+#fields .opt input[type="checkbox"] {
+  accent-color: var(--dock-ink);
+  margin: 0;
+  flex-shrink: 0;
+}
+
+#fields .opt .optName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-weight: 560;
+}
+
+#fields .opt small {
+  margin-left: auto;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
+#fields .change {
+  background: var(--soft);
+  border-radius: 16px;
+  padding: 11px 13px;
+  margin-bottom: 8px;
+  overflow-wrap: anywhere;
+}
+
+#fields .change b {
+  font-size: 13px;
+  display: block;
+}
+
+#fields .change p {
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+
+#error {
+  font-size: 12px;
+  font-weight: 580;
+  margin: 8px 0 0;
+}
+
+#error:empty {
+  display: none;
+}
+
+#dialog .buttons {
+  position: sticky;
+  bottom: 0;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 12px 0 18px;
+  background: rgba(255,255,255,.94);
+  backdrop-filter: blur(12px);
+}
+
+#dialog .buttons button {
+  height: 34px;
+  min-height: 34px;
+  border-radius: 10px;
+  padding: 0 18px;
+  font-size: 12.5px;
+}
+
+/* ===== Responsive Breakpoints ===== */
+@media (max-width: 1160px) {
+  .workspace {
+    grid-template-columns: 184px minmax(0, 1fr) 260px;
+  }
+}
+
+@media (max-width: 1000px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr) 248px;
+  }
+  #pool {
+    display: none;
+  }
+  .librow .info h3 {
+    max-width: 180px;
+  }
+  .branchItem {
+    grid-template-columns: 184px minmax(0, 1fr) 72px 52px;
+    gap: 10px;
+  }
+  .stage {
+    min-height: 470px;
+  }
+  .node {
+    width: 34%;
+    min-width: 120px;
+    padding: 9px 11px;
+  }
+  .node b {
+    font-size: 13px;
+  }
+  .node .reading {
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 640px) {
+  .libHead {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 11px 12px 11px 10px;
+    gap: 8px;
+  }
+  .librow .info {
+    grid-column: 1 / -1;
+  }
+  .librow .info h3 {
+    max-width: 180px;
+    font-size: 14px;
+  }
+  .libRate {
+    grid-column: 1 / 2;
+    grid-row: 2 / 3;
+    text-align: left;
+    padding-left: 36px;
+    font-size: 12px;
+  }
+  .librow .nodeMap {
+    grid-column: 2 / 3;
+    grid-row: 2 / 3;
+    justify-self: end;
+    padding: 0 11px;
+    font-size: 11.5px;
+  }
+  .libDetails {
+    padding: 10px 10px 12px;
+  }
+  .branchItem {
+    grid-template-columns: minmax(0, 1fr) 68px 46px;
+    gap: 4px 8px;
+    padding: 8px 10px;
+    border-radius: 14px;
+  }
+  .branchDest {
+    grid-column: 1 / 2;
+    padding-right: 0;
+  }
+  .branchRate {
+    grid-column: 2 / 3;
+    grid-row: 1 / 2;
+    font-size: 11px;
+  }
+  .branchLag {
+    grid-column: 3 / 4;
+    grid-row: 1 / 2;
+    font-size: 11px;
+  }
+  .branchEntry {
+    grid-column: 1 / -1;
+  }
+  .branchEntryName {
+    max-width: 170px;
+  }
+}
+
+@media (max-width: 690px) {
+  main {
+    padding: 10px 10px 18px;
+  }
+  #library > header,
+  #studio > header {
+    gap: 6px;
+  }
+  .brandMark {
+    display: none;
+  }
+  #library h2 {
+    font-size: 15.5px;
+  }
+  .filters {
+    margin: 12px 0;
+    padding: 0 2px 0 8px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .filters h3 {
+    font-size: 13px;
+    gap: 5px;
+  }
+  .mode button {
+    width: 47px;
+  }
+  #query {
+    order: 1;
+    width: 100%;
+    font-size: 16px;
+  }
+  .librow {
+    border-radius: 22px;
+  }
+  #state {
+    display: none;
+  }
+  #routes {
+    max-width: 196px;
+    font-size: 13px;
+  }
+  #telemetry {
+    padding: 2px 4px;
+    gap: 6px 8px;
+  }
+  #telemetry .sample-label,
+  .flightLabel {
+    font-size: 11.5px;
+  }
+  #liveTotal {
+    font-size: 12.5px;
+    min-width: 56px;
+  }
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .workspace > * {
+    border-radius: 22px;
+  }
+  .stage {
+    min-height: 416px;
+  }
+  .legend {
+    padding: 10px 10px 2px;
+    gap: 6px;
+    font-size: 10.5px;
+  }
+  .legend .pillGroup {
+    gap: 8px;
+    padding: 4px 10px;
+  }
+  .legend i {
+    width: 12px;
+  }
+  #props {
+    padding: 14px;
+  }
+  .node {
+    width: 39%;
+    min-width: 92px;
+    padding: 8px 10px;
+    min-height: 62px;
+    gap: 4px;
+    border-radius: 18px;
+  }
+  .node .cap {
+    gap: 4px;
+  }
+  .node .cap b {
+    font-size: 12px;
+  }
+  .node .cap .rolePill {
+    font-size: 9.5px;
+    padding: 1px 5px;
+  }
+  .node .dot {
+    width: 5.5px;
+    height: 5.5px;
+  }
+  .node .metaRow {
+    font-size: 10px;
+  }
+  .node .reading {
+    font-size: 10px;
+    gap: 3px;
+  }
+  .node .reading .subLeft {
+    font-size: 10px;
+  }
+  .controls {
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    gap: 4px;
+  }
+  .controls .dock button {
+    width: 39px;
+  }
+  .controls .add {
+    height: 38px;
+    padding: 0 12px;
+  }
+  #metrics {
+    gap: 8px;
+  }
+  .metric strong {
+    font-size: 19px;
+  }
+  .metric svg {
+    height: 30px;
+  }
+  #props .choice button.push {
+    height: 30px;
+    min-height: 30px;
+  }
+}
+
+@media (max-width: 390px) {
+  main {
+    padding: 6px 6px 14px;
+  }
+  #library > header,
+  #studio > header {
+    padding-left: 6px;
+    gap: 4px;
+  }
+  .return {
+    padding: 0 7px;
+    font-size: 11.5px;
+  }
+  #routes {
+    padding: 0 21px 0 7px;
+    background-position: right 6px center;
+  }
+  #back {
+    width: 28px;
+  }
+  .node {
+    width: 39%;
+    min-width: 88px;
+    padding: 7px 7px;
+  }
+  .node .reading {
+    font-size: 9.5px;
+  }
+  .controls {
+    gap: 3px;
+  }
+  .controls .add {
+    padding: 0 10px;
+    gap: 4px;
+  }
+  .filters h3 {
+    flex-direction: column;
+    gap: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .filters .mode::before,
+  .node,
+  main button,
+  .librow,
+  .nodeMap {
+    transition: none;
+  }
+  .packet {
+    display: none;
+  }
+}
+</style>
+</head>
+<body>
+<main>
+  <div class="notice" id="note" role="status" hidden></div>
+  <section id="library">
+    <header>
+      <a href="/" class="return">‹ 面板</a>
+      <span class="brandMark" aria-hidden="true">
+        <svg
+          width="17"
+          height="17"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M3 11V9a4 4 0 0 1 4-4h14m-4-4 4 4-4 4M21 13v2a4 4 0 0 1-4 4H3m4-4-4 4 4 4" />
+        </svg>
+      </span>
+      <h2>智能中转</h2>
+      <div class="toolbar dock" role="group" aria-label="线路操作">
+        <button id="pfOpen" aria-label="高级管理" title="高级管理">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M3 7h3m5 0h10M3 17h10m5 0h3" />
+            <circle cx="8.5" cy="7" r="2.5" /><circle cx="15.5" cy="17" r="2.5" />
+          </svg>
+        </button>
+        <button class="mainAction" disabled id="create" aria-label="新建线路" title="新建线路">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16M12 4v16" /></svg>
+        </button>
+      </div>
+    </header>
+    <div class="filters">
+      <h3 aria-live="polite"><span id="scope">全部线路</span><small id="number"></small></h3>
+      <input id="query" type="search" aria-label="搜索线路、节点或端口" placeholder="搜索线路、节点或端口" hidden>
+      <div class="mode dock" role="group" aria-label="线路筛选">
+        <button data-filter="all" aria-label="全部线路" title="全部线路" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 10.3a3 3 0 0 1 1.1-2.32l6-4.8a3 3 0 0 1 3.8 0l6 4.8A3 3 0 0 1 21 10.3V19a2 2 0 0 1-2 2h-5v-4a2 2 0 0 0-4 0v4H5a2 2 0 0 1-2-2Z"/>
+          </svg>
+        </button>
+        <button id="toggleQuery" aria-controls="query" aria-expanded="false" aria-label="搜索线路" title="搜索线路">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="8.2"/><path d="m16.5 16.5 5 5"/></svg>
+        </button>
+        <button data-filter="ready" aria-label="已配置" title="已配置" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16l-3.5-3.5M20 7l-3.5 3.5M20 17H4l3.5 3.5M4 17l3.5-3.5"/></svg>
+        </button>
+        <button data-filter="dirty" aria-label="待应用" title="待应用" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.7"/><path d="M12 6.5V12l4 2.3"/></svg>
+        </button>
+      </div>
+    </div>
+    <button class="link" id="cleanup" hidden></button>
+    <div id="cards"><div class="empty">读取中…</div></div>
+  </section>
+  <section id="studio" hidden>
+    <header>
+      <button id="back" aria-label="返回线路列表" title="返回线路列表">
+        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+          <path d="M17 10H3m6-6-6 6 6 6" />
+        </svg>
+      </button>
+      <select id="routes" aria-label="切换线路画布"></select>
+      <span class="state" id="state"></span>
+      <div class="toolbar dock" role="group" aria-label="画布操作">
+        <button id="undo" aria-label="撤销" title="撤销">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 4-6 6 6 6M3 10h11a6 6 0 0 1 6 6v3" /></svg>
+        </button>
+        <button id="redo" aria-label="重做" title="重做">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 4 6 6-6 6m6-6H10a6 6 0 0 0-6 6v3" /></svg>
+        </button>
+        <button class="mainAction" id="save" aria-label="检查变更" title="检查变更" disabled>
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <rect x="8" y="3" width="8" height="4" rx="1.5" />
+            <path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8.5 14l2.5 2.5 4.5-5" />
+          </svg>
+          <span id="changeCount" hidden></span>
+        </button>
+      </div>
+    </header>
+    <div id="telemetry">
+      <span id="sampleTime" class="sample-label"></span>
+      <button class="link" id="discard" hidden>丢弃草稿</button>
+      <div class="push dock traffic">
+        <span class="flightLabel" title="画布内所有连接的双向 TCP 合计速率">
+          合计 <b id="liveTotal"></b>
+        </span>
+        <button id="pause" aria-label="暂停动画" aria-pressed="false" title="暂停动画">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path class="pauseIcon" stroke-width="3.5" d="M8 5v14M16 5v14"/>
+            <path class="playIcon" fill="currentColor" d="M6 4v16l13-8Z"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+    <div class="workspace">
+      <aside id="pool">
+        <h3>节点</h3>
+        <label class="nodeSearch">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <circle cx="10.5" cy="10.5" r="8"/><path d="m16.5 16.5 5 5"/>
+          </svg>
+          <input class="find" id="search" type="search" placeholder="搜索节点" aria-label="搜索节点" />
+        </label>
+        <div id="items"></div>
+      </aside>
+      <section class="stage">
+        <div class="legend">
+          <span class="pillGroup">
+            <span><i></i>主用</span>
+            <span><i class="backup"></i>备用</span>
+          </span>
+          <span class="push" id="summary"></span>
+        </div>
+        <div id="plane">
+          <svg class="wires" id="wires" aria-hidden="true"></svg>
+          <div id="nodes"></div>
+          <svg id="ghost" aria-hidden="true"></svg>
+        </div>
+        <div class="controls">
+          <div class="dock" role="group" aria-label="画布视图">
+            <button id="minus" aria-label="缩小" title="缩小">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16"/></svg>
+            </button>
+            <button class="size" id="size" aria-label="恢复原始比例" title="恢复原始比例"></button>
+            <button id="plus" aria-label="放大" title="放大">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg>
+            </button>
+            <button id="fit" aria-label="自动排版" title="自动排版">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/>
+                <rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>
+              </svg>
+            </button>
+          </div>
+          <button class="add" id="add" aria-label="添加落地">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2"><path d="M4 12h16M12 4v16"/></svg>
+            落地
+          </button>
+        </div>
+      </section>
+      <aside id="props"></aside>
+    </div>
+  </section>
+  <footer>
+    <span id="where"></span>
+    <button class="push" id="reload">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M20 10a8.5 8.5 0 1 0-1.3 7M20 4v6h-6"/>
+      </svg>
+      刷新
+    </button>
+  </footer>
+  <template id="branchActions">
+    <div class="toolbar dock" role="group" aria-label="落地操作">
+      <button data-edit aria-label="编辑入口" title="编辑入口">
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M14 5l5 5M4 20l4.5-1L20 7.5a2.1 2.1 0 0 0 0-3l-.5-.5a2.1 2.1 0 0 0-3 0L5 15.5Z"/>
+        </svg>
+      </button>
+      <button data-manage aria-label="高级管理" title="高级管理">
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M3 7h3m5 0h10M3 17h10m5 0h3" />
+          <circle cx="8.5" cy="7" r="2.5" /><circle cx="15.5" cy="17" r="2.5" />
+        </svg>
+      </button>
+      <button class="remove" id="remove" aria-label="移除分支" title="移除分支">
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>
+        </svg>
+      </button>
+    </div>
+  </template>
+  <div id="tip" role="tooltip" hidden></div>
+  <dialog id="dialog">
+    <form id="form">
+      <div id="fields"></div>
+      <p id="error" role="alert"></p>
+      <div class="buttons">
+        <button id="cancel" type="button">取消</button>
+        <button class="primary" type="submit" id="ok">确定</button>
+      </div>
+    </form>
+  </dialog>
+</main>
+{{template "port_forward_modal.html" .}}
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id),
+    plane = $("plane");
+  const esc = (s) =>
+    String(s ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#39;");
+  const clone = (o) => JSON.parse(JSON.stringify(o)),
+    same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const storage = "wirearc.canvas.v1:",
+    history = new Map(),
+    series = new Map(),
+    expanded = new Set();
+  let lines = [],
+    line = null,
+    focus = 0,
+    selected = null,
+    drag = null,
+    scale = 1,
+    x = 0,
+    y = 0,
+    busy = false,
+    loading = false,
+    stale = true,
+    generation = 0,
+    filter = "all",
+    paused = false;
+  let snapshot = "",
+    optionsKey = "";
+  let nodes = new Map(),
+    groups = new Map(),
+    routes = [],
+    catalog = new Map(),
+    drafts = new Map();
+  const B = () => line.branches[focus];
+  const name = (id) => nodes.get(id)?.name || id;
+  const members = (l) => [...new Set(l.branches.flatMap((b) => b.entries.map((e) => e.uuid)))];
+  const mode = (m) => (m === "wireguard" ? "WireGuard" : "公网 TCP");
+  const strategies = {
+    failover: "主备故障转移",
+    lowest_latency: "最低延迟优先",
+    remaining_traffic: "按剩余流量",
+    reset_cycle: "按重置周期",
+    quota_relay: "额度接力",
+    least_conn: "最少连接",
+    round_robin: "轮询切换",
+    weighted: "加权轮换",
+  };
+  function notify(text = "", error = false) {
+    $("note").hidden = !text;
+    $("note").classList.toggle("error", error);
+    $("note").textContent = text;
+  }
+  function rows(b) {
+    return b.single ? routes.filter((r) => r.id === b.id) : groups.get(b.id)?.members || [];
+  }
+  function route(b, uuid) {
+    return rows(b).find((r) => r.entry_uuid === uuid);
+  }
+  function active(b) {
+    const g = groups.get(b.id);
+    if (stale || g?.all_down) return null;
+    return rows(b).find(
+      (r) =>
+        r.healthy &&
+        r.enabled &&
+        !r.removing &&
+        (b.single || r.is_group_active) &&
+        b.entries.some((e) => e.uuid === r.entry_uuid),
+    );
+  }
+  function changes(l) {
+    const old = new Map(l.base.map((b) => [b.key, b]));
+    const out = [];
+    for (const b of l.branches) {
+      if (!same(old.get(b.key), b)) out.push(b);
+      old.delete(b.key);
+    }
+    for (const b of old.values()) out.push({ ...b, delete: true });
+    return out;
+  }
+  function dirty(l) {
+    return changes(l).length > 0;
+  }
+  function staleDraft(l) {
+    return !l.fresh && !same(catalog.get(l.id)?.branches, l.base);
+  }
+  function strip(b) {
+    const { id, version, peer_uuid, protocol, port, entries } = b;
+    return {
+      id,
+      version,
+      peer_uuid,
+      protocol,
+      port,
+      entries: entries.map(({ uuid, mode }) => ({ uuid, mode })),
+      delete: !!b.delete,
+    };
+  }
+  function persist() {
+    if (!line) return;
+    const l = line,
+      hasChanges = dirty(l);
+    if (hasChanges) drafts.set(l.id, clone(l));
+    else drafts.delete(l.id);
+    if (catalog.has(l.id)) catalog.get(l.id).pos = clone(l.pos);
+    collect();
+    try {
+      // Keep telemetry, identities, provider credentials and runtime authorizations out of browser storage.
+      const saved = { pos: l.pos };
+      if (hasChanges)
+        Object.assign(saved, { id: l.id, name: l.name, fresh: l.fresh, base: l.base, branches: l.branches });
+      localStorage.setItem(storage + l.id, JSON.stringify(saved));
+      $("where").textContent = hasChanges ? "草稿保存在当前浏览器" : "";
+    } catch {
+      $("where").textContent = "本地存储不可用，刷新后草稿会丢失";
+    }
+  }
+  function loadLocal(id) {
+    try {
+      return JSON.parse(localStorage.getItem(storage + id)) || {};
+    } catch {
+      return {};
+    }
+  }
+  function readDrafts() {
+    try {
+      for (const key of Object.keys(localStorage).filter((k) => k.startsWith(storage))) {
+        const id = key.slice(storage.length),
+          d = loadLocal(id);
+        if (!d.branches?.length || d.id !== id || typeof d.name !== "string" || !Array.isArray(d.base))
+          continue;
+        if (
+          ![...d.branches, ...d.base].every(
+            (b) =>
+              typeof b.key === "string" &&
+              typeof b.peer_uuid === "string" &&
+              Number.isInteger(b.port) &&
+              Array.isArray(b.entries) &&
+              b.entries.every((e) => typeof e.uuid === "string" && ["public", "wireguard"].includes(e.mode)),
+          )
+        )
+          continue;
+        if (d.fresh !== id.startsWith("draft:")) continue;
+        drafts.set(id, { ...d, pos: d.pos || {} });
+      }
+    } catch {}
+  }
+  function checkpoint() {
+    let h = history.get(line.id);
+    if (!h) {
+      h = { undo: [], redo: [] };
+      history.set(line.id, h);
+    }
+    return h;
+  }
+  function edit(fn) {
+    const h = checkpoint();
+    h.undo.push(clone(line.branches));
+    if (h.undo.length > 40) h.undo.shift();
+    h.redo = [];
+    fn();
+    afterEdit();
+  }
+  function restore(back) {
+    const h = checkpoint(),
+      from = back ? h.undo : h.redo;
+    if (!from.length) return;
+    (back ? h.redo : h.undo).push(line.branches);
+    line.branches = from.pop();
+    afterEdit();
+  }
+  function afterEdit() {
+    focus = Math.min(focus, line.branches.length - 1);
+    selected = null;
+    persist();
+    notify();
+    draw();
+  }
+  async function request(url, body) {
+    const opts = { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(20000) };
+    if (body)
+      Object.assign(opts, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-WireArc-WG": "1" },
+        body: JSON.stringify(body),
+      });
+    const res = await fetch(url, opts);
+    const data = await res.json();
+    if (!res.ok || data.error) throw Error(data.message || data.error || "请求失败");
+    return data;
+  }
+  function indexData(data) {
+    nodes = new Map((data.nodes || []).map((n) => [n.uuid, n]));
+    groups = new Map((data.groups || []).map((g) => [g.id, g]));
+    routes = data.routes || [];
+    catalog = new Map();
+    function add(id, title, b) {
+      if (!catalog.has(id))
+        catalog.set(id, {
+          id,
+          name: title,
+          branches: [],
+          pos: loadLocal(id).pos || {},
+          fresh: false,
+          standalone: b.single,
+        });
+      catalog.get(id).branches.push(b);
+    }
+    for (const g of groups.values()) {
+      const entries = [...(g.members || [])]
+        .sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id))
+        .map((r) => ({ uuid: r.entry_uuid, mode: r.mode }));
+      add(g.canvas_id || g.id, g.canvas_name || g.name, {
+        key: g.id,
+        id: g.id,
+        version: g.canvas_version,
+        peer_uuid: g.peer_uuid,
+        port: g.entry_port,
+        protocol: g.protocol,
+        entries,
+      });
+    }
+    for (const r of routes)
+      if (!r.group_id && !r.removing) {
+        add("single:" + r.id, name(r.entry_uuid) + " → " + name(r.peer_uuid), {
+          id: r.id,
+          key: r.id,
+          single: true,
+          peer_uuid: r.peer_uuid,
+          port: r.entry_port,
+          protocol: r.protocol,
+          entries: [{ uuid: r.entry_uuid, mode: r.mode }],
+        });
+      }
+    for (const l of catalog.values()) {
+      l.branches.sort((a, b) => a.port - b.port || a.key.localeCompare(b.key));
+      l.base = clone(l.branches);
+    }
+    for (const r of routes) {
+      if (!r.healthy || !r.sampled_at) {
+        series.delete(r.id);
+        continue;
+      }
+      const points = series.get(r.id) || [];
+      if (points.at(-1)?.time > r.sampled_at) points.length = 0;
+      if (points.at(-1)?.time !== r.sampled_at)
+        points.push({ time: r.sampled_at, rate: r.throughput_bps, latency: r.latency_ms });
+      series.set(r.id, points.filter((p) => r.sampled_at - p.time <= 30000).slice(-64));
+    }
+    const known = new Set(routes.map((r) => r.id));
+    for (const id of series.keys()) if (!known.has(id)) series.delete(id);
+  }
+  function collect() {
+    lines = [...new Map([...catalog, ...drafts]).values()];
+    const key = JSON.stringify(lines.map((l) => [l.id, l.name]));
+    if (key !== optionsKey) {
+      optionsKey = key;
+      $("routes").replaceChildren(...lines.map((l) => new Option(l.name, l.id)));
+    }
+    if (line) {
+      $("routes").value = line.id;
+      $("routes").title = line.name;
+      $("routes").dataset.tip = line.name;
+    }
+  }
+  async function refresh(target) {
+    const gen = ++generation;
+    loading = true;
+    try {
+      const data = await request("/api/forwards");
+      if (gen !== generation) return;
+      if (!("groups" in data && "routes" in data && "nodes" in data)) throw Error("转发数据格式异常");
+      if (!target && !busy && (drag || $("dialog").open)) return;
+      const signature = JSON.stringify([data.nodes, data.groups, data.routes]);
+      if (!target && !stale && signature === snapshot) return;
+      snapshot = signature;
+      indexData(data);
+      stale = false;
+      collect();
+      $("create").disabled = false;
+      if (target && catalog.has(target)) {
+        openLine(target);
+        return;
+      }
+      hideTip();
+      if (line) {
+        if (!dirty(line) && !drag && !$("dialog").open) {
+          const next = catalog.get(line.id);
+          if (!next) {
+            home();
+            notify("线路已被删除");
+            return;
+          }
+          if (!same(next.base, line.base)) {
+            history.delete(line.id);
+            line = clone(next);
+            focus = 0;
+            selected = null;
+          }
+        }
+        if (!drag) draw();
+      } else library();
+      if ($("note").classList.contains("error")) notify();
+    } catch (e) {
+      if (gen !== generation) return;
+      stale = true;
+      $("create").disabled = true;
+      if (line) draw();
+      else if (!catalog.size) $("cards").innerHTML = '<div class="empty">读取失败，请刷新重试</div>';
+      else library();
+      notify("状态不可用：" + e.message, true);
+    } finally {
+      if (gen === generation) loading = false;
+    }
+  }
+  function openLine(id, branchIdx = 0) {
+    const source = drafts.get(id) || catalog.get(id);
+    if (!source) return;
+    // Keep the server snapshot immutable while editing and switching between canvases.
+    line = clone(source);
+    focus = Math.max(0, Math.min(branchIdx, line.branches.length - 1));
+    selected = null;
+    x = y = 0;
+    scale = 1;
+    $("library").hidden = true;
+    $("studio").hidden = false;
+    $("search").value = "";
+    $("items").scrollTop = 0;
+    $("routes").value = id;
+    $("routes").title = line.name;
+    $("routes").dataset.tip = line.name;
+    if (dirty(line)) {
+      $("where").textContent = loadLocal(line.id).branches
+        ? "草稿保存在当前浏览器"
+        : "本地存储不可用，刷新后草稿会丢失";
+    } else $("where").textContent = "";
+    notify();
+    draw();
+  }
+  function home() {
+    line = null;
+    endDrag();
+    $("studio").hidden = true;
+    $("library").hidden = false;
+    $("where").textContent = "";
+    notify();
+    collect();
+    library();
+  }
+  function health(r) {
+    return stale || !r ? "unknown" : r.healthy ? "up" : "down";
+  }
+  function speed(r) {
+    return !stale && r?.healthy && Number.isFinite(r.throughput_bps) ? r.throughput_bps / 1e6 : null;
+  }
+  function fmt(n) {
+    return n == null ? "—" : n === 0 ? "0" : n < 0.01 ? "<0.01" : n.toFixed(n >= 100 ? 0 : n < 1 ? 2 : 1);
+  }
+  function lag(r) {
+    return !stale && r?.healthy && r.sampled_at && r.latency_ms > 0 ? r.latency_ms : null;
+  }
+  function total(rs) {
+    const rates = rs.map(speed);
+    return !rates.length || rates.includes(null) ? "—" : fmt(rates.reduce((s, n) => s + n, 0)) + " Mbps";
+  }
+  function branchLedger(l, i) {
+    const bs = l.branches;
+    const rowsHtml = bs
+      .map((b, j) => {
+        const act = active(b),
+          firstEntry = b.entries[0]?.uuid,
+          primaryId = act?.entry_uuid || (!b.id ? firstEntry : null),
+          backupNames = b.entries
+            .map((e) => e.uuid)
+            .filter((id) => id !== primaryId)
+            .map(name);
+        const backupCount = primaryId ? backupNames.length : 0;
+        const r = act,
+          ms = lag(r),
+          sp = speed(r);
+        const pillCls = act ? "" : !b.id ? " warn" : " idle",
+          pillLabel = act ? "主" : !b.id ? "待用" : stale ? "未知" : "无主";
+        const entryTitle = primaryId
+          ? name(primaryId) + (backupNames.length ? "（备用：" + backupNames.join("、") + "）" : "")
+          : b.entries.length
+            ? b.entries.map((e) => name(e.uuid)).join("、")
+            : "无入口";
+        return (
+          '<button class="branchItem" data-open="' +
+          i +
+          '" data-branch="' +
+          j +
+          '" data-health="' +
+          health(r || rows(b).find((t) => !t.healthy)) +
+          '"><span class="branchDest"><i class="dot"></i><span class="branchName" data-tip="' +
+          esc(name(b.peer_uuid)) +
+          '" title="' +
+          esc(name(b.peer_uuid)) +
+          '">' +
+          esc(name(b.peer_uuid)) +
+          '</span><span class="branchPort">:' +
+          b.port +
+          '</span></span><span class="branchEntry" data-tip="' +
+          esc(entryTitle) +
+          '" title="' +
+          esc(entryTitle) +
+          '"><span class="pillPrimary' +
+          pillCls +
+          '">' +
+          pillLabel +
+          '</span><span class="branchEntryName">' +
+          esc(primaryId ? name(primaryId) : b.entries.length ? stale ? "状态已过期" : "未就绪" : "无入口") +
+          "</span>" +
+          (backupCount ? '<span class="branchBackup">+' + backupCount + "</span>" : "") +
+          '</span><span class="branchRate">' +
+          esc(fmt(sp)) +
+          ' Mbps</span><span class="branchLag' +
+          (ms >= 150 ? " highLag" : "") +
+          '">' +
+          (ms ?? "—") +
+          " ms</span></button>"
+        );
+      })
+      .join("");
+    return '<div class="branchList">' + rowsHtml + "</div>";
+  }
+  function library() {
+    const q = $("query").value.trim().toLowerCase();
+    let count = 0;
+    $("cards").innerHTML =
+      lines
+        .map((l, i) => {
+          const entries = members(l),
+            changed = dirty(l),
+            bs = l.branches;
+          if (
+            (filter === "dirty" && !changed) ||
+            (filter === "ready" && changed) ||
+            ![l.name, ...entries.map(name), ...bs.flatMap((b) => [name(b.peer_uuid), String(b.port)])].some(
+              (s) => s.toLowerCase().includes(q),
+            )
+          )
+            return "";
+          count++;
+          const isOpen = expanded.has(l.id),
+            up = bs.filter(active).length,
+            flag = changed ? "待应用" : stale ? "未知" : up + "/" + bs.length,
+            lineRate = total(bs.flatMap((v) => v.entries.map((e) => route(v, e.uuid))));
+          return (
+            '<article class="librow' +
+            (isOpen ? " isOpen" : "") +
+            '"><div class="libHead"><div class="info" data-toggle="' +
+            esc(l.id) +
+            '"><button class="libToggle" type="button" data-toggle="' +
+            esc(l.id) +
+            '" aria-expanded="' +
+            isOpen +
+            '" aria-label="' +
+            (isOpen ? "收起详情" : "展开详情") +
+            '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg></button><h3 data-tip="' +
+            esc(l.name) +
+            '" title="' +
+            esc(l.name) +
+            '">' +
+            esc(l.name) +
+            '</h3><span class="badge ' +
+            (stale || changed ? "wait" : up === bs.length ? "" : "down") +
+            '"><i class="dot"></i>' +
+            flag +
+            '</span></div><span class="libRate' +
+            (lineRate === "—" ? " isEmpty" : "") +
+            '">' +
+            esc(lineRate) +
+            '</span><button class="nodeMap" data-open="' +
+            i +
+            '" aria-label="打开画布 · ' + esc(l.name) + '">' +
+            entries.length +
+            ' 入 <span class="mapArrow">→</span> ' +
+            bs.length +
+            ' 落 <span class="mapArrow">›</span></button></div>' +
+            (isOpen ? '<div class="libDetails">' + branchLedger(l, i) + "</div>" : "") +
+            "</article>"
+          );
+        })
+        .join("") ||
+      '<div class="empty">' +
+        (lines.length
+          ? '无匹配线路<button id="clear" class="link">显示全部</button>'
+          : '暂无中转线路<button data-new>＋ 新建线路</button>') +
+        "</div>";
+    $("scope").textContent = { all: "全部线路", dirty: "待应用", ready: "已配置" }[filter];
+    $("number").textContent = count + " 条";
+    const cleaning = routes.filter((r) => !r.group_id && r.removing);
+    $("cleanup").hidden = !cleaning.length;
+    $("cleanup").textContent = cleaning.length + " 条转发待清理 ›";
+    document
+      .querySelectorAll("[data-filter]")
+      .forEach((b) => b.setAttribute("aria-pressed", b.dataset.filter === filter));
+  }
+  // Cards use array indexes only for rendering. Drafts and actions use stable UUIDs.
+  function positionKey(k) {
+    const n = +k.slice(1);
+    if (k[0] === "e") return "e:" + members(line)[n];
+    // A new branch receives its database ID only after apply. Its socket stays the same.
+    const b = line.branches[n];
+    const duplicate = line.branches.some(
+      (v) => v !== b && v.peer_uuid === b.peer_uuid && v.port === b.port && v.protocol === b.protocol,
+    );
+    return "d:" + JSON.stringify([b.peer_uuid, b.port, b.protocol, duplicate ? b.entries[0]?.uuid : null]);
+  }
+  function pick(k) {
+    const n = +k.slice(1);
+    if (k[0] === "e") selected = members(line)[n];
+    else {
+      focus = n;
+      selected = null;
+    }
+    draw();
+  }
+  function pool() {
+    const q = $("search").value.trim().toLowerCase();
+    const list = [...nodes.values()];
+    const current = selected ?? B().peer_uuid;
+    const scrollTop = $("items").scrollTop;
+    $("items").innerHTML = [1, 2]
+      .map((role) => {
+        const matched = list
+          .map((n, i) => ({ n, i }))
+          .filter(({ n }) => n.role === role && name(n.uuid).toLowerCase().includes(q));
+        return (
+          '<div class="kind"><span>' +
+          (role === 1 ? "入口" : "落地") +
+          "</span><span>" +
+          matched.length +
+          "</span></div>" +
+          matched
+            .map(({ n, i }) => {
+              const found =
+                role === 1
+                  ? members(line).includes(n.uuid)
+                  : line.branches.some((b) => b.peer_uuid === n.uuid);
+              const rs =
+                role === 1
+                  ? line.branches.filter((b) => b.entries.some((e) => e.uuid === n.uuid)).map((b) => route(b, n.uuid))
+                  : line.branches.filter((b) => b.peer_uuid === n.uuid).map((b) => active(b));
+              const st = found ? health(rs.find((r) => r?.healthy) || rs[0]) : "unknown";
+              return (
+                '<button class="poolNode" aria-current="' +
+                (current === n.uuid) +
+                '" data-health="' +
+                st +
+                '" data-pool="' +
+                i +
+                '" data-tip="' +
+                esc(name(n.uuid)) +
+                '" title="' +
+                esc(name(n.uuid)) +
+                '" ' +
+                (!found && line.standalone ? "disabled" : "") +
+                '><i class="dot"></i><span>' +
+                esc(name(n.uuid)) +
+                "</span>" +
+                (found ? "" : "<small>＋</small>") +
+                "</button>"
+              );
+            })
+            .join("")
+        );
+      })
+      .join("");
+    $("items").scrollTop = scrollTop;
+  }
+  function autoTop(j, count) {
+    if (count <= 1) return 50;
+    if (count === 2) return j === 0 ? 31 : 69;
+    if (count === 3) return 20 + j * 30;
+    return 11 + (j * 78) / (count - 1);
+  }
+  function draw() {
+    const bs = line.branches,
+      es = members(line),
+      b = B(),
+      h = checkpoint(),
+      n = changes(line).length;
+    const isNarrow = window.innerWidth <= 690,
+      isMid = window.innerWidth <= 1000;
+    $("summary").textContent = es.length + " 入 · " + bs.length + " 落";
+    const stateText = line.standalone
+      ? "单条转发"
+      : staleDraft(line)
+        ? "配置已变更"
+        : n
+          ? "待应用"
+          : "已配置";
+    $("state").textContent = stateText;
+    $("state").dataset.tone = line.standalone
+      ? "solo"
+      : staleDraft(line)
+        ? "conflict"
+        : n
+          ? "dirty"
+          : "ready";
+    $("undo").disabled = !h.undo.length;
+    $("redo").disabled = !h.redo.length;
+    $("discard").hidden = !n;
+    $("save").hidden = line.standalone;
+    $("save").disabled = !n || stale;
+    $("save").title = n ? "检查变更（" + n + " 项）" : "检查变更";
+    $("save").setAttribute("aria-label", $("save").title);
+    $("changeCount").hidden = !n;
+    $("changeCount").textContent = n || "";
+    $("add").hidden = !!line.standalone;
+    const sampled = bs.some((v) => rows(v).some((r) => r.sampled_at));
+    $("sampleTime").textContent = stale
+      ? "离线"
+      : !sampled
+        ? n
+          ? "草稿"
+          : "等待采样"
+        : n
+          ? "草稿 · 实测"
+          : "实时";
+    $("telemetry").classList.toggle("frozen", stale || !sampled);
+    $("liveTotal").textContent = total(bs.flatMap((v) => v.entries.map((e) => route(v, e.uuid))));
+    pool();
+    function roleTone(label) {
+      if (label === "主用") return " isMain";
+      if (label === "备用") return " isBackup";
+      if (label === "新增") return " isNew";
+      if (["未就绪", "已停用", "清理中", "空组"].includes(label)) return " isDown";
+      return "";
+    }
+    function card(key, from, id, roleLabel, metaLeft, metaRight, metaTitle, reading, j, count, lit, dim, state, primaryAccent) {
+      const custom = line.pos[positionKey(key)];
+      const defaultX = from ? (isNarrow ? 21.5 : isMid ? 23 : 22) : isNarrow ? 78.5 : isMid ? 77 : 78;
+      const pos =
+        Array.isArray(custom) &&
+        custom.length === 2 &&
+        custom.every((v) => Number.isFinite(v) && v >= 0 && v <= 100)
+          ? custom
+          : [defaultX, autoTop(j, count)];
+      const metaHtml =
+        metaLeft || metaRight
+          ? '<span class="metaRow" title="' +
+            esc(metaTitle || metaLeft) +
+            '"><span class="metaPrimary">' +
+            esc(metaLeft) +
+            '</span>' +
+            (metaRight ? '<span class="metaPort">' + esc(metaRight) + "</span>" : "") +
+            "</span>"
+          : "";
+      return (
+        '<button class="node ' +
+        (from ? "from" : "to") +
+        (lit ? " selected" : "") +
+        (dim ? " dim" : "") +
+        (primaryAccent ? " isPrimaryNode" : "") +
+        '" data-health="' +
+        state +
+        '" data-key="' +
+        key +
+        '" style="left:' +
+        pos[0] +
+        "%;top:" +
+        pos[1] +
+        '%"><span class="cap"><i class="dot"></i><b data-tip="' +
+        esc(name(id)) +
+        '" title="' +
+        esc(name(id)) +
+        '">' +
+        esc(name(id)) +
+        '</b><span class="rolePill' +
+        roleTone(roleLabel) +
+        '">' +
+        esc(roleLabel) +
+        "</span></span>" +
+        metaHtml +
+        '<span class="reading">' +
+        reading +
+        "</span>" +
+        (from && !line.standalone ? '<span class="jack" title="拖到落地连线"></span>' : "") +
+        "</button>"
+      );
+    }
+    function role(v, id) {
+      if (!v.entries.some((e) => e.uuid === id)) return "";
+      const r = route(v, id);
+      if (!r) return "新增";
+      if (stale) return "未知";
+      if (r.removing) return "清理中";
+      if (!r.enabled) return "已停用";
+      if (!r.healthy) return "未就绪";
+      return active(v)?.entry_uuid === id ? "主用" : "备用";
+    }
+    const left = es.map((id, j) => {
+      const use = bs.filter((v) => v.entries.some((e) => e.uuid === id)),
+        rs = use.map((v) => route(v, id)),
+        rLabel = selected === null ? role(b, id) : "";
+      return card(
+        "e" + j,
+        true,
+        id,
+        rLabel,
+        "",
+        "",
+        "",
+        '<span class="subLeft">' + use.length + ' 分支</span><span class="rate">' + esc(total(rs)) + "</span>",
+        j,
+        es.length,
+        selected === id,
+        selected === null ? !use.includes(b) : selected !== id,
+        health(rs.find((r) => r?.healthy) || rs[0]),
+        selected === null && rLabel === "主用",
+      );
+    });
+    const right = bs.map((v, j) => {
+      const act = active(v),
+        r = selected === null ? act : route(v, selected);
+      const display =
+        selected === null
+          ? v.entries.length > 1
+            ? v.entries.length + " 入口"
+            : v.entries.length
+              ? "单线"
+              : "空组"
+          : role(v, selected) || "";
+      const selEntry = selected !== null ? v.entries.find((e) => e.uuid === selected) : null;
+      const metaLeft =
+        selected === null
+          ? act
+            ? "主 " + name(act.entry_uuid)
+            : v.id
+              ? stale ? "状态未知" : "无主用"
+              : "待应用"
+          : selEntry
+            ? mode(selEntry.mode)
+            : "未关联";
+      const stats =
+        '<span class="lag' +
+        (lag(r) >= 150 ? " highLag" : "") +
+        '">' +
+        (lag(r) ?? "—") +
+        ' ms</span><span class="rate">' +
+        esc(fmt(speed(r))) +
+        " Mbps</span>";
+      return card(
+        "d" + j,
+        false,
+        v.peer_uuid,
+        display,
+        metaLeft,
+        ":" + v.port,
+        (act ? "主用入口：" + name(act.entry_uuid) + " · " : "") + "端口 :" + v.port,
+        stats,
+        j,
+        bs.length,
+        selected === null && focus === j,
+        selected === null ? j !== focus : !r,
+        health(r || (selected === null ? rows(v).find((t) => !t.healthy) : null)),
+        false,
+      );
+    });
+    $("nodes").innerHTML = left.concat(right).join("");
+    const tall = isNarrow ? 340 : !isMid ? 496 : 412,
+      rowH = isNarrow ? 114 : 130;
+    plane.parentNode.style.minHeight = Math.max(tall, Math.max(es.length, bs.length) * rowH) + 102 + "px";
+    // Refresh and resize rebuild the inspector. Only reset scroll when the selection changes.
+    const inspector = $("props");
+    const key = JSON.stringify([line.id, selected, b.key]);
+    const previousTop = inspector.dataset.selection === key
+      ? inspector.querySelector(".branchDetail")?.scrollTop
+      : 0;
+    props();
+    inspector.dataset.selection = key;
+    if (previousTop) inspector.querySelector(".branchDetail").scrollTop = previousTop;
+    transform();
+    wire();
+  }
+  function transform() {
+    plane.style.transform = "translate(" + x + "px," + y + "px) scale(" + scale + ")";
+    $("size").textContent = Math.round(100 * scale) + "%";
+    $("size").setAttribute("aria-label", "当前缩放 " + $("size").textContent + "，恢复原始比例");
+    $("minus").disabled = scale <= 0.6;
+    $("plus").disabled = scale >= 1.6;
+  }
+  function wire() {
+    const paths = [[], [], []],
+      es = members(line);
+    const xy = (key, from) => {
+      const n = plane.querySelector('[data-key="' + key + '"]');
+      return [n.offsetLeft + ((from ? 1 : -1) * n.offsetWidth) / 2, n.offsetTop];
+    };
+    line.branches.forEach((b, j) => {
+      const [ex, ey] = xy("d" + j, false),
+        primary = active(b);
+      b.entries.forEach(({ uuid }) => {
+        const [sx, sy] = xy("e" + es.indexOf(uuid), true),
+          mid = (sx + ex) / 2,
+          lit = selected === null ? j === focus : selected === uuid,
+          main = primary?.entry_uuid === uuid,
+          rank = lit ? (main ? 2 : 1) : 0;
+        const r = route(b, uuid),
+          rate = speed(r);
+        const warning = !stale && r && (!r.healthy || lag(r) >= 150);
+        const color = warning ? "var(--danger)" : main ? "var(--dock-ink)" : "#999";
+        const d = "M" + sx + " " + sy + " C" + mid + " " + sy + " " + mid + " " + ey + " " + ex + " " + ey;
+        let path =
+          (rank === 2
+            ? '<path d="' +
+              d +
+              '" fill="none" stroke="' +
+              color +
+              '" opacity="0.13" stroke-width="7" stroke-linecap="round"/>'
+            : "") +
+          '<path class="hit" data-branch="' +
+          j +
+          '" d="' +
+          d +
+          '" fill="none" stroke="transparent" stroke-width="14"/><path d="' +
+          d +
+          '" fill="none" stroke="' +
+          color +
+          '" opacity="' +
+          (lit ? (main ? 1 : 0.85) : 0.22) +
+          '" stroke-width="' +
+          (rank === 2 ? 2.5 : rank ? 1.7 : 1.2) +
+          '" ' +
+          (main ? "" : 'stroke-dasharray="5 4"') +
+          "/>";
+        if (rate > 0 && !paused)
+          path +=
+            '<path class="packet" data-lit="' +
+            lit +
+            '" d="' +
+            d +
+            '" fill="none" stroke="' +
+            (warning ? color : "var(--green)") +
+            '" stroke-width="' +
+            (lit ? 6 : 4) +
+            '" stroke-linecap="round" opacity="' +
+            (lit ? 1 : 0.45) +
+            '" pathLength="100" stroke-dasharray="0.2 49.8" style="animation-duration:' +
+            Math.max(0.65, 5 / (1 + Math.sqrt(rate) / 4)) +
+            's"/>';
+        paths[rank].push(path);
+      });
+    });
+    $("wires").innerHTML = paths.flat().join("");
+  }
+  function plot(id, r, key) {
+    const v = key === "rate" ? speed(r) : lag(r),
+      slow = key === "latency" && v >= 150;
+    $(id).textContent = fmt(v);
+    if (key === "latency") $(id).textContent = v ?? "—";
+    $(id).classList.toggle("highLag", slow);
+    const graph = $(id + "Graph");
+    if (slow) graph.style.color = "var(--danger)";
+    const pts = (series.get(r?.id) || []).filter((p) => Number.isFinite(p[key]));
+    if (v === null || !pts.length) return;
+    const max = Math.max(1, ...pts.map((p) => p[key])) * 1.12;
+    const last = pts.at(-1).time,
+      first = last - 30000;
+    const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    dot.setAttribute("cx", 118);
+    dot.setAttribute("cy", 39 - (38 * pts.at(-1)[key]) / max);
+    dot.setAttribute("r", 2);
+    dot.setAttribute("fill", "currentColor");
+    graph.append(dot);
+    if (pts.length === 1) return;
+    const d = pts
+      .map(
+        (p, i) =>
+          (i ? "L" : "M") +
+          (((p.time - first) / (last - first)) * 118).toFixed(2) +
+          " " +
+          (39 - (38 * p[key]) / max).toFixed(2),
+      )
+      .join("");
+    graph.children[1].setAttribute("d", d + "L118 40H" + ((pts[0].time - first) / 30000) * 118 + "Z");
+    graph.children[2].setAttribute("d", d);
+  }
+  function props() {
+    const b = B(),
+      g = groups.get(b.id),
+      r = active(b);
+    if (selected !== null) {
+      const linked = line.branches
+        .map((v, i) => ({ v, i }))
+        .filter(({ v }) => v.entries.some((e) => e.uuid === selected));
+      const rs = linked.map(({ v }) => route(v, selected));
+      $("props").innerHTML =
+        '<div class="section"><div class="line"><b class="props-title" data-tip="' +
+        esc(name(selected)) +
+        '" title="' +
+        esc(name(selected)) +
+        '">' +
+        esc(name(selected)) +
+        '</b><span class="rate"><b>' +
+        esc(total(rs)) +
+        '</b></span></div></div><div class="section"><div class="line"><b>关联落地</b><small>' +
+        linked.length +
+        '</small></div><div class="branchDetail">' +
+        linked
+          .map(({ v, i }) => {
+            const m = route(v, selected),
+              isMain = active(v)?.entry_uuid === selected;
+            return (
+              '<div class="choice' +
+              (isMain ? " isActive" : "") +
+              '" data-health="' +
+              health(m) +
+              '"><div class="choiceRow"><i class="dot"></i><button class="link name" data-focus="' +
+              i +
+              '" title="' +
+              esc(name(v.peer_uuid)) +
+              '">' +
+              esc(name(v.peer_uuid)) +
+              '</button>' +
+              (isMain ? '<span class="tag push">主用</span>' : "") +
+              '</div><div class="choiceSub"><span class="status">:' +
+              v.port +
+              " · " +
+              (!m ? "待添加" : stale ? "未知" : isMain ? "主用" : m.healthy ? "备用" : esc(m.status)) +
+              '</span><span class="choiceMeta"><span class="choiceRate">' +
+              esc(fmt(speed(m))) +
+              ' Mbps</span><span class="lag' +
+              (lag(m) >= 150 ? " highLag" : "") +
+              '">' +
+              (lag(m) ?? "—") +
+              " ms</span></span></div></div>"
+            );
+          })
+          .join("") +
+        '</div></div><button class="link" data-focus="' +
+        focus +
+        '">‹ 返回</button>';
+      return;
+    }
+    const editable = !line.standalone && !rows(b).some((m) => m.removing);
+    const modes = [...new Set(b.entries.map((e) => mode(e.mode)))].join(" / ");
+    const chip = (text) => '<span class="specChip">' + esc(text) + "</span>";
+    const entries = b.entries
+      .map((e, k) => {
+        const t = route(b, e.uuid),
+          main = !!r && r.id === t?.id;
+        const action =
+          t?.healthy && t.enabled && !t.removing && !main && !line.standalone && !stale && !dirty(line);
+        const ms = lag(t),
+          sp = speed(t);
+        return (
+          '<div class="choice' +
+          (main ? " isActive" : "") +
+          '" data-health="' +
+          health(t) +
+          '"><div class="choiceRow"><i class="dot"></i><b class="name" data-tip="' +
+          esc(name(e.uuid)) +
+          '" title="' +
+          esc(name(e.uuid)) +
+          '">' +
+          esc(name(e.uuid)) +
+          "</b>" +
+          (main
+            ? '<span class="tag push">主用</span>'
+            : action
+              ? '<button class="push" data-switch="' + k + '">设为主用</button>'
+              : "") +
+          '</div><div class="choiceSub"><span class="status">' +
+          mode(e.mode) +
+          (!t ? " · 待添加" : stale ? "" : !t.healthy ? " · " + esc(t.status) : "") +
+          '</span><span class="choiceMeta"><span class="choiceRate">' +
+          esc(fmt(sp)) +
+          ' Mbps</span><span class="lag' +
+          (ms >= 150 ? " highLag" : "") +
+          '">' +
+          (ms ?? "—") +
+          " ms</span></span></div></div>"
+        );
+      })
+      .join("");
+    const chips = [
+      ":" + b.port,
+      b.protocol,
+      modes || "—",
+      (r?.sampled_at ? r.active_conns || 0 : "—") + " 连接",
+      line.standalone ? "单条" : strategies[g?.strategy] || "主备",
+    ];
+    if (g?.ddns_enabled && g.ddns_domain) chips.push(g.ddns_domain);
+    $("props").innerHTML =
+      '<div class="section"><div class="line"><b class="props-title" data-tip="' +
+      esc(name(b.peer_uuid)) +
+      '" title="' +
+      esc(name(b.peer_uuid)) +
+      '">' +
+      esc(name(b.peer_uuid)) +
+      "</b></div>" +
+      metricPanel() +
+      '<div class="specChips">' +
+      chips.map(chip).join("") +
+      "</div>" +
+      (g?.last_ddns_error ? '<span class="danger">' + esc(g.last_ddns_error) + "</span>" : "") +
+      '</div><div class="section"><div class="line"><b>入口</b><small>' +
+      b.entries.length +
+      '</small></div><div class="branchDetail">' +
+      (entries || "<small>暂无入口</small>") +
+      "</div></div>";
+    const actions = $("branchActions").content.cloneNode(true);
+    if (!editable) actions.querySelector("[data-edit]").remove();
+    if (line.standalone || line.branches.length < 2) actions.querySelector("#remove").remove();
+    $("props").querySelector(".props-title").after(actions);
+    plot("speed", r, "rate");
+    plot("latency", r, "latency");
+    $("clockText").textContent = r?.sampled_at ? new Date(r.sampled_at).toLocaleTimeString() : "—";
+    if ((series.get(r?.id)?.length || 0) < 2) {
+      $("metrics").classList.add("warming");
+    }
+    const warn = stale
+      ? "状态已过期"
+      : !b.id
+        ? "待应用"
+        : lag(r) >= 150
+          ? "主用延迟偏高"
+          : !r
+            ? "无可用主用入口"
+            : speed(r) === null
+              ? "等待速率上报，旧版入口 Agent 需更新"
+              : "";
+    $("warning").classList.toggle("pending", !stale && !b.id);
+    $("warning").hidden = !warn;
+    $("warning").textContent = warn;
+  }
+  function metricPanel() {
+    const title = (key, label, unit, color) =>
+      '<div class="metric"><span><i style="background:' +
+      color +
+      '"></i>' +
+      label +
+      '</span><strong id="' +
+      key +
+      '"></strong><small>' +
+      unit +
+      '</small><svg aria-hidden="true" id="' +
+      key +
+      'Graph" viewBox="0 0 120 40" preserveAspectRatio="none" style="color:' +
+      color +
+      '"><defs><linearGradient id="' +
+      key +
+      'Fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".22"/><stop offset="1" stop-color="currentColor" stop-opacity=".01"/></linearGradient></defs><path fill="url(#' +
+      key +
+      'Fill)"/><path fill="none" stroke="currentColor" vector-effect="non-scaling-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>';
+    return (
+      '<div id="metrics">' +
+      title("speed", "主用速率", "Mbps", "var(--dock-ink)") +
+      title("latency", "主用延迟", "ms", "var(--green)") +
+      '<div class="history"><span>30s</span><span id="clockText">—</span></div></div><div class="subwarning" id="warning" hidden></div>'
+    );
+  }
+  function endDrag() {
+    drag = null;
+    plane.classList.remove("connecting");
+    $("ghost").replaceChildren();
+    plane.querySelector(".target")?.classList.remove("target");
+  }
+  function targetAt(e) {
+    return document.elementFromPoint(e.clientX, e.clientY)?.closest(".node.to");
+  }
+  plane.onpointerdown = (e) => {
+    if (e.button !== 0 || drag || busy) return;
+    const n = e.target.closest(".node"),
+      p = e.target.closest(".hit"),
+      link = e.target.closest(".jack");
+    drag = {
+      n,
+      sx: e.clientX,
+      sy: e.clientY,
+      x: n ? n.offsetLeft : x,
+      y: n ? n.offsetTop : y,
+      id: e.pointerId,
+      edge: p?.dataset.branch,
+      link: !!link,
+    };
+    if (link) plane.classList.add("connecting");
+    plane.setPointerCapture(e.pointerId);
+  };
+  plane.onpointermove = (e) => {
+    if (!drag || drag.id !== e.pointerId) return;
+    const dx = e.clientX - drag.sx,
+      dy = e.clientY - drag.sy;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    const n = drag.n;
+    if (drag.link) {
+      const box = plane.getBoundingClientRect(),
+        sx = n.offsetLeft + n.offsetWidth / 2,
+        sy = n.offsetTop,
+        ex = (e.clientX - box.left) / scale,
+        ey = (e.clientY - box.top) / scale,
+        mid = (sx + ex) / 2;
+      $("ghost").innerHTML =
+        '<path d="M' +
+        sx +
+        " " +
+        sy +
+        " C" +
+        mid +
+        " " +
+        sy +
+        " " +
+        mid +
+        " " +
+        ey +
+        " " +
+        ex +
+        " " +
+        ey +
+        '" fill="none" stroke-width="2" stroke="var(--dock-ink)" stroke-dasharray="5 4"/>';
+      plane.querySelector(".target")?.classList.remove("target");
+      targetAt(e)?.classList.add("target");
+      return;
+    }
+    if (n) {
+      const clamp = (v, s, max) => (Math.min(max - s / 2 - 6, Math.max(s / 2 + 6, v)) * 100) / max;
+      const pos = [
+        clamp(drag.x + dx / scale, n.offsetWidth, plane.clientWidth),
+        clamp(drag.y + dy / scale, n.offsetHeight, plane.clientHeight),
+      ];
+      n.style.left = pos[0] + "%";
+      n.style.top = pos[1] + "%";
+      drag.pos = pos;
+      wire();
+    } else {
+      x = drag.x + dx;
+      y = drag.y + dy;
+      transform();
+    }
+  };
+  plane.onpointerup = (e) => {
+    if (!drag || drag.id !== e.pointerId) return;
+    const d = drag,
+      t = targetAt(e);
+    endDrag();
+    if (d.link && d.moved) {
+      if (t) join(+d.n.dataset.key.slice(1), t.dataset.key);
+      else notify("拖到右侧落地节点上松开以连线");
+      return;
+    }
+    if (d.n && !d.moved) pick(d.n.dataset.key);
+    else if (d.n && d.pos) {
+      line.pos[positionKey(d.n.dataset.key)] = d.pos;
+      persist();
+    } else if (!d.moved && d.edge != null) {
+      pick("d" + d.edge);
+    }
+  };
+  plane.onpointercancel = () => {
+    endDrag();
+    draw();
+  };
+  let accept;
+  window.waConfirm = (text, { title, confirmText }) =>
+    new Promise((resolve) => {
+      popup(title, "<p>" + esc(text) + "</p>", confirmText, () => resolve(true));
+      $("dialog").addEventListener("close", () => resolve(false), { once: true });
+    });
+  function popup(title, html, label, fn) {
+    $("fields").innerHTML = "<h3>" + esc(title) + "</h3>" + html;
+    $("error").textContent = "";
+    $("ok").textContent = label;
+    accept = fn;
+    $("dialog").showModal();
+  }
+  $("cancel").onclick = () => $("dialog").close();
+  $("dialog").oncancel = (e) => {
+    if (busy) e.preventDefault();
+  };
+  $("form").onsubmit = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    busy = true;
+    $("ok").disabled = $("cancel").disabled = true;
+    try {
+      await accept();
+      $("dialog").close();
+    } catch (err) {
+      $("error").textContent = err.message;
+    } finally {
+      busy = false;
+      $("ok").disabled = $("cancel").disabled = false;
+    }
+  };
+  async function post(url, body) {
+    ++generation;
+    loading = false;
+    try {
+      return await request(url, body);
+    } catch (err) {
+      if (err instanceof TypeError || err.name === "TimeoutError")
+        throw Error("未收到确认，请刷新核对");
+      throw err;
+    }
+  }
+  function conflict(b, ids) {
+    return ids.some(
+      (id) =>
+        routes.some(
+          (r) => r.entry_uuid === id && r.entry_port === b.port && (!b.id || r.group_id !== b.id),
+        ) ||
+        lines.some((l) =>
+          l.branches.some(
+            (v) => v.key !== b.key && v.port === b.port && v.entries.some((e) => e.uuid === id),
+          ),
+        ),
+    );
+  }
+  function editBranch(action, preselect) {
+    const fresh = action === "new",
+      update = action === "edit",
+      b = update ? B() : null;
+    const peers = [...nodes.values()].filter((n) => n.role === 2 && n.protocols?.length);
+    const entries = [...nodes.values()].filter((n) => n.role === 1);
+    if (!entries.length || (!b?.id && !peers.length)) {
+      notify("请先添加入口节点和启用协议的落地节点", true);
+      return;
+    }
+    const order = entries.map((n) => n.uuid);
+    const byId = (id) => b?.entries.find((e) => e.uuid === id);
+    const original = b && line.base.find((v) => v.key === b.key);
+    const saved = (id) => original?.entries.find((e) => e.uuid === id);
+    const pending = b?.entries.filter((e) => !saved(e.uuid)) || [];
+    const checked = (id) =>
+      b
+        ? !!byId(id) || preselect === id
+        : !fresh && (selected !== null ? selected === id : B().entries.some((e) => e.uuid === id));
+    let free = 18443;
+    const used = new Set([
+      ...routes.map((r) => r.entry_port),
+      ...lines.flatMap((l) => l.branches.map((v) => v.port)),
+    ]);
+    while (used.has(free) && free < 65535) free++;
+    const fields =
+      (fresh
+        ? '<label>线路名称<input class="find" id="title" required maxlength="48" placeholder="华南专线"></label>'
+        : "") +
+      (b?.id
+        ? ""
+        : '<label>落地节点<select id="dest">' +
+          peers.map((p, i) => '<option value="' + i + '">' + esc(name(p.uuid)) + "</option>").join("") +
+          '</select></label><label>协议<select id="proto" required></select></label><label>端口<input class="find" required type="number" id="port" min="1" max="65535" value="' +
+          (b?.port ?? free) +
+          '"></label>') +
+      '<small>入口节点</small><div class="opts">' +
+      order
+        .map(
+          (id, i) =>
+            '<label class="opt"><input type="checkbox" value="' +
+            i +
+            '" ' +
+            (checked(id) ? "checked" : "") +
+            '><span class="optName" title="' +
+            esc(name(id)) +
+            '">' +
+            esc(name(id)) +
+            "</span><small>" +
+            esc(
+              saved(id) ? mode(saved(id).mode) : nodes.get(id).binding_status === "bound" ? "已绑定" : "未绑定",
+            ) +
+            "</small></label>",
+        )
+        .join("") +
+      '</div><label>未应用连接的传输方式<select id="mode"><option value="wireguard">WireGuard</option><option value="public">公网 TCP</option></select></label><small>WireGuard 需绑定两端 Agent，公网 TCP 需绑定入口 Agent。</small>';
+    popup(
+      fresh ? "新建线路" : update ? name(b.peer_uuid) : "添加落地",
+      fields,
+      fresh ? "创建草稿" : "更新草稿",
+      () => {
+        const ids = [...$("fields").querySelectorAll("input:checked")].map((el) => order[+el.value]);
+        if (!ids.length) throw Error("至少选择一个入口");
+        const v = b ? clone(b) : { key: crypto.randomUUID(), id: "", version: "", entries: [] };
+        if (!v.id) {
+          v.peer_uuid = peers[+$("dest").value].uuid;
+          v.protocol = $("proto").value;
+          v.port = +$("port").value;
+        }
+        if (conflict(v, ids)) throw Error("入口端口已被占用");
+        // Preserve priorities on existing sockets, including remove-then-reselect.
+        const previous = [...(original?.entries || []), ...pending];
+        const sorted = previous.map((e) => e.uuid).filter((id) => ids.includes(id));
+        const chosen = $("mode").value;
+        v.entries = sorted.concat(ids.filter((id) => !sorted.includes(id))).map((id) =>
+          saved(id) || { uuid: id, mode: chosen || byId(id)?.mode || "wireguard" }
+        );
+        if (fresh) {
+          const title = $("title").value.trim();
+          if (!title || lines.some((l) => l.name === title)) throw Error("请输入不重复的名称");
+          line = {
+            id: "draft:" + crypto.randomUUID(),
+            name: title,
+            branches: [v],
+            base: [],
+            pos: {},
+            fresh: true,
+          };
+          persist();
+          openLine(line.id);
+          return;
+        }
+        edit(() => {
+          if (update) line.branches[focus] = v;
+          else {
+            focus = line.branches.push(v) - 1;
+          }
+        });
+      },
+    );
+    const modes = new Set(pending.map((e) => e.mode));
+    if (modes.size > 1) {
+      $("mode").prepend(new Option("保留各自方式，新增使用 WireGuard", ""));
+      $("mode").value = "";
+    } else if (pending.length) $("mode").value = pending[0].mode;
+    if (!b?.id) {
+      const idx = peers.findIndex((n) => n.uuid === (b?.peer_uuid || preselect));
+      if (idx >= 0) $("dest").value = idx;
+      $("dest").onchange = () =>
+        $("proto").replaceChildren(...peers[+$("dest").value].protocols.map((p) => new Option(p, p)));
+      $("dest").onchange();
+      if (b) {
+        if (idx < 0) {
+          $("dest").required = true;
+          $("dest").selectedIndex = -1;
+          $("proto").replaceChildren();
+        } else $("proto").value = b.protocol;
+      }
+    }
+  }
+  function review() {
+    if (staleDraft(line)) {
+      notify("服务器配置已变更，请丢弃旧草稿后重新编辑。", true);
+      return;
+    }
+    const list = changes(line);
+    if (!list.length) return;
+    let interrupts = false;
+    const html = list
+      .map((b) => {
+        const old = line.base.find((v) => v.key === b.key)?.entries || [];
+        const plus = b.entries.filter((e) => !old.some((o) => o.uuid === e.uuid));
+        const minus = old.filter((e) => b.delete || !b.entries.some((n) => n.uuid === e.uuid));
+        if (minus.length) interrupts = true;
+        const detail = (arr) => arr.map((e) => esc(name(e.uuid)) + "（" + mode(e.mode) + "）").join("、");
+        return (
+          '<div class="change"><b>' +
+          esc(name(b.peer_uuid)) +
+          " :" +
+          b.port +
+          " · " +
+          esc(b.protocol) +
+          "</b>" +
+          (plus.length ? "<p>＋ " + detail(plus) + "</p>" : "") +
+          (minus.length ? '<p class="danger">停止并清理 ' + detail(minus) + "</p>" : "") +
+          (b.delete ? '<p class="danger">删除此组</p>' : "") +
+          "</div>"
+        );
+      })
+      .join("");
+    const body = { id: line.fresh ? "" : line.id, name: line.name, changes: list.map(strip) };
+    popup(
+      "核对变更 · " + line.name,
+      html + (interrupts ? "<p>移除入口会中断对应连接。</p>" : ""),
+      "确认应用",
+      async () => {
+        const data = await post("/api/relay-canvas", body);
+        if (!data.canvas_id) throw Error("未收到线路编号，请刷新核对");
+        const id = line.id;
+        drafts.delete(id);
+        history.delete(id);
+        try {
+          localStorage.removeItem(storage + id);
+          localStorage.setItem(storage + data.canvas_id, JSON.stringify({ pos: line.pos }));
+        } catch {}
+        line = null;
+        home();
+        await refresh(data.canvas_id);
+        if (!stale) notify("配置已保存，等待 Agent 确认。");
+      },
+    );
+  }
+  function switchNow(k) {
+    const b = B(),
+      e = b.entries[k],
+      r = route(b, e.uuid);
+    if (!r?.healthy || dirty(line) || stale || line.standalone) return;
+    popup(
+      "切换主用入口",
+      "<p>立即将 " + esc(name(b.peer_uuid)) + " 的主用入口切换至 " + esc(name(e.uuid)) + "。</p>" +
+        (groups.get(b.id)?.ddns_enabled ? "<p>将尝试更新 DDNS 解析。</p>" : "") +
+        "<p>后续仍按调度策略选择入口。</p>",
+      "确认切换",
+      async () => {
+        await post("/api/forward-groups/switch", { group_id: b.id, route_id: r.id });
+        await refresh();
+        if (!stale) notify("已切换主用入口");
+      },
+    );
+  }
+  function join(entry, key) {
+    if (line.standalone) return;
+    const uuid = members(line)[entry];
+    pick(key);
+    const b = B();
+    if (b.entries.some((e) => e.uuid === uuid)) {
+      notify("该入口已连接");
+      return;
+    }
+    if (conflict(b, [uuid])) {
+      notify("入口端口已被占用", true);
+      return;
+    }
+    editBranch("edit", uuid);
+  }
+  function setSearch(open) {
+    const input = $("query");
+    input.hidden = !open;
+    $("toggleQuery").setAttribute("aria-expanded", open);
+    if (open) {
+      input.focus();
+    } else {
+      input.value = "";
+      library();
+    }
+  }
+  $("toggleQuery").onclick = () => setSearch($("query").hidden);
+  $("query").onkeydown = (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    setSearch(false);
+    $("toggleQuery").focus();
+  };
+  $("query").oninput = library;
+  $("search").oninput = pool;
+  $("back").onclick = home;
+  $("routes").onchange = (e) => openLine(e.target.value);
+  $("undo").onclick = () => restore(true);
+  $("redo").onclick = () => restore(false);
+  $("reload").onclick = () => refresh();
+  $("save").onclick = review;
+  $("create").onclick = () => editBranch("new");
+  $("cleanup").onclick = () => {
+    $("pfOpen").click();
+    $("pfTabRoutes").click();
+  };
+  $("add").onclick = () => editBranch("add");
+  $("discard").onclick = () =>
+    popup("丢弃草稿？", "<p>未应用的本地修改将被清除。</p>", "丢弃", () => {
+      const id = line.id;
+      drafts.delete(id);
+      history.delete(id);
+      try {
+        localStorage.setItem(storage + id, JSON.stringify({ pos: line.pos }));
+        if (line.fresh) localStorage.removeItem(storage + id);
+      } catch {}
+      home();
+      if (catalog.has(id)) openLine(id);
+    });
+  $("size").onclick = () => {
+    scale = 1;
+    x = y = 0;
+    transform();
+  };
+  $("fit").onclick = () => {
+    line.pos = {};
+    x = y = 0;
+    scale = 1;
+    persist();
+    draw();
+  };
+  for (const [key, step] of [
+    ["minus", -0.1],
+    ["plus", 0.1],
+  ])
+    $(key).onclick = () => {
+      scale = Math.min(1.6, Math.max(0.6, Math.round((scale + step) * 10) / 10));
+      transform();
+    };
+  $("pause").onclick = () => {
+    paused = !paused;
+    $("pause").setAttribute("aria-pressed", String(paused));
+    $("pause").title = paused ? "恢复动画" : "暂停动画";
+    wire();
+  };
+  const tipEl = $("tip");
+  function hideTip() {
+    tipEl.hidden = true;
+  }
+  document.querySelector("main").addEventListener("pointerover", (ev) => {
+    if (ev.pointerType !== "mouse") return;
+    const host = ev.target.closest("[data-tip]");
+    if (!host) return;
+    const text = host.dataset.tip;
+    if (!text) return;
+    const clipped =
+      host.scrollWidth > host.clientWidth + 1 ||
+      [...host.children].some((c) => c.scrollWidth > c.clientWidth + 1) ||
+      text.includes("（备用：");
+    if (!clipped) return;
+    tipEl.textContent = text;
+    tipEl.hidden = false;
+    const r = host.getBoundingClientRect(),
+      w = tipEl.offsetWidth,
+      h = tipEl.offsetHeight;
+    const left = Math.min(window.innerWidth - w - 12, Math.max(12, r.left));
+    const top = r.top > h + 14 ? r.top - h - 8 : r.bottom + 8;
+    tipEl.style.left = left + "px";
+    tipEl.style.top = top + "px";
+  });
+  document.querySelector("main").addEventListener("pointerout", (ev) => {
+    const host = ev.target.closest("[data-tip]");
+    if (host && !host.contains(ev.relatedTarget)) hideTip();
+  });
+  window.addEventListener("scroll", hideTip, true);
+  document.querySelector("main").addEventListener("click", (ev) => {
+    hideTip();
+    const toggle = ev.target.closest("[data-toggle]");
+    if (toggle && !busy) {
+      const id = toggle.dataset.toggle;
+      if (expanded.has(id)) expanded.delete(id);
+      else expanded.add(id);
+      library();
+      return;
+    }
+    const btn = ev.target.closest("button");
+    if (!btn || busy) return;
+    const d = btn.dataset;
+    if (d.open !== undefined) openLine(lines[+d.open].id, d.branch !== undefined ? +d.branch : 0);
+    if (d.filter || btn.id === "clear") {
+      filter = d.filter || "all";
+      if (filter === "all" || !$("query").value) setSearch(false);
+      else library();
+    }
+    if (d.new !== undefined) editBranch("new");
+    if (!line) return;
+    if (d.key && ev.detail === 0) pick(d.key);
+    if (d.focus !== undefined) pick("d" + d.focus);
+    if (d.edit !== undefined) editBranch("edit");
+    if (d.manage !== undefined) {
+      if (!line.standalone && B().id)
+        advanced.dispatchEvent(new CustomEvent("manage-group", { detail: B().id }));
+      else {
+        $("pfOpen").click();
+        if (line.standalone) $("pfTabRoutes").click();
+      }
+    }
+    if (d.switch !== undefined) switchNow(+d.switch);
+    if (d.pool !== undefined) {
+      const n = [...nodes.values()][+d.pool],
+        entry = n.role === 1;
+      const idx = entry
+        ? members(line).indexOf(n.uuid)
+        : line.branches.findIndex((b) => b.peer_uuid === n.uuid);
+      if (idx >= 0) {
+        x = y = 0;
+        scale = 1;
+        pick((entry ? "e" : "d") + idx);
+      } else editBranch(entry ? "edit" : "add", n.uuid);
+    }
+    if (btn.id === "remove")
+      popup(
+        "移除 " + name(B().peer_uuid) + "？",
+        B().id ? "<p>应用后将停止该分支下的转发。</p>" : "<p>该分支将从本地草稿移除。</p>",
+        "移除",
+        () =>
+          edit(() => {
+            line.branches.splice(focus, 1);
+            focus = 0;
+          }),
+      );
+  });
+  const advanced = $("portForwardModal");
+  if (advanced)
+    new MutationObserver(() => {
+      if (!advanced.classList.contains("active")) refresh();
+    }).observe(advanced, { attributes: true, attributeFilter: ["class"] });
+  document.addEventListener("keydown", (e) => {
+    if (
+      !line ||
+      busy ||
+      advanced?.classList.contains("active") ||
+      $("dialog").open ||
+      e.target.matches("input,select,textarea")
+    )
+      return;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      restore(!e.shiftKey);
+    }
+  });
+  window.addEventListener("resize", () => {
+    if (line) {
+      endDrag();
+      draw();
+    }
+  });
+  function poll() {
+    if (
+      !busy &&
+      !loading &&
+      !drag &&
+      !document.hidden &&
+      !$("dialog").open &&
+      !advanced?.classList.contains("active")
+    )
+      refresh();
+  }
+  document.addEventListener("visibilitychange", poll);
+  readDrafts();
+  refresh();
+  setInterval(poll, 5000);
+})();
+</script>
+</body>
+</html>

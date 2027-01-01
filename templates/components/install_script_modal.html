@@ -271,12 +271,13 @@
         }
 
         .script-tooltip-content {
-            left: -20px;
-            width: 240px;
+            left: -60px;
+            width: min(240px, 72vw);
+            box-sizing: border-box;
         }
 
         .script-tooltip-content::after {
-            left: 24px;
+            left: 62px;
         }
     }
 </style>
@@ -286,7 +287,7 @@
         <div class="script-header">
             <div class="script-title">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" stroke-linejoin="round" style="color: #007aff">
+                    stroke-linecap="round" stroke-linejoin="round" style="color: var(--primary)">
                     <polyline points="4 17 10 11 4 5"></polyline>
                     <line x1="12" y1="19" x2="20" y2="19"></line>
                 </svg>

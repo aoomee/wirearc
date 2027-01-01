@@ -1,0 +1,448 @@
+// Exercise the shipped studio against the panel's public DTO shapes. No live Agent or DNS writes.
+const { chromium } = require("playwright");
+const assert = require("node:assert/strict");
+const fs = require("node:fs"),
+  path = require("node:path");
+const template = (file) => fs.readFileSync(path.join(__dirname, "../templates", file), "utf8");
+const html = template("relays.html").replace('{{template "port_forward_modal.html" .}}', () =>
+  template("components/port_forward_modal.html").replace(/\{\{(define[^}]*|end)\}\}/g, ""),
+);
+const nodes = [
+  "深圳电信",
+  "广州联通",
+  "香港 01",
+  "东京 01",
+  "长名称".repeat(30) + "<img onerror=alert(1)>",
+].map((name, i) => ({
+  uuid: "u" + i,
+  name,
+  role: i < 2 ? 1 : 2,
+  protocols: ["reality", "grpc"],
+  binding_status: "bound",
+}));
+function group(i, inputs) {
+  const g = {
+    id: "g" + i,
+    name: nodes[i + 2].name + " 调度组",
+    peer_name: nodes[i + 2].name,
+    healthy_count: inputs.length,
+    total_count: inputs.length,
+    canvas_id: "line",
+    canvas_version: "v1",
+    canvas_name: "华南专线",
+    protocol: "reality",
+    peer_uuid: "u" + (i + 2),
+    entry_port: 18443 + i,
+    strategy: "failover",
+  };
+  g.members = inputs.map((entry, j) => ({
+    id: g.id + j,
+    group_id: g.id,
+    entry_uuid: "u" + entry,
+    entry_name: nodes[entry].name,
+    peer_uuid: g.peer_uuid,
+    protocol: g.protocol,
+    entry_port: g.entry_port,
+    enabled: true,
+    healthy: true,
+    status: "TCP 可达",
+    priority: 10 + j,
+    mode: "wireguard",
+    is_group_active: j === 0,
+    latency_ms: 18 + j * 10,
+    throughput_bps: j === 0 ? 54000000 : 0,
+    sampled_at: Date.now(),
+  }));
+  return g;
+}
+(async () => {
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: "chrome" },
+  );
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(4500);
+    const errors = [],
+      writes = [],
+      groups = [group(0, [0, 1]), group(1, [0])];
+    groups[0].ddns_enabled = true;
+    groups[0].ddns_domain = "entry.example.org";
+    groups[0].ddns_provider = "cloudflare";
+    page.on("pageerror", (err) => errors.push(err.message));
+    let reject = true,
+      offline = false;
+    await page.route("**/*", (route) => {
+      const r = route.request(),
+        url = new URL(r.url());
+      if (url.pathname === "/relays") return route.fulfill({ contentType: "text/html", body: html });
+      if (url.pathname === "/api/forwards")
+        return offline
+          ? route.abort()
+          : route.fulfill({ json: { nodes, groups, routes: groups.flatMap((g) => g.members) } });
+      if (r.method() === "POST") {
+        assert.equal(r.headers()["x-wirearc-wg"], "1");
+        const body = r.postDataJSON();
+        writes.push({ url: url.pathname, body });
+        if (url.pathname === "/api/forward-groups/switch") {
+          const g = groups.find((g) => g.id === body.group_id);
+          g.members.forEach((m) => (m.is_group_active = m.id === body.route_id));
+          return route.fulfill({ json: { switched: true } });
+        }
+        if (url.pathname === "/api/relay-canvas") {
+          if (reject) return route.fulfill({ status: 409, json: { message: "端口冲突 <img src=x>" } });
+          groups[1] = group(1, [0, 1]);
+          return route.fulfill({ json: { canvas_id: "line" } });
+        }
+      }
+      return route.abort();
+    });
+    const click = (s) => page.click(s),
+      text = (s) => page.innerText(s);
+    async function resize(width, height = 900) {
+      await page.setViewportSize({ width, height });
+      // The studio redraws on resize. Measure the new DOM after layout has settled.
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+      );
+    }
+    async function checkToolbar(group, labels) {
+      const toolbar = page.getByRole("group", { name: group });
+      const actions = await toolbar.locator("button").evaluateAll((buttons) =>
+        buttons.map((btn) => [
+          btn.getAttribute("aria-label"), btn.title, btn.offsetHeight, !!btn.querySelector('svg[aria-hidden="true"]'),
+        ]),
+      );
+      assert.deepEqual(actions, labels.map((label) => [label, label, 30, true]));
+    }
+    async function responsive(label) {
+      for (const width of [1280, 960, 728, 375, 320]) {
+        await resize(width);
+        const overflow = await page.evaluate(() =>
+          [
+            document.documentElement,
+            ...document.querySelectorAll(
+              "#library > header,#studio > header,.filters,.dock,.workspace,#telemetry,.controls,.cap,.librow,.libHead,.branchItem,.node .reading,dialog[open],#props",
+            ),
+          ]
+            .filter((el) => el.scrollWidth > el.clientWidth + 1)
+            .map((el) => el.className + " " + el.scrollWidth + "/" + el.clientWidth),
+        );
+        assert.deepEqual(overflow, [], label + " at " + width);
+        const header = page.locator("main > section:visible > header");
+        const wrapped = await header.evaluate((el) => {
+          const { top, height } = el.getBoundingClientRect();
+          return [...el.querySelectorAll("button, select, a, h2")].some((item) => {
+            const box = item.getBoundingClientRect();
+            return box.height && Math.abs(box.top + box.height / 2 - top - height / 2) > 1;
+          });
+        });
+        assert.equal(wrapped, false, label + " header wrapped at " + width);
+        if (label === "editor" || label === "draft") {
+          const fits = await page.locator("#routes").evaluate((el) => {
+            const style = getComputedStyle(el);
+            const ctx = document.createElement("canvas").getContext("2d");
+            ctx.font = style.font;
+            const available = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+            return ctx.measureText(el.selectedOptions[0].text).width <= available;
+          });
+          assert.ok(fits, label + " route name truncated at " + width);
+        }
+        if (label === "library" || label === "branch") {
+          const isLibrary = label === "library";
+          const buttons = page.locator(isLibrary ? ".libHead button" : "#dialog .buttons button");
+          const sizes = await buttons.evaluateAll((els) =>
+            els.map((el) => [el.offsetHeight, getComputedStyle(el).borderRadius]),
+          );
+          assert.deepEqual(sizes, Array(2).fill(isLibrary ? [30, "9px"] : [34, "10px"]));
+        }
+        if (label === "dense") {
+          const clips = await page
+            .locator("#props .choice")
+            .evaluateAll((els) => els.filter((el) => el.scrollHeight > el.clientHeight + 1).length);
+          assert.equal(clips, 0, "entry readings clipped at " + width);
+          const overlap = await page.locator(".node").evaluateAll((els) => {
+            const boxes = els.map((el) => el.getBoundingClientRect());
+            return boxes.some((a, i) =>
+              boxes
+                .slice(i + 1)
+                .some((b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top),
+            );
+          });
+          assert.equal(overlap, false, "node overlap at " + width);
+        }
+        if (process.env.CANVAS_SHOTS)
+          await page.screenshot({
+            path: path.join(process.env.CANVAS_SHOTS, label + width + ".png"),
+            animations: "disabled",
+            fullPage: true,
+          });
+      }
+      await resize(1280);
+    }
+    await page.goto("https://panel.test/relays");
+    await page.waitForSelector(".nodeMap");
+    await responsive("library");
+    assert.equal(await page.getByRole("button", { name: "新建线路" }).isEnabled(), true);
+    await checkToolbar("线路操作", ["高级管理", "新建线路"]);
+    await page.focus("#pfOpen");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "create");
+    assert.equal(await page.locator(".mode button").count(), 4);
+    assert.equal(await page.isVisible("#query"), false);
+    await click('[data-filter="ready"]');
+    assert.equal(await text("#scope"), "已配置");
+    await click("#toggleQuery");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "query");
+    await page.fill("#query", "东京");
+    await responsive("search");
+    assert.equal(await page.locator(".librow").count(), 1);
+    await click('[data-filter="dirty"]');
+    assert.equal(await page.inputValue("#query"), "东京");
+    assert.equal(await text("#scope"), "待应用");
+    assert.equal(await page.locator(".librow").count(), 0);
+    await click("#clear");
+    assert.equal(await page.isVisible("#query"), false);
+    assert.equal(await text("#scope"), "全部线路");
+    await click("#toggleQuery");
+    await page.fill("#query", "18443");
+    await page.press("#query", "Escape");
+    assert.equal(await page.getAttribute("#toggleQuery", "aria-expanded"), "false");
+    assert.equal(await page.inputValue("#query"), "");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "toggleQuery");
+    await click(".nodeMap");
+    await responsive("editor");
+    assert.equal(await page.isDisabled("#save"), true);
+    assert.equal(await page.isVisible("#changeCount"), false);
+    await checkToolbar("画布操作", ["撤销", "重做", "检查变更"]);
+    await checkToolbar("落地操作", ["编辑入口", "高级管理", "移除分支"]);
+    const currentNode = '.poolNode[aria-current="true"] span';
+    assert.equal(await text(currentNode), "香港 01");
+    await click('[data-pool="0"]');
+    assert.equal(await text(currentNode), "深圳电信");
+    assert.equal(await text("#props .props-title"), "深圳电信");
+    await click('[data-focus="1"]');
+    assert.equal(await text(currentNode), "东京 01");
+    await click('[data-pool="2"]');
+    assert.equal(await text(currentNode), "香港 01");
+    for (let i = 0; i < 4; i++) await click("#minus");
+    assert.equal(await text("#size"), "60%");
+    assert.equal(await page.isDisabled("#minus"), true);
+    await click("#size");
+    assert.equal(await text("#size"), "100%");
+    assert.equal(await page.isEnabled("#minus"), true);
+    await click("#plus");
+    assert.equal(await text("#size"), "110%");
+    await click("#fit");
+    assert.equal(await text("#size"), "100%");
+    assert.equal(writes.length, 0);
+    assert.equal(await text("#liveTotal"), "108 Mbps");
+    assert.equal(await text("#latency"), "18");
+    assert.equal(await page.locator(".packet").count(), 2);
+    assert.equal(await page.locator("#pool img").count(), 0);
+    assert.equal(await page.locator("#speedGraph circle").count(), 1);
+    assert.equal(await page.isVisible("#speedGraph"), false);
+    groups[0].members[0].sampled_at += 10000;
+    groups[0].members[0].latency_ms = 171;
+    await click("#reload");
+    await page.waitForSelector("#latency.highLag");
+    assert.equal(await text("#latency"), "171");
+    assert.equal(await page.isVisible("#speedGraph"), true);
+    assert.match(await page.locator("#latencyGraph path").last().getAttribute("d"), /^M[0-9.]+ [0-9.]+L118/);
+    await click("[data-manage]");
+    await page.waitForSelector("#pfGroupDrawer");
+    assert.equal(await page.inputValue("#pfGroupID"), "g0");
+    await click("#pfClose");
+    await click("#pause");
+    assert.equal(await page.getAttribute("#pause", "aria-pressed"), "true");
+    assert.equal(await page.getAttribute("#pause", "title"), "恢复动画");
+    assert.equal(await page.locator(".packet").count(), 0);
+    await click("#pause");
+    assert.equal(await page.getAttribute("#pause", "aria-pressed"), "false");
+    assert.equal(await page.locator(".packet").count(), 2);
+    await click("[data-switch]");
+    assert.match(await text("#fields"), /立即/);
+    assert.match(await text("#fields"), /DDNS/);
+    await click("#cancel");
+    assert.equal(writes.length, 0);
+    await click("[data-switch]");
+    await click("#ok");
+    await page.waitForSelector("#dialog", { state: "hidden" });
+    assert.deepEqual(writes[0], {
+      url: "/api/forward-groups/switch",
+      body: { group_id: "g0", route_id: "g01" },
+    });
+    assert.equal(await text("#latency"), "28");
+    assert.equal(await text("#speed"), "0");
+    const from = await page.locator("[data-key=e1] .jack").boundingBox(),
+      to = await page.locator("[data-key=d1]").boundingBox();
+    await page.mouse.move(from.x + 12, from.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(to.x + 30, to.y + 30, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForSelector("#dialog[open]");
+    await responsive("branch");
+    await click("#ok");
+    assert.equal(await page.locator("path.hit").count(), 4);
+    await click("#undo");
+    assert.equal(await page.locator("path.hit").count(), 3);
+    await click("#redo");
+    await click("#save");
+    await page.waitForSelector("#dialog[open] .change");
+    assert.equal(await page.locator(".change").count(), 1);
+    await click("#cancel");
+    await page.reload();
+    await click(".nodeMap");
+    await click("#save");
+    await click("#ok");
+    await page.waitForSelector("#error:not(:empty)");
+    assert.equal(await page.locator("#dialog img").count(), 0);
+    assert.deepEqual(writes.at(-1).body.changes, [
+      {
+        id: "g1",
+        version: "v1",
+        peer_uuid: "u3",
+        protocol: "reality",
+        port: 18444,
+        entries: [
+          { uuid: "u0", mode: "wireguard" },
+          { uuid: "u1", mode: "wireguard" },
+        ],
+        delete: false,
+      },
+    ]);
+    reject = false;
+    await click("#ok");
+    await page.waitForSelector("#save:disabled");
+    delete groups[0].members[1].throughput_bps;
+    await click("#reload");
+    await page.waitForFunction(() => document.getElementById("speed").textContent === "—");
+    assert.equal(await text("#latency"), "28");
+    offline = true;
+    await click("#reload");
+    await page.waitForSelector("#note.error");
+    assert.equal(await page.locator(".packet").count(), 0);
+    offline = false;
+    await click("#reload");
+    await page.waitForSelector("#note", { state: "hidden" });
+    await click("[data-edit]");
+    await page.uncheck('.opt input[value="0"]');
+    await click("#ok");
+    groups[0].canvas_version = "v2";
+    await click("#reload");
+    await page.waitForFunction(() => document.getElementById("state").textContent === "配置已变更");
+    await click("#save");
+    assert.match(await text("#note"), /服务器配置已变更/);
+    assert.equal(await page.isVisible("#dialog"), false);
+    await click("#discard");
+    await click("#ok");
+    await click("#back");
+    await page.press("#create", "Enter");
+    await page.fill("#title", "香港专线");
+    await page.check('.opt input[value="1"]');
+    await page.fill("#port", "18443");
+    await click("#ok");
+    assert.match(await text("#error"), /占用/);
+    await page.fill("#port", "24443");
+    await click("#ok");
+    await click("#add");
+    await page.selectOption("#dest", "2");
+    await click("#ok");
+    await responsive("draft");
+    assert.equal(await page.isVisible("#warning.pending"), true);
+    assert.equal(await page.isEnabled("#save"), true);
+    await checkToolbar("画布操作", ["撤销", "重做", "检查变更（2 项）"]);
+    assert.equal(await text("#changeCount"), "2");
+    const draftID = await page.inputValue("#routes");
+    await page.selectOption("#routes", "line");
+    assert.equal(await text("#state"), "已配置");
+    assert.equal(await page.locator(".packet").count(), 2);
+    await page.selectOption("#routes", draftID);
+    assert.equal(await text("#state"), "待应用");
+    assert.equal(await page.locator(".packet").count(), 0);
+    await click("#save");
+    assert.equal(await page.locator(".change").count(), 2);
+    await click("#cancel");
+    await click("#discard");
+    await click("#ok");
+    await page.waitForSelector("#library");
+    // A busy installation with six entries feeding six destinations on a second canvas.
+    for (let i = 5; i < 17; i++)
+      nodes.push({ ...nodes[0], uuid: "u" + i, name: "跨区域长名称".repeat(9) + i, role: i < 11 ? 1 : 2 });
+    const longName = "华南多落地线路".repeat(8) + '"><img src=x onerror=alert(1)>';
+    for (let i = 9; i < 15; i++) {
+      const g = group(i, [5, 6, 7, 8, 9, 10]);
+      g.canvas_id = "large";
+      g.canvas_name = longName;
+      g.name = "调度组 " + i;
+      groups.push(g);
+    }
+    await click("#reload");
+    await page.waitForSelector(".librow:nth-child(2)");
+    assert.equal(await page.locator(".branchItem").count(), 0);
+    await page.hover(".librow:nth-child(2) h3");
+    await page.waitForSelector("#tip");
+    assert.equal(await text("#tip"), longName);
+    assert.equal(await page.locator("main img").count(), 0);
+    await click(".libToggle");
+    await click(".librow:nth-child(2) .libToggle");
+    assert.equal(await page.locator(".branchItem").count(), 8);
+    await responsive("expanded");
+    for (const width of [1280, 960, 728]) {
+      await resize(width);
+      const positions = await page
+        .locator(".pillPrimary")
+        .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().left));
+      assert.ok(Math.max(...positions) - Math.min(...positions) < 1, "unaligned primary column");
+    }
+    groups.at(-1).members[0].latency_ms = 201;
+    await click("#reload");
+    await page.waitForSelector(".branchLag.highLag");
+    assert.equal(await page.locator('.libToggle[aria-expanded="true"]').count(), 2);
+    await click('.librow:nth-child(2) [data-branch="5"]');
+    assert.equal(await page.inputValue("#routes"), "large");
+    assert.equal(await page.locator(".node.to.selected").getAttribute("data-key"), "d5");
+    assert.equal(await page.locator("path.hit").count(), 36);
+    await responsive("dense");
+    const scroll = await page.locator("#props .branchDetail").evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+      return el.scrollTop;
+    });
+    assert.ok(scroll > 0);
+    groups.at(-1).members[0].latency_ms = 217;
+    await click("#reload");
+    await page.waitForFunction(() => document.getElementById("latency").textContent === "217");
+    assert.equal(await page.locator("#props .branchDetail").evaluate((el) => el.scrollTop), scroll);
+    await click("#back");
+    await click("#pfOpen");
+    await page.waitForSelector(".pf-group-card:nth-child(8)");
+    for (const width of [1280, 375, 320]) {
+      await resize(width, 760);
+      const titlesFit = await page.locator(".pf-group-title-col").evaluateAll((titles) =>
+        titles.every((title) => title.clientWidth >= 180 && title.scrollWidth <= title.clientWidth + 1),
+      );
+      assert.ok(titlesFit, "group actions crowded out the title at " + width);
+      if (process.env.CANVAS_SHOTS)
+        await page.screenshot({
+          path: path.join(process.env.CANVAS_SHOTS, "advanced" + width + ".png"),
+          animations: "disabled",
+        });
+      assert.equal(
+        await page
+          .locator(".pf-group-card")
+          .evaluateAll((cards) => cards.filter((card) => card.scrollHeight > card.clientHeight + 1).length),
+        0,
+        "group content clipped at " + width,
+      );
+    }
+    await click("#pfClose");
+    assert.deepEqual(errors, []);
+    console.log(
+      "PASS: live telemetry, switch confirmation, canvas editing, atomic payload, drafts and responsive layouts",
+    );
+  } finally {
+    await browser.close();
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});
