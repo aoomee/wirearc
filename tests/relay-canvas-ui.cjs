@@ -407,10 +407,13 @@ function group(i, inputs) {
     // Dropping a wire onto a landing connects immediately without popping a blocking form.
     assert.equal(await page.isVisible("#dialog[open]"), false);
     assert.equal(await page.locator("path.hit").count(), 4);
+    assert.equal(await page.isVisible("#applyBar"), true, "editing a saved line must show inline Apply CTA");
+    assert.match(await text("#applyBar"), /应用变更（1）/);
     await click("#undo");
     assert.equal(await page.locator("path.hit").count(), 3);
+    assert.equal(await page.isVisible("#applyBar"), false);
     await click("#redo");
-    await click("#save");
+    await click("#applyBar");
     await page.waitForSelector("#dialog[open] .change");
     await responsive("branch");
     assert.equal(await page.locator(".change").count(), 1);
@@ -456,6 +459,9 @@ function group(i, inputs) {
     offline = false;
     await click("#reload");
     await page.waitForSelector("#note", { state: "hidden" });
+    await click("[data-manage-entries]");
+    assert.match(await text('.opt[data-entry-uuid="u2"] small'), /当前落地/);
+    await click("#cancel");
     await click("[data-edit]");
     await page.uncheck('.opt input[value="0"]');
     await click("#ok");
@@ -741,6 +747,71 @@ function group(i, inputs) {
       });
     assert.equal(await page.locator('[data-pool="1"]').count(), 0, "landing cannot be its own entry");
     assert.equal(await page.getAttribute('[data-pool="0"]', "aria-pressed"), "true");
+    await click("#discard");
+    await click("#ok");
+
+    // Deep-link ?node= on a direct-group (role: 1) node that ALSO has TCP protocols must still stage it as entry, not landing.
+    nodes[0].protocols = ["reality"];
+    await page.goto("https://panel.test/relays?node=direct-a");
+    await page.waitForSelector("#studio.start #pool");
+    assert.match(await text("#poolHint"), /入口 · 深圳入口/);
+    assert.equal(await page.locator('[data-peer="direct-b"]').count(), 1);
+    assert.equal(await page.locator('[data-peer="direct-a"]').count(), 0);
+    await click("#back");
+
+    // Newly applied syncing routes ("等待 Agent 确认") must render amber pending status instead of alarming red errors.
+    groups.length = 0;
+    groups.push({
+      id: "g-sync",
+      name: "日本节点 调度组",
+      peer_name: "日本节点",
+      healthy_count: 0,
+      total_count: 1,
+      canvas_id: "sync-line",
+      canvas_version: "v1",
+      canvas_name: "日本专线",
+      protocol: "ss",
+      peer_uuid: "direct-b",
+      entry_port: 18443,
+      strategy: "failover",
+      members: [
+        {
+          id: "g-sync-0",
+          group_id: "g-sync",
+          entry_uuid: "direct-a",
+          entry_name: "深圳入口",
+          peer_uuid: "direct-b",
+          protocol: "ss",
+          entry_port: 18443,
+          enabled: true,
+          healthy: false,
+          status: "等待 Agent 确认",
+          priority: 10,
+          mode: "wireguard",
+          is_group_active: false,
+          latency_ms: 0,
+          sampled_at: 0,
+        },
+      ],
+    });
+    await page.goto("https://panel.test/relays");
+    await page.waitForSelector(".librow");
+    assert.match(await text(".librow .badge"), /同步中/);
+    assert.equal(await page.locator(".librow .badge.wait").count(), 1);
+    assert.equal(await page.locator(".librow .badge.down").count(), 0);
+    await click(".nodeMap");
+    await page.waitForSelector("#studio:not([hidden])");
+    assert.equal(await page.isVisible("#warning.pending"), true, "syncing branch must show amber pending banner, not red error");
+    assert.match(await text("#warning"), /正在下发配置/);
+    assert.equal(await page.locator('.node.from[data-health="pending"]').count(), 1);
+    assert.equal(await page.locator('.node.from .rolePill.isNew').count(), 1);
+    assert.equal(await page.locator('.node.from .rolePill.isDown').count(), 0);
+    if (process.env.CANVAS_SHOTS)
+      await page.screenshot({
+        path: path.join(process.env.CANVAS_SHOTS, "syncing1280.png"),
+        animations: "disabled",
+        fullPage: true,
+      });
 
     assert.deepEqual(errors, []);
     console.log(

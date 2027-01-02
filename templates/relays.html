@@ -232,6 +232,10 @@ main .dot {
   background: var(--green);
 }
 
+[data-health="pending"] .dot {
+  background: var(--notice);
+}
+
 [data-health="down"] .dot {
   background: var(--danger);
 }
@@ -941,19 +945,23 @@ main:has(#library:not([hidden])) > #note {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 34px;
-  padding: 0 18px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 20px;
+  border: none;
   border-radius: 999px;
   background: var(--dock-ink);
   color: #fff;
   font-size: 13px;
-  font-weight: 560;
+  font-weight: 600;
   text-decoration: none;
-  transition: transform 0.16s var(--ease), opacity 0.16s ease;
+  box-shadow: none;
+  transition: transform 0.16s ease, opacity 0.16s ease, background-color 0.16s ease;
 }
 
-.emptyAction:hover {
-  opacity: 0.9;
+.emptyAction:hover:not(:disabled) {
+  background: #141414;
+  opacity: 0.96;
   transform: translateY(-1px);
 }
 
@@ -1058,6 +1066,23 @@ main:has(#library:not([hidden])) > #note {
 #telemetry.frozen .sample-label:before {
   background: #999;
   box-shadow: none;
+}
+
+#applyBar {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: none;
+  background: var(--dock-ink);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+#applyBar:hover:not(:disabled) {
+  background: #141414;
 }
 
 .flightLabel {
@@ -2023,12 +2048,22 @@ aside h3 {
   overflow-wrap: anywhere;
 }
 #draftPeer {
-  padding: 3px 4px 3px 10px;
+  padding: 4px 4px 4px 10px;
   border-radius: 12px;
   background: var(--soft);
 }
+#draftPeer .peerRole {
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--mut);
+  background: var(--paper);
+  padding: 1px 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
 #draftPeer span {
   min-width: 0;
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2469,6 +2504,17 @@ main:has(#library:not([hidden])) > footer {
   font-size: 12.5px;
 }
 
+#dialog .buttons button.primary {
+  background: var(--dock-ink);
+  color: #fff;
+  border-color: transparent;
+}
+
+#dialog .buttons button.primary:hover:not(:disabled) {
+  background: #141414;
+  border-color: transparent;
+}
+
 /* ===== Responsive Breakpoints ===== */
 @media (max-width: 1160px) {
   .workspace {
@@ -2873,6 +2919,7 @@ main:has(#library:not([hidden])) > footer {
     </header>
     <div id="telemetry">
       <span id="sampleTime" class="sample-label"></span>
+      <button type="button" id="applyBar" hidden>应用变更</button>
       <button class="link" id="discard" hidden>丢弃草稿</button>
       <div class="push dock traffic">
         <span class="flightLabel" title="画布内所有连接的双向 TCP 合计速率">
@@ -2894,6 +2941,7 @@ main:has(#library:not([hidden])) > footer {
         </div>
         <p id="poolHint" hidden></p>
         <div id="draftPeer" hidden>
+          <small class="peerRole">落地</small>
           <span id="currentPeer"></span>
           <button id="replacePeer" aria-label="更换落地">更换</button>
         </div>
@@ -3385,7 +3433,9 @@ main:has(#library:not([hidden])) > footer {
           if (readyState.ready) {
             createCanvas();
             const n = nodes.get(focusUuid);
-            if (sortedLandings().includes(n)) addDestinationDirect(n.uuid);
+            const preferEntry = n.role === 1 && n.can_enter && sortedLandings([n.uuid]).length > 0;
+            if (preferEntry) connectEntryDirect(n.uuid);
+            else if (sortedLandings().includes(n)) addDestinationDirect(n.uuid);
             else if (n.can_enter && sortedLandings([n.uuid]).length) connectEntryDirect(n.uuid);
             else notify("该节点暂时无法参与中转，请选择其他节点", true);
             return;
@@ -3462,8 +3512,19 @@ main:has(#library:not([hidden])) > footer {
     collect();
     library();
   }
+  function syncing(r) {
+    return (
+      !stale &&
+      !!r &&
+      r.enabled &&
+      !r.removing &&
+      !r.healthy &&
+      !r.sampled_at &&
+      r.status === "等待 Agent 确认"
+    );
+  }
   function health(r) {
-    return stale || !r ? "unknown" : r.healthy ? "up" : "down";
+    return stale || !r ? "unknown" : r.healthy ? "up" : syncing(r) ? "pending" : "down";
   }
   function speed(r) {
     return !stale && r?.healthy && Number.isFinite(r.throughput_bps) ? r.throughput_bps / 1e6 : null;
@@ -3493,8 +3554,9 @@ main:has(#library:not([hidden])) > footer {
         const r = act,
           ms = lag(r),
           sp = speed(r);
-        const pillCls = act ? "" : !b.id ? " warn" : " idle",
-          pillLabel = act ? "主" : !b.id ? "待用" : stale ? "未知" : "无主";
+        const isSyncing = !act && rows(b).some(syncing);
+        const pillCls = act ? "" : !b.id || isSyncing ? " warn" : " idle",
+          pillLabel = act ? "主" : !b.id ? "待用" : isSyncing ? "同步" : stale ? "未知" : "无主";
         const entryTitle = primaryId
           ? name(primaryId) + (backupNames.length ? "（备用：" + backupNames.join("、") + "）" : "")
           : b.entries.length
@@ -3524,7 +3586,7 @@ main:has(#library:not([hidden])) > footer {
           '">' +
           pillLabel +
           '</span><span class="branchEntryName">' +
-          esc(primaryId ? name(primaryId) : b.entries.length ? stale ? "状态已过期" : "未就绪" : "无入口") +
+          esc(primaryId ? name(primaryId) : b.entries.length ? (isSyncing ? "同步中" : stale ? "状态已过期" : "未就绪") : "无入口") +
           "</span>" +
           (backupCount ? '<span class="branchBackup">+' + backupCount + "</span>" : "") +
           '</span><span class="branchRate">' +
@@ -3559,7 +3621,8 @@ main:has(#library:not([hidden])) > footer {
           count++;
           const isOpen = expanded.has(l.id),
             up = bs.filter(active).length,
-            flag = changed ? "待应用" : stale ? "未知" : up + "/" + bs.length,
+            isSyncing = !changed && !stale && up < bs.length && bs.some((v) => rows(v).some(syncing)),
+            flag = changed ? "待应用" : stale ? "未知" : isSyncing ? "同步中" : up + "/" + bs.length,
             lineRate = total(bs.flatMap((v) => v.entries.map((e) => route(v, e.uuid))));
           return (
             '<article class="librow' +
@@ -3579,7 +3642,7 @@ main:has(#library:not([hidden])) > footer {
             '">' +
             esc(l.name) +
             '</h3><span class="badge ' +
-            (stale || changed ? "wait" : up === bs.length ? "" : "down") +
+            (stale || changed || isSyncing ? "wait" : up === bs.length ? "" : "down") +
             '"><i class="dot"></i>' +
             flag +
             '</span></div><span class="libRate' +
@@ -3606,10 +3669,11 @@ main:has(#library:not([hidden])) > footer {
               if (r.ready) {
                 return (
                   '<span class="emptyTitle">暂无中转线路</span>' +
-                  '<span class="emptySub">先选落地，再勾选一个或多个入口</span>' +
-                  '<button data-new>＋ 新建线路</button>'
+                  '<span class="emptySub">先选落地，再勾选一个或多个入口，自动分配端口</span>' +
+                  '<button type="button" class="emptyAction" data-new>＋ 新建线路</button>'
                 );
               }
+              const anyProto = [...nodes.values()].some((n) => n.protocols?.length);
               return (
                 '<span class="emptyTitle">准备就绪后即可创建中转</span>' +
                 '<span class="emptySub">直连和落地分组都可以用作入口或落地</span>' +
@@ -3628,7 +3692,9 @@ main:has(#library:not([hidden])) > footer {
                 '</span><div class="readyText"><b>另一台可作落地</b><span>' +
                 (r.ready
                   ? "已就绪（" + r.protoCount + " 台可用）"
-                  : "需可用的 TCP 协议，并绑定 Agent 或配置独立公网 IPv4") +
+                  : !anyProto
+                    ? "需启用至少一种 TCP 协议（如 VLESS / Trojan / SS / VMess / AnyTLS），暂不支持纯 UDP 协议"
+                    : "需绑定 Agent 或配置独立公网 IPv4，且与入口不能为同一台节点") +
                 "</span></div></div></div>" +
                 '<a class="emptyAction" href="/">前往节点列表配置</a>'
               );
@@ -3698,7 +3764,7 @@ main:has(#library:not([hidden])) > footer {
     const buttons = candidates.filter((n) => name(n.uuid).toLowerCase().includes(q)).map((n) => {
       const order = choosing ? -1 : b.entries.findIndex((e) => e.uuid === n.uuid);
       const label = choosing
-        ? (n.binding_status !== "bound" ? "仅公网 " : "") + "›"
+        ? (n.binding_status !== "bound" ? "仅公网 " : n.role === 2 ? "落地 " : "直连 ") + "›"
         : order === 0 ? "主用" : order > 0 ? "备用 " + order : "";
       return '<button type="button" class="poolNode" data-pool="' + indices.get(n.uuid) +
         '" title="' + esc(name(n.uuid)) + '"' +
@@ -3724,6 +3790,8 @@ main:has(#library:not([hidden])) > footer {
       : !B() ? "选择落地" : guided ? "勾选入口" : "节点";
     $("cancelPick").hidden = !picking;
     $("reviewDraft").hidden = !guided || choosing || $("save").disabled;
+    $("applyBar").hidden = $("save").disabled || !$("reviewDraft").hidden;
+    $("applyBar").textContent = "应用变更（" + changes(line).length + "）";
     $("search").placeholder = choosing ? "搜索落地" : guided ? "搜索入口" : "搜索节点";
     $("search").setAttribute("aria-label", $("search").placeholder);
     if (guided) {
@@ -3853,7 +3921,7 @@ main:has(#library:not([hidden])) > footer {
     function roleTone(label) {
       if (label === "主用") return " isMain";
       if (label === "备用") return " isBackup";
-      if (label === "新增") return " isNew";
+      if (label === "新增" || label === "同步中") return " isNew";
       if (["未就绪", "已停用", "清理中", "空组"].includes(label)) return " isDown";
       return "";
     }
@@ -3918,6 +3986,7 @@ main:has(#library:not([hidden])) > footer {
       if (stale) return "未知";
       if (r.removing) return "清理中";
       if (!r.enabled) return "已停用";
+      if (syncing(r)) return "同步中";
       if (!r.healthy) return "未就绪";
       return active(v)?.entry_uuid === id ? "主用" : "备用";
     }
@@ -3961,7 +4030,7 @@ main:has(#library:not([hidden])) > footer {
           ? act
             ? "主 " + name(act.entry_uuid)
             : v.id
-              ? stale ? "状态未知" : "无主用"
+              ? stale ? "状态未知" : rows(v).some(syncing) ? "等待确认" : "无主用"
               : v.entries.length ? v.protocol : "勾选入口"
           : selEntry
             ? mode(selEntry.mode)
@@ -4036,8 +4105,9 @@ main:has(#library:not([hidden])) > footer {
           rank = lit ? (main ? 2 : 1) : 0;
         const r = route(b, uuid),
           rate = speed(r);
-        const warning = !stale && r && (!r.healthy || lag(r) >= 150);
-        const color = warning ? "var(--danger)" : main ? "var(--dock-ink)" : "#999";
+        const isSync = syncing(r);
+        const warning = !stale && r && !isSync && (!r.healthy || lag(r) >= 150);
+        const color = warning ? "var(--danger)" : isSync ? "var(--notice)" : main ? "var(--dock-ink)" : "#999";
         const d = "M" + sx + " " + sy + " C" + mid + " " + sy + " " + mid + " " + ey + " " + ex + " " + ey;
         let path =
           (rank === 2
@@ -4423,10 +4493,15 @@ main:has(#library:not([hidden])) > footer {
       (g?.last_ddns_error ? '<span class="danger">' + esc(g.last_ddns_error) + "</span>" : "") +
       '</div><div class="section"><div class="line"><b>入口</b><small>' +
       b.entries.length +
-      '</small></div><div class="branchDetail">' +
+      "</small>" +
+      (b.id && editable ? '<button type="button" class="link push" data-manage-entries>＋ 增减入口</button>' : "") +
+      '</div><div class="branchDetail">' +
       (entries || '<small class="propHint">勾选入口自动连线，首个主用，其余备用</small>') +
       "</div></div>" +
       (b.id && !line.standalone ? buildPolicyHtml(g, isDirty, policyOpen) : "") +
+      (b.id && !isDirty && !stale && r
+        ? '<small class="propHint">就绪线路已自动同步至首页订阅，客户端更新订阅即可使用。</small>'
+        : "") +
       standaloneAction;
     const actions = $("branchActions").content.cloneNode(true);
     if (!editable || !b.id) actions.querySelector("[data-edit]").remove();
@@ -4441,20 +4516,23 @@ main:has(#library:not([hidden])) > footer {
         $("metrics").classList.add("warming");
       }
     }
+    const isBranchSyncing = b.id && !r && rows(b).some(syncing);
     const warn = stale
       ? "状态已过期"
       : !b.id
         ? !b.entries.length
-          ? "勾选至少一个入口"
-          : "待应用"
+          ? "请在左侧勾选至少 1 个入口节点"
+          : "草稿尚未生效 · 确认无误后点击「检查变更」应用"
         : lag(r) >= 150
           ? "主用延迟偏高"
-          : !r
-            ? "无可用主用入口"
-            : speed(r) === null
-              ? "等待速率上报，旧版入口 Agent 需更新"
-              : "";
-    $("warning").classList.toggle("pending", !stale && !b.id);
+          : isBranchSyncing
+            ? "正在下发配置，等待 Agent 确认（约数秒后自动就绪）"
+            : !r
+              ? "无可用主用入口"
+              : speed(r) === null
+                ? "等待速率上报，旧版入口 Agent 需更新"
+                : "";
+    $("warning").classList.toggle("pending", !stale && (!b.id || isBranchSyncing));
     $("warning").hidden = !warn;
     $("warning").textContent = warn;
   }
@@ -4673,7 +4751,13 @@ main:has(#library:not([hidden])) > footer {
             esc(name(id)) +
             "</span><small>" +
             esc(
-              saved(id) ? mode(saved(id).mode) : nodes.get(id).binding_status === "bound" ? "已绑定" : "未绑定",
+              id === b.peer_uuid
+                ? "当前落地"
+                : saved(id)
+                  ? mode(saved(id).mode)
+                  : nodes.get(id).binding_status === "bound"
+                    ? "已绑定"
+                    : "未绑定",
             ) +
             "</small></label>",
         )
@@ -5098,9 +5182,15 @@ main:has(#library:not([hidden])) > footer {
       })
       .join("");
     const body = { id: line.fresh ? "" : line.id, name: line.name, changes: list.map(strip) };
+    const addsRoutes = list.some((b) => !b.delete);
     popup(
       "核对变更 · " + line.name,
-      html + (interrupts ? "<p>移除入口会中断对应连接。</p>" : ""),
+      html +
+        (interrupts
+          ? "<p>移除入口会中断对应连接。</p>"
+          : addsRoutes
+            ? "<p>应用后将自动下发至节点，就绪后自动加入首页订阅。</p>"
+            : ""),
       "确认应用",
       async () => {
         const data = await post("/api/relay-canvas", body);
@@ -5115,7 +5205,8 @@ main:has(#library:not([hidden])) > footer {
         const previous = B();
         home();
         await refresh(data.canvas_id, previous);
-        if (!stale) notify("配置已保存，等待 Agent 确认。");
+        if (!stale) notify("配置已保存，等待 Agent 确认；就绪后将自动加入首页订阅。");
+        setTimeout(poll, 2500);
       },
     );
   }
@@ -5175,6 +5266,7 @@ main:has(#library:not([hidden])) > footer {
   $("reload").onclick = () => refresh();
   $("save").onclick = review;
   $("reviewDraft").onclick = () => $("save").click();
+  $("applyBar").onclick = () => $("save").click();
   $("create").onclick = createCanvas;
   $("cleanup").onclick = () => {
     advanced.dispatchEvent(new CustomEvent("open-tab", { detail: "ops" }));
@@ -5276,7 +5368,7 @@ main:has(#library:not([hidden])) > footer {
     if (!line) return;
     if (d.key && ev.detail === 0) pick(d.key);
     if (d.focus !== undefined) pick("d" + d.focus);
-    if (d.edit !== undefined) editBranch();
+    if (d.edit !== undefined || d.manageEntries !== undefined) editBranch();
     if (d.switch !== undefined) switchNow(+d.switch);
     if (d.move !== undefined) {
       moveBranchEntry(+d.idx, +d.move);
