@@ -529,7 +529,7 @@ func TestScanForwardResidualsAndRetire(t *testing.T) {
 	runForward(ctx, r)
 	cleanScan, err := ScanForwardResiduals(ctx)
 	must23(t, err)
-	if len(cleanScan.Records) != 0 || cleanScan.Scanned != 2 || len(cleanScan.Skipped) != 1 {
+	if len(cleanScan.Records) != 0 || cleanScan.Scanned != 2 || !strings.Contains(strings.Join(cleanScan.Skipped, ","), "离线节点（离线或未绑定）") {
 		t.Fatalf("unexpected live scan result: %+v", cleanScan)
 	}
 	// Simulate backup restore losing the port_forwards row.
