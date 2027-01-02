@@ -90,6 +90,8 @@ func TestPortForwardAPIAndDeleteProtection(t *testing.T) {
 		Nodes  []struct {
 			UUID          string   `json:"uuid"`
 			BindingStatus string   `json:"binding_status"`
+			CanEnter      bool     `json:"can_enter"`
+			CanPublic     bool     `json:"can_public"`
 			Protocols     []string `json:"protocols"`
 		} `json:"nodes"`
 	}
@@ -99,7 +101,7 @@ func TestPortForwardAPIAndDeleteProtection(t *testing.T) {
 	if len(listResp.Routes) != 1 || listResp.Routes[0].EntryPort != 18443 || listResp.Routes[0].WGPort < 60000 {
 		t.Fatalf("unexpected routes: %+v", listResp.Routes)
 	}
-	if len(listResp.Nodes) != 2 || listResp.Nodes[0].BindingStatus != "bound" {
+	if len(listResp.Nodes) != 2 || listResp.Nodes[0].BindingStatus != "bound" || !listResp.Nodes[0].CanEnter || !listResp.Nodes[1].CanPublic {
 		t.Fatalf("unexpected nodes options: %+v", listResp.Nodes)
 	}
 

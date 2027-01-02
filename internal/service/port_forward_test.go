@@ -8,12 +8,14 @@ import (
 	"io"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 	"wirearc/internal/agent/wgrelay"
 	"wirearc/internal/database"
 	"wirearc/internal/logger"
+	"wirearc/internal/sharelink"
 )
 
 func TestPortForwardSharedLandingAndVisibility(t *testing.T) {
@@ -411,6 +413,122 @@ func TestPortForwardFlexibleRolesAndAllTCPProtocols(t *testing.T) {
 	} {
 		if err := CreateForward(bad); err == nil {
 			t.Fatalf("expected rejection for %+v", bad)
+		}
+	}
+}
+
+func TestForwardWithdrawsWGOwnedProtocols(t *testing.T) {
+	c, _ := newWGTest(t)
+	oldDB, oldReady := database.DB, forwardReadyCheckFn
+	defer func() { database.DB = oldDB; forwardReadyCheckFn = oldReady }()
+	database.DB = c.db
+	forwardReadyCheckFn = func(string, string) bool { return true }
+	if err := c.db.AutoMigrate(&database.PortForward{}, &database.ForwardGroup{}); err != nil {
+		t.Fatal(err)
+	}
+	var n database.NodePool
+	if err := c.db.First(&n, "uuid = ?", "landing").Error; err != nil {
+		t.Fatal(err)
+	}
+	n.Links["ss"] = sharelink.Shadowsocks("aes-256-gcm", "testdata-only", "198.51.100.2", 443, "fixture")
+	if err := c.db.Save(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	var groups []database.ForwardGroup
+	for i, spec := range []struct{ entry, peer, protocol string }{{"entry", "landing", "ss"}, {"landing", "entry", "reality"}} {
+		branch := CanvasChange{PeerUUID: spec.peer, Port: 18871 + i, Protocol: spec.protocol, Entries: []CanvasEntry{{UUID: spec.entry, Mode: "wireguard"}}}
+		_, err := ApplyCanvas(CanvasRequest{Name: "mock", Changes: []CanvasChange{branch}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var row database.PortForward
+		if err := c.db.First(&row, "entry_port = ?", 18871+i).Error; err != nil {
+			t.Fatal(err)
+		}
+		f, err := forwardNodes(c.db, row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		forwardHealth.Store(row.ID, forwardObservation{at: time.Now(), confirmedAt: time.Now(), link: wgHash(forwardedLink(f, row)), specHash: forwardSpecHash(row, f), activeRev: row.Revision})
+		defer forwardHealth.Delete(row.ID)
+		var g database.ForwardGroup
+		if err := c.db.First(&g, "id = ?", row.GroupID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(managedGroupSubscriptionLinks(SubscriptionVisibilityConfig{}, g)) != 1 {
+			t.Fatal("missing initial link", spec.protocol)
+		}
+		groups = append(groups, g)
+	}
+	pair := createWG(t, c)
+	for _, steps := range []int{0, 8} {
+		if steps > 0 {
+			wgSteps(t, c, pair.ID, steps)
+		}
+		for _, g := range groups {
+			var node database.NodePool
+			if err := c.db.First(&node, "uuid = ?", g.PeerUUID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if slices.Contains(ForwardableProtocols(node), g.Protocol) {
+				t.Fatal("offered protected protocol", g.Protocol)
+			}
+			if _, err := groupUnifiedDDNSLink(node, g); err == nil {
+				t.Fatal("published DDNS link", g.Protocol)
+			}
+			if len(managedGroupSubscriptionLinks(SubscriptionVisibilityConfig{}, g)) != 0 {
+				t.Fatal("published protected subscription", g.Protocol)
+			}
+			payload, err := ForwardProvider(managedGroupKey(g.ID))
+			if err != nil || strings.Contains(string(payload), "type: ss") || strings.Contains(string(payload), "type: vless") {
+				t.Fatal("provider did not withdraw", g.Protocol, err)
+			}
+			var row database.PortForward
+			if err := c.db.First(&row, "group_id = ?", g.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := CreateForward(ForwardRequest{EntryUUID: row.EntryUUID, PeerUUID: g.PeerUUID, Protocol: g.Protocol, Mode: "public", EntryPort: g.EntryPort + 100}); err == nil || !strings.Contains(err.Error(), "配对保护") {
+				t.Fatal("standalone guard", g.Protocol, err)
+			}
+			branch := CanvasChange{PeerUUID: g.PeerUUID, Protocol: g.Protocol, Port: g.EntryPort + 100, Entries: []CanvasEntry{{UUID: row.EntryUUID, Mode: "wireguard"}}}
+			if _, err := ApplyCanvas(CanvasRequest{Name: "protected", Changes: []CanvasChange{branch}}); err == nil || !strings.Contains(err.Error(), "配对保护") {
+				t.Fatal("canvas guard", g.Protocol, err)
+			}
+		}
+	}
+}
+
+func TestForwardReservedPortsMatchValidation(t *testing.T) {
+	c, _ := newWGTest(t)
+	pair := createWG(t, c)
+	var entry database.NodePool
+	if err := c.db.First(&entry, "uuid = ?", "entry").Error; err != nil {
+		t.Fatal(err)
+	}
+	entry.Links = map[string]string{"trojan": "trojan://fixture@198.51.100.1:18444", "ss": "ss://fixture@198.51.100.1:18446"}
+	entry.LinkPorts = map[string]int{"trojan": 18443, "ss": 18445}
+	entry.DisabledLinks = []string{"ss"}
+	for _, released := range []bool{false, true} {
+		if released {
+			if err := c.db.Model(&database.WGPair{}).Where("id = ?", pair.ID).Updates(map[string]any{"status": "disabled", "restore_direct": true}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		ports, err := ForwardReservedPorts(c.db, []database.NodePool{entry})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []int{8443, 18443, 18444}
+		if released {
+			want = want[1:]
+		}
+		if !slices.Equal(ports[entry.UUID], want) {
+			t.Fatalf("reserved ports %v, want %v", ports, want)
+		}
+		for _, port := range []int{8443, 18443, 18444, 18445, 18446} {
+			if (entryPortConflict(c.db, entry, port) != nil) != slices.Contains(want, port) {
+				t.Fatalf("inconsistent port %d", port)
+			}
 		}
 	}
 }

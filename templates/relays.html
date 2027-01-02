@@ -1171,6 +1171,17 @@ aside h3 {
   box-shadow: 0 0 0 3px var(--ring);
 }
 
+#reviewDraft {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--dock-ink);
+  color: var(--dock-selected);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 #items {
   overflow-y: auto;
   max-height: 540px;
@@ -1230,6 +1241,22 @@ aside h3 {
   flex-shrink: 0;
 }
 
+.entryCheck {
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  flex: none;
+  border-radius: 5px;
+  border: 1px solid var(--mut);
+  font: 600 11px/1 system-ui;
+}
+.poolNode[aria-pressed="true"] .entryCheck {
+  background: var(--dock-ink);
+  color: var(--dock-selected);
+  border-color: transparent;
+}
+.poolNode[aria-pressed="true"],
 .poolNode[aria-current="true"] {
   color: var(--dock-ink);
   background: var(--dock-selected);
@@ -1938,96 +1965,106 @@ aside h3 {
   background: var(--danger-tint);
 }
 
-.stageGuide {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  width: min(360px, calc(100% - 32px));
-  padding: 20px 18px;
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.92);
-  border: 1px dashed rgba(0, 0, 0, 0.16);
-  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.06);
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
+/* The same list starts a route and stays beside the canvas while editing. */
+#studio.start #telemetry, #studio.start .stage, #studio.start #props,
+#studio.fresh .traffic {
+  display: none;
 }
-
-.stageGuide.isRight {
-  left: 72%;
-  width: min(260px, calc(48% - 16px));
-}
-
-.stageGuideFlow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--dock-ink);
-}
-
-.stageGuideFlow span {
-  height: 24px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: var(--soft);
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  display: inline-flex;
-  align-items: center;
-}
-
-.stageGuideFlow .isLand {
-  background: var(--dock-ink);
-  border-color: var(--dock-ink);
-  color: #fff;
-}
-
-.stageGuide b {
-  font-size: 13.5px;
-  color: var(--ink);
-}
-
-.stageGuide p {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--mut);
-}
-
-.stageGuidePicks {
-  display: flex;
-  flex-wrap: wrap;
+#studio.start .workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 440px);
   justify-content: center;
-  gap: 6px;
-  width: 100%;
-  margin-top: 2px;
+  align-items: center;
+  min-height: min(68vh, 640px);
+  margin-top: 14px;
+  padding: clamp(10px, 3vw, 36px);
+  border-radius: 26px;
+  background: radial-gradient(rgba(0, 0, 0, .1) .85px, transparent 1px) 50% 0 / 24px 24px #fafafa;
 }
-
-.stageGuidePicks button {
+#studio.start #pool {
+  display: flex;
+  padding: clamp(14px, 3vw, 24px);
+}
+#studio.start #items {
   display: block;
-  height: 30px;
+  max-height: min(44vh, 420px);
+}
+#studio.start .poolNode {
+  height: 44px;
+  border-radius: 12px;
   padding: 0 12px;
-  border-radius: 999px;
-  border: 1px solid rgba(15, 23, 42, 0.1);
-  background: #fff;
-  color: var(--ink);
+  background: var(--soft);
+  margin: 6px 0 0;
+}
+#studio.start .poolNode:hover {
+  background: var(--dock-selected);
+}
+#studio.start .poolNode span {
+  font-size: 14px;
+}
+#studio.start h3 {
+  font-size: 18px;
+}
+.poolHead, #draftPeer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  margin-bottom: 8px;
+}
+.poolHead h3 {
+  margin: 0;
+}
+#poolHint {
+  margin: 0 0 10px;
+  color: var(--mut);
   font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  max-width: 180px;
+  overflow-wrap: anywhere;
+}
+#draftPeer {
+  padding: 3px 4px 3px 10px;
+  border-radius: 12px;
+  background: var(--soft);
+}
+#draftPeer span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-align: left;
+  font-weight: 600;
 }
-
-.stageGuidePicks button:hover {
-  background: var(--dock-selected);
-  border-color: rgba(15, 23, 42, 0.22);
+#draftPeer button, .poolHead button {
+  flex-shrink: 0;
+  padding: 0 9px;
+  border-radius: 9px;
+}
+#pool .poolNode small {
+  white-space: nowrap;
+}
+#props .draftSettings summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--ink-sec);
+}
+#props .draftSettings[open] summary {
+  margin-bottom: 8px;
+}
+#props .draftSettings .inlineMetaEdit {
+  align-items: end;
+}
+#props .draftSettings label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--mut);
+}
+#props .draftSettings label:first-child {
+  flex: 1;
+}
+#props .draftSettings select {
+  width: 100%;
 }
 
 #props .choiceTools {
@@ -2239,19 +2276,6 @@ aside h3 {
   margin-left: auto;
 }
 
-#props .guideSteps {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--mut);
-}
-
-#props .guideSteps b {
-  color: var(--ink);
-}
-
 main > footer {
   max-width: 100%;
   margin: 12px auto 0;
@@ -2458,6 +2482,38 @@ main:has(#library:not([hidden])) > footer {
   }
   #pool {
     display: none;
+  }
+  #pool.guided {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 168px);
+    align-items: center;
+    gap: 6px 8px;
+    padding: 12px 14px;
+  }
+  #pool.guided h3, #pool.guided .find {
+    margin: 0;
+  }
+  #pool.guided #items {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+    max-height: 170px;
+    align-content: start;
+  }
+  #pool.guided .kind, #pool.guided .poolHint {
+    grid-column: 1 / -1;
+  }
+  #pool.guided .poolHead, #pool.guided #draftPeer, #pool.guided #poolHint {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+  #pool.guided .nodeSearch {
+    grid-column: 1 / -1;
+  }
+  #pool.guided .poolNode {
+    min-width: 0;
+    height: 40px;
   }
   .librow .info h3 {
     max-width: 180px;
@@ -2832,7 +2888,15 @@ main:has(#library:not([hidden])) > footer {
     </div>
     <div class="workspace">
       <aside id="pool">
-        <h3>节点</h3>
+        <div class="poolHead">
+          <h3 id="poolTitle">节点</h3>
+          <button id="cancelPick" hidden>取消</button>
+        </div>
+        <p id="poolHint" hidden></p>
+        <div id="draftPeer" hidden>
+          <span id="currentPeer"></span>
+          <button id="replacePeer" aria-label="更换落地">更换</button>
+        </div>
         <label class="nodeSearch">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
             <circle cx="10.5" cy="10.5" r="8"/><path d="m16.5 16.5 5 5"/>
@@ -2840,6 +2904,7 @@ main:has(#library:not([hidden])) > footer {
           <input class="find" id="search" type="search" placeholder="搜索节点" aria-label="搜索节点" />
         </label>
         <div id="items"></div>
+        <button type="button" id="reviewDraft" hidden>检查变更</button>
       </aside>
       <section class="stage">
         <div class="legend">
@@ -2937,6 +3002,7 @@ main:has(#library:not([hidden])) > footer {
     line = null,
     focus = 0,
     selected = null,
+    picking = "",
     drag = null,
     scale = 1,
     x = 0,
@@ -2962,28 +3028,35 @@ main:has(#library:not([hidden])) > footer {
   const members = (l) => [
     ...new Set([...(l.staged || []), ...l.branches.flatMap((b) => b.entries.map((e) => e.uuid))]),
   ];
-  function relayReadiness() {
-    const all = [...nodes.values()];
-    const landings = all.filter((n) => n.protocols?.length);
-    return {
-      total: all.length,
-      protoCount: landings.length,
-      hasNodes: all.length >= 2,
-      hasProtocol: landings.length >= 1,
-      ready: all.length >= 2 && landings.length >= 1,
-    };
+  // Role is a sorting preference only. Validate the two ends as a pair.
+  function canConnect(entry, peer, transport) {
+    if (!entry?.can_enter || !peer?.protocols?.length || entry.uuid === peer.uuid) return false;
+    const wg = peer.binding_status === "bound";
+    const tcp = peer.can_public && entry.ipv4 !== peer.ipv4;
+    return transport === "public" ? tcp : transport === "wireguard" ? wg : wg || tcp;
   }
   function sortedEntries() {
-    return [...nodes.values()].sort((a, b) => (a.role === 1 ? 0 : 1) - (b.role === 1 ? 0 : 1));
+    return [...nodes.values()].sort((a, b) => a.role - b.role);
   }
-  function sortedLandings() {
+  function sortedLandings(staged = []) {
+    const entries = staged.length ? staged.map((id) => nodes.get(id)) : [...nodes.values()].filter((n) => n.can_enter);
     return [...nodes.values()]
-      .filter((n) => n.protocols?.length)
-      .sort((a, b) => (a.role === 2 ? 0 : 1) - (b.role === 2 ? 0 : 1));
+      .filter((p) => p.protocols?.length)
+      .filter((p) => staged.length
+        ? entries.every((n) => canConnect(n, p))
+        : entries.some((n) => canConnect(n, p)))
+      .sort((a, b) => Number(b.binding_status === "bound") - Number(a.binding_status === "bound") || b.role - a.role);
+  }
+  function relayReadiness() {
+    const all = [...nodes.values()];
+    const hasNodes = all.length >= 2 && all.some((n) => n.can_enter);
+    const protoCount = sortedLandings().length;
+    return { total: all.length, hasNodes, protoCount, ready: protoCount > 0 };
   }
   function readinessError(r = relayReadiness()) {
-    if (!r.hasNodes) return "请先在面板添加至少 2 台可用节点";
-    if (!r.hasProtocol) return "请先在节点中启用至少 1 个 TCP 协议（VLESS / Trojan / SS / VMess / AnyTLS）";
+    if (r.total < 2) return "请先添加至少 2 台节点";
+    if (!r.hasNodes) return "入口需要可用的 IPv4 和已绑定的 Agent";
+    if (!r.ready) return "请在另一台节点启用可用的 TCP 协议，绑定 Agent 或配置独立公网 IPv4";
     return "";
   }
   const mode = (m) => (m === "wireguard" ? "WireGuard" : "公网 TCP");
@@ -3076,7 +3149,7 @@ main:has(#library:not([hidden])) > footer {
       // Keep telemetry, identities, provider credentials and runtime authorizations out of browser storage.
       const saved = { pos: l.pos };
       if (hasChanges)
-        Object.assign(saved, { id: l.id, name: l.name, fresh: l.fresh, base: l.base, branches: l.branches });
+        Object.assign(saved, { id: l.id, name: l.name, autoNamed: l.autoNamed, fresh: l.fresh, base: l.base, branches: l.branches });
       localStorage.setItem(storage + l.id, JSON.stringify(saved));
       $("where").textContent = hasChanges ? "草稿保存在当前浏览器" : "";
     } catch {
@@ -3121,11 +3194,17 @@ main:has(#library:not([hidden])) > footer {
     }
     return h;
   }
-  function edit(fn) {
+  function editSnapshot() {
+    return { branches: clone(line.branches), staged: clone(line.staged || []), focus, name: line.name };
+  }
+  function rememberEdit() {
     const h = checkpoint();
-    h.undo.push({ branches: clone(line.branches), staged: clone(line.staged || []) });
+    h.undo.push(editSnapshot());
     if (h.undo.length > 40) h.undo.shift();
     h.redo = [];
+  }
+  function edit(fn) {
+    rememberEdit();
     fn();
     afterEdit();
   }
@@ -3133,13 +3212,17 @@ main:has(#library:not([hidden])) > footer {
     const h = checkpoint(),
       from = back ? h.undo : h.redo;
     if (!from.length) return;
-    (back ? h.redo : h.undo).push({ branches: clone(line.branches), staged: clone(line.staged || []) });
+    (back ? h.redo : h.undo).push(editSnapshot());
     const snap = from.pop();
     line.branches = snap.branches;
-    line.staged = snap.staged || [];
+    line.staged = snap.staged;
+    focus = snap.focus;
+    if (line.autoNamed) line.name = snap.name;
+    resetPicker();
     afterEdit();
   }
   function afterEdit() {
+    if (picking) resetPicker();
     focus = Math.max(0, Math.min(focus, line.branches.length - 1));
     selected = null;
     persist();
@@ -3241,6 +3324,7 @@ main:has(#library:not([hidden])) > footer {
   function interacting() {
     return (
       drag ||
+      picking ||
       $("dialog").open ||
       $("branchPolicy")?.open ||
       document.querySelector("#cards:active, #items:active, #props:active, #props:focus-within")
@@ -3261,7 +3345,17 @@ main:has(#library:not([hidden])) > footer {
       const data = await request("/api/forwards");
       if (gen !== generation) return;
       if (!("groups" in data && "routes" in data && "nodes" in data)) throw Error("转发数据格式异常");
-      if (!target && !busy && interacting()) return;
+      // Closing the DNS manager can leave the inspector focused. Refresh
+      // only its options while polling is paused for an in-progress edit.
+      if (!target && !busy && interacting()) {
+        if ($("propDDNSProvider") && groups.has(B()?.id) &&
+            (!same(data.dns_providers || [], dnsProviders) || !!data.global_cf_configured !== globalCFConfigured)) {
+          dnsProviders = data.dns_providers || [];
+          globalCFConfigured = !!data.global_cf_configured;
+          updateProviders(groups.get(B().id), $("propDDNSProvider").value);
+        }
+        return;
+      }
       const signature = JSON.stringify([data.nodes, data.groups, data.routes, data.dns_providers, data.global_cf_configured]);
       if (!target && !stale && signature === snapshot) return;
       snapshot = signature;
@@ -3291,8 +3385,9 @@ main:has(#library:not([hidden])) > footer {
           if (readyState.ready) {
             createCanvas();
             const n = nodes.get(focusUuid);
-            if (n.role === 2 && n.protocols?.length) addDestinationDirect(n.uuid);
-            else connectEntryDirect(n.uuid);
+            if (sortedLandings().includes(n)) addDestinationDirect(n.uuid);
+            else if (n.can_enter && sortedLandings([n.uuid]).length) connectEntryDirect(n.uuid);
+            else notify("该节点暂时无法参与中转，请选择其他节点", true);
             return;
           }
         }
@@ -3338,14 +3433,13 @@ main:has(#library:not([hidden])) > footer {
     if (!source) return;
     // Keep the server snapshot immutable while editing and switching between canvases.
     line = clone(source);
+    resetPicker();
     focus = Math.max(0, Math.min(branchIdx, Math.max(0, line.branches.length - 1)));
     selected = null;
     x = y = 0;
     scale = 1;
     $("library").hidden = true;
     $("studio").hidden = false;
-    $("search").value = "";
-    $("items").scrollTop = 0;
     $("routes").value = id;
     $("routes").title = line.name;
     $("routes").dataset.tip = line.name;
@@ -3360,6 +3454,7 @@ main:has(#library:not([hidden])) > footer {
   function home() {
     line = null;
     endDrag();
+    resetPicker();
     $("studio").hidden = true;
     $("library").hidden = false;
     $("where").textContent = "";
@@ -3511,29 +3606,29 @@ main:has(#library:not([hidden])) > footer {
               if (r.ready) {
                 return (
                   '<span class="emptyTitle">暂无中转线路</span>' +
-                  '<span class="emptySub">任意两台节点即可串联，支持所有 TCP 协议</span>' +
+                  '<span class="emptySub">先选落地，再勾选一个或多个入口</span>' +
                   '<button data-new>＋ 新建线路</button>'
                 );
               }
               return (
                 '<span class="emptyTitle">准备就绪后即可创建中转</span>' +
-                '<span class="emptySub">不限直连或落地分组，任意两台节点即可自由串联</span>' +
+                '<span class="emptySub">直连和落地分组都可以用作入口或落地</span>' +
                 '<div class="readyList">' +
                 '<div class="readyItem' +
                 (r.hasNodes ? " isDone" : "") +
                 '"><span class="readyMark">' +
                 (r.hasNodes ? "✓" : "1") +
-                '</span><div class="readyText"><b>至少 2 台可用节点</b><span>' +
-                (r.hasNodes ? "已就绪（当前 " + r.total + " 台）" : "当前 " + r.total + " 台，还需添加 " + (2 - r.total) + " 台") +
+                '</span><div class="readyText"><b>至少 2 台节点，其中 1 台可作入口</b><span>' +
+                (r.hasNodes ? "入口已就绪" : readinessError(r)) +
                 '</span></div></div>' +
                 '<div class="readyItem' +
-                (r.hasProtocol ? " isDone" : "") +
+                (r.ready ? " isDone" : "") +
                 '"><span class="readyMark">' +
-                (r.hasProtocol ? "✓" : "2") +
-                '</span><div class="readyText"><b>至少 1 台节点启用 TCP 协议</b><span>' +
-                (r.hasProtocol
+                (r.ready ? "✓" : "2") +
+                '</span><div class="readyText"><b>另一台可作落地</b><span>' +
+                (r.ready
                   ? "已就绪（" + r.protoCount + " 台可用）"
-                  : "支持 VLESS / Trojan / SS / VMess / AnyTLS / SOCKS5") +
+                  : "需可用的 TCP 协议，并绑定 Agent 或配置独立公网 IPv4") +
                 "</span></div></div></div>" +
                 '<a class="emptyAction" href="/">前往节点列表配置</a>'
               );
@@ -3563,6 +3658,7 @@ main:has(#library:not([hidden])) > footer {
     return "d:" + JSON.stringify([b.peer_uuid, b.port, b.protocol, duplicate ? b.entries[0]?.uuid : null]);
   }
   function pick(k) {
+    resetPicker();
     const n = +k.slice(1);
     if (k[0] === "e") selected = members(line)[n];
     else {
@@ -3571,11 +3667,72 @@ main:has(#library:not([hidden])) > footer {
     }
     draw();
   }
+  function resetPicker(action = "") {
+    picking = action;
+    $("search").value = "";
+    $("items").scrollTop = 0;
+  }
+  function showPicker(action) {
+    resetPicker(action);
+    draw();
+    $("pool").scrollIntoView({ block: "nearest" });
+    if (action) $("items").querySelector("button")?.focus({ preventScroll: true });
+  }
+  function draftPool(list, q, choosing) {
+    const b = B(), peer = nodes.get(b?.peer_uuid);
+    const candidates = choosing
+      ? sortedLandings(line.staged).filter((n) => picking !== "replace" || n.uuid !== b?.peer_uuid)
+      : sortedEntries().filter((n) => canConnect(n, peer, b.defaultMode || "wireguard") || b.entries.some((e) => e.uuid === n.uuid));
+    const hint = !b
+      ? line.staged?.length ? "入口 · " + line.staged.map(name).join("、") : "流量将从这台节点出去"
+      : choosing ? "保留可用入口和主备顺序" : "";
+    $("poolHint").hidden = !hint;
+    $("poolHint").textContent = hint;
+    $("draftPeer").hidden = choosing;
+    if (!choosing) {
+      $("currentPeer").textContent = name(b.peer_uuid);
+      $("currentPeer").title = name(b.peer_uuid);
+      $("replacePeer").hidden = !sortedLandings().some((p) => p.uuid !== b.peer_uuid);
+    }
+    const indices = new Map(list.map((n, i) => [n.uuid, i]));
+    const buttons = candidates.filter((n) => name(n.uuid).toLowerCase().includes(q)).map((n) => {
+      const order = choosing ? -1 : b.entries.findIndex((e) => e.uuid === n.uuid);
+      const label = choosing
+        ? (n.binding_status !== "bound" ? "仅公网 " : "") + "›"
+        : order === 0 ? "主用" : order > 0 ? "备用 " + order : "";
+      return '<button type="button" class="poolNode" data-pool="' + indices.get(n.uuid) +
+        '" title="' + esc(name(n.uuid)) + '"' +
+        (choosing ? ' data-peer="' + esc(n.uuid) + '"' : ' aria-pressed="' + (order >= 0) + '"') + '>' +
+        (choosing ? "" : '<i class="entryCheck" aria-hidden="true">' + (order >= 0 ? "✓" : "") + "</i>") +
+        '<span>' + esc(name(n.uuid)) + '</span><small>' + label + '</small></button>';
+    });
+    const activeIndex = document.activeElement?.dataset.pool;
+    $("items").innerHTML = buttons.join("") || '<div class="poolHint">没有匹配的节点</div>';
+    if (activeIndex !== undefined && !choosing)
+      $("items").querySelector('[data-pool="' + Number(activeIndex) + '"]')?.focus({ preventScroll: true });
+    $("search").parentElement.hidden = !q && candidates.length <= 6;
+  }
   function pool() {
     const q = $("search").value.trim().toLowerCase();
     const list = [...nodes.values()];
     const current = selected ?? B()?.peer_uuid;
     const scrollTop = $("items").scrollTop;
+    const guided = !!picking || !B()?.id;
+    const choosing = !!picking || !B();
+    $("pool").classList.toggle("guided", guided && !!B());
+    $("poolTitle").textContent = picking === "replace" ? "更换落地" : picking === "add" ? "添加落地"
+      : !B() ? "选择落地" : guided ? "勾选入口" : "节点";
+    $("cancelPick").hidden = !picking;
+    $("reviewDraft").hidden = !guided || choosing || $("save").disabled;
+    $("search").placeholder = choosing ? "搜索落地" : guided ? "搜索入口" : "搜索节点";
+    $("search").setAttribute("aria-label", $("search").placeholder);
+    if (guided) {
+      draftPool(list, q, choosing);
+      $("items").scrollTop = scrollTop;
+      return;
+    }
+    $("search").parentElement.hidden = false;
+    $("poolHint").hidden = $("draftPeer").hidden = true;
     const roleGroups = [1, 2].map((role) => ({
       role,
       matched: list
@@ -3632,7 +3789,7 @@ main:has(#library:not([hidden])) > footer {
           );
         })
         .join("") +
-      (singleGroupOnly ? '<div class="poolHint">任意两台节点均可自由串联为入口与落地</div>' : "");
+      (singleGroupOnly ? '<div class="poolHint">点选节点添加入口，点「＋ 落地」扩展线路</div>' : "");
     $("items").scrollTop = scrollTop;
   }
   function autoTop(j, count) {
@@ -3647,8 +3804,8 @@ main:has(#library:not([hidden])) > footer {
       b = B(),
       h = checkpoint(),
       n = changes(line).length;
-    const isNarrow = window.innerWidth <= 690,
-      isMid = window.innerWidth <= 1000;
+    const isNarrow = layout === "small",
+      isMid = layout !== "large";
     $("summary").textContent = es.length + " 入 · " + bs.length + " 落";
     const stateText = line.standalone
       ? "单条转发"
@@ -3671,12 +3828,15 @@ main:has(#library:not([hidden])) > footer {
     $("redo").disabled = !h.redo.length;
     $("discard").hidden = !n;
     $("save").hidden = line.standalone;
-    $("save").disabled = !n || stale;
+    $("save").disabled = !!picking || !n || stale || bs.some((v) => !v.entries.length);
     $("save").title = n ? "检查变更（" + n + " 项）" : "检查变更";
     $("save").setAttribute("aria-label", $("save").title);
     $("changeCount").hidden = !n;
     $("changeCount").textContent = n || "";
-    $("add").hidden = !!line.standalone;
+    $("studio").classList.toggle("start", !b);
+    $("studio").classList.toggle("fresh", !!line.fresh);
+    $("add").hidden = !!line.standalone || !b;
+    $("add").disabled = !!picking || bs.some((v) => !v.id && !v.entries.length);
     const sampled = bs.some((v) => rows(v).some((r) => r.sampled_at));
     $("sampleTime").textContent = stale
       ? "离线"
@@ -3753,6 +3913,7 @@ main:has(#library:not([hidden])) > footer {
       if (!v) return "待连线";
       if (!v.entries.some((e) => e.uuid === id)) return "";
       const r = route(v, id);
+      if (!r && !v.id) return v.entries[0].uuid === id ? "主用" : "备用";
       if (!r) return "新增";
       if (stale) return "未知";
       if (r.removing) return "清理中";
@@ -3772,7 +3933,7 @@ main:has(#library:not([hidden])) > footer {
         "",
         "",
         "",
-        use.length
+        line.fresh ? '<span class="subLeft">入口</span>' : use.length
           ? '<span class="subLeft">' + use.length + ' 分支</span><span class="rate">' + esc(total(rs)) + "</span>"
           : '<span class="subLeft">待连线</span><span class="rate">—</span>',
         j,
@@ -3801,7 +3962,7 @@ main:has(#library:not([hidden])) > footer {
             ? "主 " + name(act.entry_uuid)
             : v.id
               ? stale ? "状态未知" : "无主用"
-              : v.entries.length ? "待应用" : "点左侧入口连线"
+              : v.entries.length ? v.protocol : "勾选入口"
           : selEntry
             ? mode(selEntry.mode)
             : "未关联";
@@ -3821,7 +3982,7 @@ main:has(#library:not([hidden])) > footer {
         metaLeft,
         ":" + v.port,
         (act ? "主用入口：" + name(act.entry_uuid) + " · " : "") + "端口 :" + v.port,
-        stats,
+        v.id ? stats : "落地",
         j,
         bs.length,
         selected === null && focus === j,
@@ -3830,26 +3991,7 @@ main:has(#library:not([hidden])) > footer {
         false,
       );
     });
-    let guideHtml = "";
-    if (!bs.length) {
-      const peers = sortedLandings().filter((p) => !(line.staged?.length === 1 && line.staged[0] === p.uuid));
-      guideHtml =
-        '<div class="stageGuide' +
-        (es.length ? " isRight" : "") +
-        '"><div class="stageGuideFlow"><span>入口</span>→<span class="isLand">落地</span></div><b>' +
-        (es.length ? "再选一台落地完成连线" : "点选节点开始搭线路") +
-        "</b><p>" +
-        (es.length
-          ? "已选 " + es.length + " 个入口"
-          : "任意节点均可互连 · 单入口即单线，多入口自动主备") +
-        '</p><div class="stageGuidePicks">' +
-        peers
-          .slice(0, 6)
-          .map((p) => '<button type="button" data-quick-peer="' + esc(p.uuid) + '">＋ ' + esc(p.name) + "</button>")
-          .join("") +
-        "</div></div>";
-    }
-    $("nodes").innerHTML = left.concat(right).join("") + guideHtml;
+    $("nodes").innerHTML = left.concat(right).join("");
     const tall = isNarrow ? 340 : !isMid ? 496 : 412,
       rowH = isNarrow ? 114 : 130;
     plane.parentNode.style.minHeight = Math.max(tall, Math.max(es.length, bs.length) * rowH) + 102 + "px";
@@ -3860,7 +4002,9 @@ main:has(#library:not([hidden])) > footer {
       ? inspector.querySelector(".branchDetail")?.scrollTop
       : 0;
     const policyOpen = inspector.dataset.selection === key && !!$("branchPolicy")?.open;
+    const settingsOpen = inspector.dataset.selection === key && !!$("draftSettings")?.open;
     props(policyOpen);
+    if (settingsOpen && $("draftSettings")) $("draftSettings").open = true;
     inspector.dataset.selection = key;
     if (previousTop && inspector.querySelector(".branchDetail"))
       inspector.querySelector(".branchDetail").scrollTop = previousTop;
@@ -3888,7 +4032,7 @@ main:has(#library:not([hidden])) > footer {
         const [sx, sy] = xy("e" + es.indexOf(uuid), true),
           mid = (sx + ex) / 2,
           lit = selected === null ? j === focus : selected === uuid,
-          main = primary?.entry_uuid === uuid,
+          main = b.id ? primary?.entry_uuid === uuid : b.entries[0]?.uuid === uuid,
           rank = lit ? (main ? 2 : 1) : 0;
         const r = route(b, uuid),
           rate = speed(r);
@@ -3970,11 +4114,30 @@ main:has(#library:not([hidden])) > footer {
     graph.children[1].setAttribute("d", d + "L118 40H" + ((pts[0].time - first) / 30000) * 118 + "Z");
     graph.children[2].setAttribute("d", d);
   }
-  function buildPolicyHtml(g, isDirty, policyOpen) {
-    if (!g) return "";
-    const curStrategy = g.strategy || "failover";
-    const summaryBits = [strategies[curStrategy] || curStrategy];
-    if (g.ddns_enabled && g.ddns_domain) summaryBits.push("DDNS");
+  // Unsaved policy fields stay in memory and belong to just one group.
+  const policyDrafts = new Map();
+  function rememberPolicy(ev) {
+    const field = ev.target;
+    if (!field.closest("#branchPolicy") || !B()?.id || !field.matches("input, select")) return;
+    const draft = policyDrafts.get(B().id) || {};
+    draft[field.id] = field.type === "checkbox" ? field.checked : field.value;
+    policyDrafts.set(B().id, draft);
+  }
+  function restorePolicy(g) {
+    const draft = policyDrafts.get(g.id) || {};
+    for (const [id, value] of Object.entries(draft)) {
+      const field = $(id);
+      if (!field || id === "propDDNSProvider") continue;
+      if (field.type === "checkbox") field.checked = value;
+      else field.value = value;
+    }
+    $("propRelayPctWrap").hidden = $("propStrategy").value !== "quota_relay";
+    $("propStrategyHint").textContent = strategyHints[$("propStrategy").value] || "";
+    $("propDDNSFields").hidden = !$("propDDNSEnabled").checked;
+    updateProviders(g, draft.propDDNSProvider);
+  }
+  function updateProviders(g, current) {
+    const select = $("propDDNSProvider");
     const opts = dnsProviders.map((p) => [
       "id:" + p.id,
       p.name + " · " + (vendorNames[p.provider] || p.provider),
@@ -3983,14 +4146,21 @@ main:has(#library:not([hidden])) > footer {
     const legacyProv =
       g.ddns_enabled && !g.ddns_provider_id && !g.ddns_uses_global_cf ? g.ddns_provider || "cloudflare" : "";
     if (legacyProv) opts.push(["legacy:" + legacyProv, "当前独立配置 · " + (vendorNames[legacyProv] || legacyProv)]);
-    const selectedProv =
-      g.ddns_provider_id && dnsProviders.some((p) => p.id === g.ddns_provider_id)
-        ? "id:" + g.ddns_provider_id
-        : legacyProv
-          ? "legacy:" + legacyProv
-          : g.ddns_uses_global_cf && globalCFConfigured
-            ? "global:cloudflare"
-            : opts[0]?.[0] || "";
+    const saved = g.ddns_provider_id ? "id:" + g.ddns_provider_id
+      : legacyProv ? "legacy:" + legacyProv : g.ddns_uses_global_cf ? "global:cloudflare" : "";
+    const wanted = current || saved || opts[0]?.[0];
+    select.replaceChildren(...opts.map(([value, label]) => new Option(label, value)));
+    if (!opts.some(([v]) => v === wanted)) {
+      select.prepend(new Option(opts.length ? "请重新选择 DNS 提供商" : "请先添加 DNS 提供商", ""));
+      select.value = "";
+    } else select.value = wanted;
+    select.disabled = dirty(line) || stale || !opts.length;
+  }
+  function buildPolicyHtml(g, isDirty, policyOpen) {
+    if (!g) return "";
+    const curStrategy = g.strategy || "failover";
+    const summaryBits = [strategies[curStrategy] || curStrategy];
+    if (g.ddns_enabled && g.ddns_domain) summaryBits.push("DDNS");
     const dis = isDirty || stale ? " disabled" : "";
     return (
       '<details id="branchPolicy" class="propPolicy"' +
@@ -4029,16 +4199,7 @@ main:has(#library:not([hidden])) > footer {
       '> 启用 DDNS</label><div id="propDDNSFields"' +
       (g.ddns_enabled ? "" : " hidden") +
       '><div class="propField"><div class="propFieldHead"><label for="propDDNSProvider">DNS 提供商</label><button type="button" class="link" id="propManageDNS">+ 管理 DNS</button></div><select id="propDDNSProvider"' +
-      (dis || (!opts.length ? " disabled" : "")) +
-      ">" +
-      (opts.length
-        ? opts
-            .map(
-              ([v, label]) =>
-                '<option value="' + esc(v) + '"' + (v === selectedProv ? " selected" : "") + ">" + esc(label) + "</option>",
-            )
-            .join("")
-        : '<option value="">请先添加 DNS 提供商</option>') +
+      dis + ">" +
       '</select></div><div class="propGrid2"><div class="propField"><label for="propDDNSDomain">入口域名</label><input id="propDDNSDomain" type="text" placeholder="hk.example.com" value="' +
       esc(g.ddns_domain || "") +
       '"' +
@@ -4062,16 +4223,7 @@ main:has(#library:not([hidden])) > footer {
   function props(policyOpen = false) {
     const b = B();
     if (!b) {
-      $("props").innerHTML =
-        '<div class="section"><div class="line"><b class="props-title">新建线路</b></div>' +
-        '<div class="propField"><label for="draftName">线路名称</label><input id="draftName" class="draftNameInput" maxlength="48" value="' +
-        esc(line.name) +
-        '" placeholder="华南专线"></div></div>' +
-        '<div class="section"><div class="guideSteps">' +
-        "<div><b>1. 选节点：</b>点落地与入口自动连线</div>" +
-        "<div><b>2. 单/多线：</b>单入口即单线，多入口自动主备</div>" +
-        "<div><b>3. 应用：</b>点右上角「检查变更」生效</div>" +
-        "</div></div>";
+      $("props").replaceChildren();
       return;
     }
     const g = groups.get(b.id),
@@ -4142,7 +4294,7 @@ main:has(#library:not([hidden])) > footer {
         const ms = lag(t),
           sp = speed(t);
         const tools = [];
-        if (canLive && b.entries.length > 1 && !t.removing) {
+        if (canLive && editable && b.entries.length > 1) {
           tools.push(
             '<button type="button" class="choiceTool isIcon" data-move="-1" data-idx="' +
               k +
@@ -4172,6 +4324,8 @@ main:has(#library:not([hidden])) > footer {
               '">确认清理</button>',
           );
         }
+        if (!b.id && k > 0)
+          tools.push('<button type="button" class="choiceTool" data-promote="' + k + '">设为主用</button>');
         if (!t && !line.standalone) {
           tools.push(
             '<button type="button" class="choiceTool" data-toggle-mode="' +
@@ -4200,21 +4354,26 @@ main:has(#library:not([hidden])) > footer {
           '">' +
           esc(name(e.uuid)) +
           "</b>" +
-          (main
-            ? '<span class="tag push">主用</span>'
-            : action
-              ? '<button class="push" data-switch="' + k + '">设为主用</button>'
-              : "") +
-          '</div><div class="choiceSub"><span class="status">' +
-          mode(e.mode) +
-          (!t ? " · 待添加" : stale ? "" : !t.enabled ? " · 已暂停" : !t.healthy ? " · " + esc(t.status) : "") +
-          '</span><span class="choiceMeta"><span class="choiceRate">' +
-          esc(fmt(sp)) +
-          ' Mbps</span><span class="lag' +
-          (ms >= 150 ? " highLag" : "") +
-          '">' +
-          (ms ?? "—") +
-          " ms</span></span></div>" +
+          (!b.id
+            ? '<span class="tag push">' + (k === 0 ? "主用" : "备用 " + k) + "</span>"
+            : main
+              ? '<span class="tag push">主用</span>'
+              : action
+                ? '<button class="push" data-switch="' + k + '">设为主用</button>'
+                : "") +
+          "</div>" +
+          (t
+            ? '<div class="choiceSub"><span class="status">' +
+              mode(e.mode) +
+              (stale ? "" : !t.enabled ? " · 已暂停" : !t.healthy ? " · " + esc(t.status) : "") +
+              '</span><span class="choiceMeta"><span class="choiceRate">' +
+              esc(fmt(sp)) +
+              ' Mbps</span><span class="lag' +
+              (ms >= 150 ? " highLag" : "") +
+              '">' +
+              (ms ?? "—") +
+              " ms</span></span></div>"
+            : "") +
           (tools.length ? '<div class="choiceTools">' + tools.join("") + "</div>" : "") +
           "</div>"
         );
@@ -4230,13 +4389,14 @@ main:has(#library:not([hidden])) > footer {
     if (g?.ddns_enabled && g.ddns_domain) chips.push(g.ddns_domain);
     const peerNode = nodes.get(b.peer_uuid);
     const unsavedMeta = !b.id && !line.standalone
-      ? '<div class="inlineMetaEdit"><select id="propProto" aria-label="协议">' +
+      ? '<details id="draftSettings" class="draftSettings"><summary>协议与端口</summary>' +
+        '<div class="inlineMetaEdit"><label>协议<select id="propProto">' +
         (peerNode?.protocols || [b.protocol])
           .map((p) => '<option value="' + esc(p) + '"' + (p === b.protocol ? " selected" : "") + ">" + esc(p) + "</option>")
           .join("") +
-        '</select><input id="propPort" type="number" min="1" max="65535" aria-label="入口端口" value="' +
+        '</select></label><label>入口端口<input id="propPort" type="number" min="1" max="65535" value="' +
         esc(b.port) +
-        '"></div>'
+        '"></label></div></details>'
       : "";
     const draftNameHtml = line.fresh
       ? '<div class="propField"><label for="draftName">线路名称</label><input id="draftName" class="draftNameInput" maxlength="48" value="' +
@@ -4264,14 +4424,15 @@ main:has(#library:not([hidden])) > footer {
       '</div><div class="section"><div class="line"><b>入口</b><small>' +
       b.entries.length +
       '</small></div><div class="branchDetail">' +
-      (entries || '<small class="propHint">点左侧入口即可连线，或拖动入口圆点到这里</small>') +
+      (entries || '<small class="propHint">勾选入口自动连线，首个主用，其余备用</small>') +
       "</div></div>" +
       (b.id && !line.standalone ? buildPolicyHtml(g, isDirty, policyOpen) : "") +
       standaloneAction;
     const actions = $("branchActions").content.cloneNode(true);
-    if (!editable) actions.querySelector("[data-edit]").remove();
+    if (!editable || !b.id) actions.querySelector("[data-edit]").remove();
     if (line.standalone || line.branches.length < 2) actions.querySelector("#remove").remove();
-    $("props").querySelector(".props-title").after(actions);
+    if (actions.querySelector("button")) $("props").querySelector(".props-title").after(actions);
+    if ($("branchPolicy")) restorePolicy(g);
     if (b.id) {
       plot("speed", r, "rate");
       plot("latency", r, "latency");
@@ -4284,7 +4445,7 @@ main:has(#library:not([hidden])) > footer {
       ? "状态已过期"
       : !b.id
         ? !b.entries.length
-          ? "点左侧入口连线后即可应用"
+          ? "勾选至少一个入口"
           : "待应用"
         : lag(r) >= 150
           ? "主用延迟偏高"
@@ -4333,7 +4494,7 @@ main:has(#library:not([hidden])) > footer {
     return document.elementFromPoint(e.clientX, e.clientY)?.closest(".node.to");
   }
   plane.onpointerdown = (e) => {
-    if (e.button !== 0 || drag || busy || e.target.closest(".stageGuide")) return;
+    if (e.button !== 0 || drag || busy) return;
     const n = e.target.closest(".node"),
       p = e.target.closest(".hit"),
       link = e.target.closest(".jack");
@@ -4470,6 +4631,7 @@ main:has(#library:not([hidden])) > footer {
   function conflict(b, ids) {
     return ids.some(
       (id) =>
+        nodes.get(id)?.reserved_ports?.includes(b.port) ||
         routes.some(
           (r) => r.entry_uuid === id && r.entry_port === b.port && (!b.id || r.group_id !== b.id),
         ) ||
@@ -4480,42 +4642,21 @@ main:has(#library:not([hidden])) > footer {
         ),
     );
   }
-  function editBranch(action, preselect) {
-    const fresh = action === "new",
-      update = action === "edit",
-      b = update ? B() : null;
-    const peers = sortedLandings();
-    const entries = sortedEntries();
-    if (entries.length < 2 || (!b?.id && !peers.length)) {
-      notify(readinessError() || "请先添加至少 2 台可用节点并启用 TCP 协议", true);
+  function editBranch(preselect) {
+    const b = B();
+    if (!b?.id) return;
+    const entries = sortedEntries().filter((n) => n.can_enter || b.entries.some((e) => e.uuid === n.uuid));
+    if (!entries.length) {
+      notify(readinessError() || "请先添加至少 2 台节点，其中 1 台可作入口并启用 TCP 协议", true);
       return;
     }
     const order = entries.map((n) => n.uuid);
-    const byId = (id) => b?.entries.find((e) => e.uuid === id);
-    const original = b && line.base.find((v) => v.key === b.key);
+    const byId = (id) => b.entries.find((e) => e.uuid === id);
+    const original = line.base.find((v) => v.key === b.key);
     const saved = (id) => original?.entries.find((e) => e.uuid === id);
-    const pending = b?.entries.filter((e) => !saved(e.uuid)) || [];
-    const checked = (id) =>
-      b
-        ? !!byId(id) || preselect === id
-        : !fresh && (selected !== null ? selected === id : B().entries.some((e) => e.uuid === id));
-    let free = 18443;
-    const used = new Set([
-      ...routes.map((r) => r.entry_port),
-      ...lines.flatMap((l) => l.branches.map((v) => v.port)),
-    ]);
-    while (used.has(free) && free < 65535) free++;
+    const pending = b.entries.filter((e) => !saved(e.uuid));
+    const checked = (id) => !!byId(id) || preselect === id;
     const fields =
-      (fresh
-        ? '<label>线路名称<input class="find" id="title" required maxlength="48" placeholder="华南专线"></label>'
-        : "") +
-      (b?.id
-        ? ""
-        : '<label>落地节点<select id="dest">' +
-          peers.map((p, i) => '<option value="' + i + '">' + esc(name(p.uuid)) + "</option>").join("") +
-          '</select></label><label>协议<select id="proto" required></select></label><label>端口<input class="find" required type="number" id="port" min="1" max="65535" value="' +
-          (b?.port ?? free) +
-          '"></label>') +
       '<small>入口节点</small><div class="opts">' +
       order
         .map(
@@ -4537,59 +4678,46 @@ main:has(#library:not([hidden])) > footer {
             "</small></label>",
         )
         .join("") +
-      '</div><label>未应用连接的传输方式<select id="mode"><option value="wireguard">WireGuard</option><option value="public">公网 TCP</option></select></label><small>WireGuard 需绑定两端 Agent，公网 TCP 需绑定入口 Agent。</small>';
+      '</div><label>未应用连接的传输方式<select id="mode"><option value="choose" hidden disabled>落地未绑定，请选择公网 TCP</option><option value="wireguard">WireGuard</option><option value="public">公网 TCP</option></select></label><small>WireGuard 需绑定两端 Agent，公网 TCP 需绑定入口 Agent。</small>';
     popup(
-      fresh ? "新建线路" : update ? name(b.peer_uuid) : "添加落地",
+      name(b.peer_uuid),
       fields,
-      fresh ? "创建草稿" : "更新草稿",
+      "更新草稿",
       () => {
         const ids = [...$("fields").querySelectorAll("input:checked")].map((el) => order[+el.value]);
         if (!ids.length) throw Error("至少选择一个入口");
-        const v = b ? clone(b) : { key: crypto.randomUUID(), id: "", version: "", entries: [] };
-        if (!v.id) {
-          v.peer_uuid = peers[+$("dest").value].uuid;
-          v.protocol = $("proto").value;
-          v.port = +$("port").value;
-        }
+        const v = clone(b);
         if (ids.includes(v.peer_uuid)) throw Error("入口与落地不能为同一节点");
         if (conflict(v, ids)) throw Error("入口端口已被占用");
         // Preserve priorities on existing sockets, including remove-then-reselect.
         const previous = [...(original?.entries || []), ...pending];
         const sorted = previous.map((e) => e.uuid).filter((id) => ids.includes(id));
         const chosen = $("mode").value;
+        if (chosen === "choose" && ids.some((id) => !saved(id))) throw Error("落地未绑定，请手动选择公网 TCP");
         v.entries = sorted.concat(ids.filter((id) => !sorted.includes(id))).map((id) =>
           saved(id) || { uuid: id, mode: chosen || byId(id)?.mode || "wireguard" }
         );
-        if (fresh) {
-          const title = $("title").value.trim();
-          if (!title || lines.some((l) => l.name === title)) throw Error("请输入不重复的名称");
-          line = {
-            id: "draft:" + crypto.randomUUID(),
-            name: title,
-            branches: [v],
-            base: [],
-            pos: {},
-            fresh: true,
-          };
-          persist();
-          openLine(line.id);
-          return;
-        }
-        edit(() => {
-          if (update) line.branches[focus] = v;
-          else {
-            focus = line.branches.push(v) - 1;
-          }
-        });
+        validateConnections(v);
+        edit(() => { line.branches[focus] = v; });
       },
     );
     const syncPeerGuard = (peerUuid) => {
+      const peer = nodes.get(peerUuid);
+      const wg = $("mode").querySelector('[value="wireguard"]');
+      wg.disabled = peer?.binding_status !== "bound";
+      $("mode").querySelector('[value="public"]').disabled = !peer?.can_public;
+      const hint = $("mode").querySelector('[value="choose"]');
+      hint.hidden = !wg.disabled;
+      if (wg.disabled && $("mode").value !== "public") $("mode").value = "choose";
+      if (!wg.disabled && ($("mode").value === "choose" || (!peer.can_public && $("mode").value === "public")))
+        $("mode").value = "wireguard";
       $("fields").querySelectorAll(".opt").forEach((row) => {
         const isSame = row.dataset.entryUuid === peerUuid;
         const cb = row.querySelector('input[type="checkbox"]');
-        if (isSame) cb.checked = false;
-        cb.disabled = isSame;
-        row.style.opacity = isSame ? "0.45" : "";
+        const unavailable = isSame || (!saved(row.dataset.entryUuid) && !canConnect(nodes.get(row.dataset.entryUuid), peer));
+        if (unavailable) cb.checked = false;
+        cb.disabled = unavailable;
+        row.style.opacity = unavailable ? "0.45" : "";
       });
     };
     const modes = new Set(pending.map((e) => e.mode));
@@ -4597,25 +4725,7 @@ main:has(#library:not([hidden])) > footer {
       $("mode").prepend(new Option("保留各自方式，新增使用 WireGuard", ""));
       $("mode").value = "";
     } else if (pending.length) $("mode").value = pending[0].mode;
-    if (!b?.id) {
-      const idx = peers.findIndex((n) => n.uuid === (b?.peer_uuid || preselect));
-      if (idx >= 0) $("dest").value = idx;
-      $("dest").onchange = () => {
-        const p = peers[+$("dest").value];
-        $("proto").replaceChildren(...(p?.protocols || []).map((proto) => new Option(proto, proto)));
-        syncPeerGuard(p?.uuid || "");
-      };
-      $("dest").onchange();
-      if (b) {
-        if (idx < 0) {
-          $("dest").required = true;
-          $("dest").selectedIndex = -1;
-          $("proto").replaceChildren();
-        } else $("proto").value = b.protocol;
-      }
-    } else {
-      syncPeerGuard(b.peer_uuid);
-    }
+    syncPeerGuard(b.peer_uuid);
   }
   function nextFreePort(ids = [], ignoreKey = "") {
     let port = 18443;
@@ -4641,6 +4751,7 @@ main:has(#library:not([hidden])) > footer {
       return;
     }
     const id = "draft:" + crypto.randomUUID();
+    resetPicker();
     line = {
       id,
       name: nextLineName("新建线路"),
@@ -4657,43 +4768,78 @@ main:has(#library:not([hidden])) > footer {
     scale = 1;
     $("library").hidden = true;
     $("studio").hidden = false;
-    $("search").value = "";
-    $("items").scrollTop = 0;
     collect();
     $("routes").value = id;
     notify();
     draw();
   }
-  function addDestinationDirect(peerUuid) {
+  function validateConnections(b) {
+    const peer = nodes.get(b.peer_uuid);
+    const original = line.base.find((v) => v.key === b.key);
+    for (const e of b.entries) {
+      if (original?.entries.some((v) => v.uuid === e.uuid && v.mode === e.mode)) continue;
+      if (conflict(b, [e.uuid])) throw Error(name(e.uuid) + " 的入口端口已被占用，请更换端口");
+      if (!peer?.protocols?.includes(b.protocol)) throw Error("落地协议不可用，请重新选择");
+      if (e.mode === "wireguard" && peer.binding_status !== "bound")
+        throw Error("落地未绑定 Agent，请手动选择公网 TCP 或先完成绑定");
+      if (!canConnect(nodes.get(e.uuid), peer, e.mode))
+        throw Error(name(e.uuid) + " 无法使用" + mode(e.mode) + "连接该落地，请检查绑定与地址");
+    }
+  }
+  function addDestinationDirect(peerUuid, transport = "wireguard") {
     if (!line || line.standalone) return;
     const peer = nodes.get(peerUuid);
     if (!peer || !peer.protocols?.length) {
       notify("该节点暂无已启用的 TCP 协议", true);
       return;
     }
-    const initialIds = (line.staged?.length
-      ? line.staged.slice()
-      : selected !== null
-        ? [selected]
-        : []
-    ).filter((id) => id !== peer.uuid);
-    const port = nextFreePort(initialIds);
+    if (transport === "wireguard" && peer.binding_status !== "bound") {
+      popup("使用公网 TCP？", "<p>" + esc(name(peerUuid)) + " 未绑定 Agent，入口将通过公网连接落地。</p>",
+        "使用公网 TCP", () => addDestinationDirect(peerUuid, "public"));
+      return;
+    }
+    const b = B(), replacing = picking === "replace";
+    if (replacing && (!b || b.id)) return;
+    const candidates = sortedEntries().filter((entry) => canConnect(entry, peer, transport));
+    if (!candidates.length) {
+      notify("暂无可用入口，请重新选择落地", true);
+      return;
+    }
+    // A new branch creates enabled listeners. Never copy a paused or
+    // retiring member into it, even when it is the only compatible entry.
+    const reusable = candidates.filter((entry) => {
+      const member = b && route(b, entry.uuid);
+      return !member || (member.enabled && !member.removing);
+    });
+    const eligible = new Set(reusable.map((entry) => entry.uuid));
+    // Reuse the order, never a prior destination's public transport consent.
+    const source = !b ? line.staged || []
+      : !replacing && selected !== null ? [selected] : b.entries.map((e) => e.uuid);
+    const ids = source.filter((id) => eligible.has(id));
+    const skipped = source.filter((id) => !eligible.has(id));
+    if (!ids.length && candidates.length === 1 && reusable.length) ids.push(reusable[0].uuid);
+    const previous = replacing ? b : null;
     const v = {
-      key: crypto.randomUUID(),
+      key: previous?.key || crypto.randomUUID(),
       id: "",
       version: "",
       peer_uuid: peer.uuid,
-      protocol: peer.protocols[0],
-      port,
-      entries: initialIds.map((uuid) => ({ uuid, mode: "wireguard" })),
+      protocol: peer.protocols.includes(previous?.protocol) ? previous.protocol : peer.protocols[0],
+      port: previous && !conflict(previous, ids) ? previous.port : nextFreePort(ids, previous?.key),
+      defaultMode: transport,
+      entries: ids.map((uuid) => ({ uuid, mode: transport })),
     };
+    resetPicker();
     edit(() => {
       line.staged = [];
-      focus = line.branches.push(v) - 1;
-      if (line.fresh && line.autoNamed && line.branches.length === 1) {
-        line.name = nextLineName(name(peer.uuid) + " 专线");
+      if (replacing) line.branches[focus] = v;
+      else focus = line.branches.push(v) - 1;
+      if (line.fresh && line.autoNamed && focus === 0) {
+        line.name = nextLineName(Array.from(name(peer.uuid)).slice(0, 40).join("") + " 专线");
       }
     });
+    if (skipped.length) notify("未自动连接的入口 · " + skipped.map(name).join("、"));
+    $("pool").scrollIntoView({ block: "nearest" });
   }
   function connectEntryDirect(entryUuid, branchIdx = focus) {
     if (!line || line.standalone) return;
@@ -4720,6 +4866,26 @@ main:has(#library:not([hidden])) > footer {
       notify("该分支有入口正在清理，请稍后重试", true);
       return;
     }
+    // Reconnecting before applying cancels a removal. Restore the saved
+    // mode and priority ahead of additions, without changing live settings.
+    const saved = line.base.find((v) => v.key === b.key)?.entries || [];
+    if (saved.some((e) => e.uuid === entryUuid)) {
+      const kept = new Set([entryUuid, ...b.entries.map((e) => e.uuid)]);
+      const original = new Set(saved.map((e) => e.uuid));
+      edit(() => {
+        b.entries = clone(saved.filter((e) => kept.has(e.uuid)))
+          .concat(b.entries.filter((e) => !original.has(e.uuid)));
+        focus = branchIdx;
+      });
+      return;
+    }
+    const transport = b.defaultMode || "wireguard";
+    const peer = nodes.get(b.peer_uuid);
+    if (!canConnect(nodes.get(entryUuid), peer, transport)) {
+      if (b.id && canConnect(nodes.get(entryUuid), peer, "public")) editBranch(entryUuid);
+      else notify("该入口无法使用" + mode(transport) + "连接落地，请检查绑定与地址", true);
+      return;
+    }
     let nextPort = b.port;
     if (conflict(b, [entryUuid])) {
       if (!b.id) {
@@ -4731,34 +4897,20 @@ main:has(#library:not([hidden])) > footer {
     }
     edit(() => {
       b.port = nextPort;
-      b.entries.push({ uuid: entryUuid, mode: "wireguard" });
+      b.entries.push({ uuid: entryUuid, mode: transport });
       focus = branchIdx;
     });
   }
   async function moveBranchEntry(idx, delta) {
     const b = B();
     if (!b || dirty(line) || stale || line.standalone) return;
-    const ms = b.entries.map((e) => route(b, e.uuid)).filter(Boolean);
+    const ms = b.entries.map((e) => route(b, e.uuid));
     const targetIdx = idx + delta;
-    if (targetIdx < 0 || targetIdx >= ms.length) return;
-    const a = ms[idx],
-      c = ms[targetIdx];
-    if (!a || !c || a.removing || c.removing) return;
-    const updates = [];
-    if (Number(a.priority) !== Number(c.priority)) {
-      updates.push({ id: a.id, priority: Number(c.priority) });
-      updates.push({ id: c.id, priority: Number(a.priority) });
-    } else {
-      const reordered = ms.slice();
-      [reordered[idx], reordered[targetIdx]] = [reordered[targetIdx], reordered[idx]];
-      reordered.forEach((m, i) => {
-        if (!m.removing && Number(m.priority) !== (i + 1) * 10)
-          updates.push({ id: m.id, priority: (i + 1) * 10 });
-      });
-    }
+    if (busy || !ms[idx] || !ms[targetIdx] || ms.some((m) => !m || m.removing)) return;
+    [ms[idx], ms[targetIdx]] = [ms[targetIdx], ms[idx]];
     busy = true;
     try {
-      for (const u of updates) await post("/api/forwards/update", u);
+      await post("/api/forwards/reorder", { group_id: b.id, version: b.version, ids: ms.map((m) => m.id) });
       await refresh();
       if (!stale) notify("已调整入口优先级顺序");
     } catch (err) {
@@ -4847,6 +4999,7 @@ main:has(#library:not([hidden])) > footer {
         ddns_domain: $("propDDNSDomain")?.value.trim() || "",
         ddns_ttl: Number($("propDDNSTTL")?.value) || 60,
       });
+      policyDrafts.delete(g.id);
       await refresh();
       if (!stale) notify("策略与 DDNS 已保存");
     } catch (err) {
@@ -4892,6 +5045,7 @@ main:has(#library:not([hidden])) > footer {
     }
   }
   function review() {
+    if (busy || stale) return;
     if (staleDraft(line)) {
       notify("服务器配置已变更，请丢弃旧草稿后重新编辑。", true);
       return;
@@ -4902,8 +5056,8 @@ main:has(#library:not([hidden])) > footer {
       return;
     }
     if (line.fresh) {
-      const title = (line.name || "").trim();
-      if (!title || lines.some((l) => l.id !== line.id && l.name === title)) {
+      const title = (line.name || "").trim() || nextLineName("新建线路");
+      if (lines.some((l) => l.id !== line.id && l.name === title)) {
         notify("请输入不重复的线路名称", true);
         return;
       }
@@ -4911,6 +5065,12 @@ main:has(#library:not([hidden])) > footer {
     }
     const list = changes(line);
     if (!list.length) return;
+    try {
+      for (const b of list) if (!b.delete) validateConnections(b);
+    } catch (err) {
+      notify(err.message, true);
+      return;
+    }
     let interrupts = false;
     const html = list
       .map((b) => {
@@ -4918,7 +5078,10 @@ main:has(#library:not([hidden])) > footer {
         const plus = b.entries.filter((e) => !old.some((o) => o.uuid === e.uuid));
         const minus = old.filter((e) => b.delete || !b.entries.some((n) => n.uuid === e.uuid));
         if (minus.length) interrupts = true;
-        const detail = (arr) => arr.map((e) => esc(name(e.uuid)) + "（" + mode(e.mode) + "）").join("、");
+        const detail = (arr) => arr.map((e, i) => {
+          const priority = !b.id && arr.length > 1 ? (i ? "备用 " + i : "主用") + " · " : "";
+          return priority + esc(name(e.uuid)) + "（" + mode(e.mode) + "）";
+        }).join("、");
         return (
           '<div class="change"><b>' +
           esc(name(b.peer_uuid)) +
@@ -5011,11 +5174,14 @@ main:has(#library:not([hidden])) > footer {
   $("redo").onclick = () => restore(false);
   $("reload").onclick = () => refresh();
   $("save").onclick = review;
+  $("reviewDraft").onclick = () => $("save").click();
   $("create").onclick = createCanvas;
   $("cleanup").onclick = () => {
     advanced.dispatchEvent(new CustomEvent("open-tab", { detail: "ops" }));
   };
-  $("add").onclick = () => editBranch("add");
+  $("add").onclick = () => showPicker("add");
+  $("replacePeer").onclick = () => showPicker("replace");
+  $("cancelPick").onclick = () => showPicker("");
   $("discard").onclick = () =>
     popup("丢弃草稿？", "<p>未应用的本地修改将被清除。</p>", "丢弃", () => {
       const id = line.id;
@@ -5108,13 +5274,9 @@ main:has(#library:not([hidden])) > footer {
     }
     if (d.new !== undefined) createCanvas();
     if (!line) return;
-    if (d.quickPeer !== undefined) {
-      addDestinationDirect(d.quickPeer);
-      return;
-    }
     if (d.key && ev.detail === 0) pick(d.key);
     if (d.focus !== undefined) pick("d" + d.focus);
-    if (d.edit !== undefined) editBranch("edit");
+    if (d.edit !== undefined) editBranch();
     if (d.switch !== undefined) switchNow(+d.switch);
     if (d.move !== undefined) {
       moveBranchEntry(+d.idx, +d.move);
@@ -5128,12 +5290,20 @@ main:has(#library:not([hidden])) > footer {
       confirmRouteCleanup(d.confirmCleanup);
       return;
     }
+    if (d.promote !== undefined && B() && !B().id) {
+      const entries = B().entries;
+      edit(() => entries.unshift(...entries.splice(+d.promote, 1)));
+      return;
+    }
     if (d.toggleMode !== undefined) {
       const idx = +d.toggleMode;
-      edit(() => {
-        const entry = B().entries[idx];
-        if (entry) entry.mode = entry.mode === "wireguard" ? "public" : "wireguard";
-      });
+      const entry = B().entries[idx];
+      const next = entry.mode === "wireguard" ? "public" : "wireguard";
+      if (!canConnect(nodes.get(entry.uuid), nodes.get(B().peer_uuid), next)) {
+        notify(next === "public" ? "公网 TCP 需要独立落地公网 IPv4" : "WireGuard 需要两端绑定 Agent", true);
+        return;
+      }
+      edit(() => { entry.mode = next; });
       return;
     }
     if (d.disconnect !== undefined) {
@@ -5181,44 +5351,21 @@ main:has(#library:not([hidden])) > footer {
       return;
     }
     if (d.pool !== undefined) {
-      const n = [...nodes.values()][+d.pool],
-        entry = n.role === 1,
-        bCur = B(),
-        hasRole2Landing = [...nodes.values()].some((x) => x.role === 2 && x.protocols?.length);
-      if (
-        bCur &&
-        selected === null &&
-        (!bCur.id || !bCur.entries.length) &&
-        bCur.peer_uuid !== n.uuid &&
-        !bCur.entries.some((e) => e.uuid === n.uuid) &&
-        (entry || !n.protocols?.length)
-      ) {
-        connectEntryDirect(n.uuid);
+      const n = [...nodes.values()][+d.pool];
+      const b = B();
+      if (d.peer !== undefined) return addDestinationDirect(d.peer);
+      if (!b.id) {
+        const index = b.entries.findIndex((e) => e.uuid === n.uuid);
+        if (index < 0) connectEntryDirect(n.uuid);
+        else edit(() => b.entries.splice(index, 1));
         return;
       }
       const entryIdx = members(line).indexOf(n.uuid);
-      const branchIdx = line.branches.findIndex((b) => b.peer_uuid === n.uuid);
-      if (entry ? entryIdx >= 0 : branchIdx >= 0) {
-        x = y = 0;
-        scale = 1;
-        pick((entry ? "e" : "d") + (entry ? entryIdx : branchIdx));
-      } else if (branchIdx >= 0) {
-        x = y = 0;
-        scale = 1;
-        pick("d" + branchIdx);
-      } else if (entryIdx >= 0) {
-        x = y = 0;
-        scale = 1;
-        pick("e" + entryIdx);
-      } else if (!line.branches.length && entry && line.staged?.length > 0 && !line.staged.includes(n.uuid) && !hasRole2Landing && n.protocols?.length) {
-        addDestinationDirect(n.uuid);
-      } else if (entry) {
-        connectEntryDirect(n.uuid);
-      } else if (n.protocols?.length) {
-        addDestinationDirect(n.uuid);
-      } else {
-        connectEntryDirect(n.uuid);
-      }
+      const branchIdx = line.branches.findIndex((v) => v.peer_uuid === n.uuid);
+      if (branchIdx < 0 && entryIdx < 0) return connectEntryDirect(n.uuid);
+      x = y = 0;
+      scale = 1;
+      pick(branchIdx >= 0 ? "d" + branchIdx : "e" + entryIdx);
     }
     if (btn.id === "remove")
       popup(
@@ -5232,8 +5379,11 @@ main:has(#library:not([hidden])) > footer {
           }),
       );
   });
+  $("props").addEventListener("input", rememberPolicy);
+  $("props").addEventListener("change", rememberPolicy);
   $("props").addEventListener("input", (ev) => {
     const t = ev.target;
+    if (t.id === "propPort") notify();
     if (t.id === "draftName" && line?.fresh) {
       line.name = t.value;
       line.autoNamed = false;
@@ -5268,9 +5418,19 @@ main:has(#library:not([hidden])) > footer {
         t.value = String(B().port);
         return;
       }
-      edit(() => {
-        B().port = port;
-      });
+      // Blur runs between pointerdown and click. Update only the port label
+      // so the pending click still reaches its original button.
+      if (B().port === port) return;
+      rememberEdit();
+      B().port = port;
+      persist();
+      $("undo").disabled = false;
+      $("redo").disabled = true;
+      const label = $("nodes").querySelector('[data-key="d' + focus + '"] .metaPort');
+      if (label) {
+        label.textContent = ":" + port;
+        label.parentElement.title = "端口 :" + port;
+      }
     }
   });
   const advanced = $("portForwardModal");
@@ -5279,6 +5439,10 @@ main:has(#library:not([hidden])) > footer {
       if (!advanced.classList.contains("active")) refresh();
     }).observe(advanced, { attributes: true, attributeFilter: ["class"] });
   document.addEventListener("keydown", (e) => {
+    if (line && picking && !advanced?.classList.contains("active") && !$("dialog").open && e.key === "Escape") {
+      showPicker("");
+      return;
+    }
     if (
       !line ||
       busy ||
@@ -5292,11 +5456,18 @@ main:has(#library:not([hidden])) > footer {
       restore(!e.shiftKey);
     }
   });
+  // Opening the mobile keyboard changes height. Keep the active input and
+  // its caret mounted unless the canvas actually crosses a layout breakpoint.
+  const layoutSize = () => window.innerWidth <= 690 ? "small" : window.innerWidth <= 1000 ? "medium" : "large";
+  let layout = layoutSize();
   window.addEventListener("resize", () => {
-    if (line) {
+    const previous = layout;
+    layout = layoutSize();
+    if (!line) return;
+    if (drag || layout !== previous) {
       endDrag();
       draw();
-    }
+    } else wire();
   });
   if (typeof ResizeObserver === "function") {
     new ResizeObserver(() => {

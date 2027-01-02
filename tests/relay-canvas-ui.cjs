@@ -17,6 +17,9 @@ const nodes = [
   uuid: "u" + i,
   name,
   role: i < 2 ? 1 : 2,
+  ipv4: "198.51.100." + (i + 1),
+  can_enter: true,
+  can_public: true,
   protocols: ["reality", "grpc"],
   binding_status: "bound",
 }));
@@ -68,6 +71,7 @@ function group(i, inputs) {
     groups[0].ddns_enabled = true;
     groups[0].ddns_domain = "entry.example.org";
     groups[0].ddns_provider = "cloudflare";
+    const providers = [{ id: "dns-1", name: "主力 CF", provider: "cloudflare", secret_configured: true, in_use_count: 1 }];
     page.on("pageerror", (err) => errors.push(err.message));
     let reject = true,
       offline = false;
@@ -83,7 +87,7 @@ function group(i, inputs) {
                 nodes,
                 groups,
                 routes: groups.flatMap((g) => g.members),
-                dns_providers: [{ id: "dns-1", name: "主力 CF", provider: "cloudflare", secret_configured: true, in_use_count: 1 }],
+                dns_providers: providers,
                 global_cf_configured: false,
               },
             });
@@ -100,6 +104,12 @@ function group(i, inputs) {
           const g = groups.find((g) => g.id === body.id);
           Object.assign(g, body);
           return route.fulfill({ json: { updated: true, group: g } });
+        }
+        if (url.pathname === "/api/forwards/reorder") {
+          const g = groups.find((g) => g.id === body.group_id);
+          g.members.forEach((m) => (m.priority = (body.ids.indexOf(m.id) + 1) * 10));
+          g.members.sort((a, b) => a.priority - b.priority);
+          return route.fulfill({ json: { updated: true } });
         }
         if (url.pathname === "/api/forwards/update") {
           for (const g of groups) {
@@ -264,6 +274,28 @@ function group(i, inputs) {
     await checkToolbar("落地操作", ["编辑入口", "移除分支"]);
     const currentNode = '.poolNode[aria-current="true"] span';
     assert.equal(await text(currentNode), "香港 01");
+    // Restoring a saved entry in the pool must cancel its draft removal,
+    // including the original public transport and position in the group.
+    const savedEntry = groups[0].members[1];
+    Object.assign(savedEntry, { priority: 5, mode: "public" });
+    await refresh();
+    await click('[data-disconnect="0"]');
+    await click('[data-pool="1"]');
+    assert.equal(await page.isDisabled("#save"), true, "restoring an entry left a phantom change");
+    assert.match(await page.locator("#props .choice").first().innerText(), /广州联通.*公网 TCP/s);
+    // Adding another branch cannot implicitly restart a paused or retiring member.
+    for (const state of [{ enabled: false }, { enabled: true, removing: true }]) {
+      Object.assign(savedEntry, state);
+      await refresh();
+      await click("#add");
+      await click('[data-peer="u4"]');
+      assert.equal(await page.getAttribute('[data-pool="1"]', "aria-pressed"), "false");
+      assert.equal(await page.getAttribute('[data-pool="0"]', "aria-pressed"), "true");
+      await click("#undo");
+    }
+    Object.assign(savedEntry, { priority: 11, mode: "wireguard", removing: false });
+    await refresh();
+    assert.equal(writes.length, 0);
     await clickDuringRefresh('[data-pool="0"]');
     assert.equal(await text(currentNode), "深圳电信");
     groups[0].canvas_version = "v1a";
@@ -312,14 +344,36 @@ function group(i, inputs) {
     await page.selectOption("#propStrategy", "lowest_latency");
     await refresh();
     assert.equal(await page.inputValue("#propStrategy"), "lowest_latency", "open policy panel must survive polling");
+    await page.fill("#propDDNSDomain", "draft.example.org");
+    await resize(375);
+    await resize(1280);
+    assert.equal(await page.inputValue("#propDDNSDomain"), "draft.example.org");
+    assert.equal(await page.inputValue("#propStrategy"), "lowest_latency");
+    await page.route("**/api/dns-providers", (route) => {
+      providers.push({ id: "dns-2", name: "备用 CF", provider: "cloudflare", secret_configured: true });
+      return route.fulfill({ json: { saved: true } });
+    });
+    await click("#propManageDNS");
+    await click("#pfNewBtn");
+    await page.fill("#pfDNSName", "备用 CF");
+    await page.fill("#pfDNSKeySecret", "fixture");
+    await click("#pfDNSSubmit");
+    await page.waitForSelector('#pfDNSList :text("备用 CF")');
+    await click("#pfClose");
+    await page.waitForSelector('#propDDNSProvider option[value="id:dns-2"]', { state: "attached" });
+    assert.equal(await page.inputValue("#propDDNSDomain"), "draft.example.org");
+    assert.equal(await page.inputValue("#propDDNSProvider"), "legacy:cloudflare");
+    await page.selectOption("#propDDNSProvider", "id:dns-2");
     await click("#propPolicySave");
     await page.waitForFunction(() => document.querySelector("#props .specChips")?.textContent.includes("最低延迟优先"));
+    assert.equal(writes.at(-1).body.ddns_provider_id, "dns-2");
     assert.equal(writes.pop().url, "/api/forward-groups/update");
     // Priority reorder ↑/↓ directly inside canvas inspector.
     await page.locator('#props .choice').nth(1).locator('button[data-move="-1"]').click();
     await page.waitForFunction(() => document.querySelector("#props .choice .name")?.textContent.includes("广州联通"));
-    assert.equal(writes.pop().url, "/api/forwards/update");
-    assert.equal(writes.pop().url, "/api/forwards/update");
+    assert.deepEqual(writes.splice(0), [{
+      url: "/api/forwards/reorder", body: { group_id: "g0", version: "v1", ids: ["g01", "g00"] },
+    }]);
     await page.locator('#props .choice').nth(1).locator('button[data-move="-1"]').click();
     await page.waitForFunction(() => document.querySelector("#props .choice .name")?.textContent.includes("深圳电信"));
     writes.splice(0);
@@ -414,22 +468,71 @@ function group(i, inputs) {
     await click("#discard");
     await click("#ok");
     await click("#back");
-    // Clicking + opens a blank visual canvas immediately without a blocking form popup.
+    // Only one destination picker, with no preliminary configuration form.
     await page.press("#create", "Enter");
-    await page.waitForSelector(".stageGuide");
+    await page.waitForSelector("#studio.start #pool");
     assert.equal(await page.isVisible("#dialog[open]"), false);
-    await click('[data-quick-peer="u2"]');
+    assert.equal(await page.isVisible("#add"), false);
+    assert.equal(await page.locator("[data-peer]").count(), nodes.length);
+    await responsive("choose");
+    await resize(320);
+    await click('[data-peer="u2"]');
+    assert.equal(await page.isVisible('#pool [data-pool="0"]'), true);
+    assert.equal(await page.isDisabled("#save"), true);
+    assert.equal(await page.locator('[data-pool="2"]').count(), 0);
+    await click('[data-pool="0"]');
+    await click('[data-pool="1"]');
+    assert.equal(await page.locator('[aria-pressed="true"][data-pool]').count(), 2);
+    assert.match(await text('[data-pool="1"]'), /备用/);
+    await click("#reviewDraft");
+    assert.match(await text("#fields"), /主用 · 深圳电信.*备用 1 · 广州联通/);
+    await click("#cancel");
+    await page.focus("#draftName");
+    await resize(320, 540);
+    assert.equal(await page.evaluate(() => document.activeElement.id), "draftName", "keyboard resize lost focus");
+    await resize(320);
+    await click('[data-promote="1"]');
+    assert.match(await text('[data-pool="1"]'), /主用/);
+    await click("#replacePeer");
+    assert.equal(await page.isDisabled("#save"), true);
+    await page.keyboard.press("Escape");
+    assert.equal(await text("#currentPeer"), "香港 01");
+    await click("#replacePeer");
+    await click('[data-peer="u3"]');
+    assert.equal(await text("#currentPeer"), "东京 01");
+    assert.equal(await page.locator("path.hit").count(), 2);
+    assert.match(await text('[data-pool="1"]'), /主用/);
+    await click("#undo");
+    assert.equal(await text("#currentPeer"), "香港 01");
+    assert.equal(await page.inputValue("#draftName"), "香港 01 专线");
+    await click("#undo");
+    assert.match(await text('[data-pool="0"]'), /主用/);
+    await resize(1280);
+    await click('[data-pool="0"]');
+    assert.match(await text('[data-pool="1"]'), /主用/);
+    await click('[data-pool="1"]');
     await click('[data-pool="1"]');
     assert.equal(await page.locator("path.hit").count(), 1);
     await page.fill("#draftName", "香港专线");
+    assert.equal(await page.isVisible("#propPort"), false);
+    await click("#draftSettings summary");
     await page.fill("#propPort", "18443");
     await page.locator("#propPort").dispatchEvent("change");
     assert.match(await text("#note"), /占用/);
     await page.fill("#propPort", "24443");
-    await page.locator("#propPort").dispatchEvent("change");
-    // Clicking an unadded landing in the left pool adds it directly onto the canvas.
-    await click('[data-pool="4"]');
-    await click('[data-pool="1"]');
+    await click('[data-toggle-mode="0"]');
+    assert.match(await text('[data-toggle-mode="0"]'), /公网 TCP/);
+    assert.equal(await page.inputValue("#propPort"), "24443");
+    await click("#add");
+    await click("#cancelPick");
+    assert.equal(await page.locator(".node.to").count(), 1);
+    await click("#add");
+    await click('[data-peer="u4"]');
+    assert.equal(await page.isVisible("#dialog[open]"), false);
+    assert.equal(await page.locator("path.hit").count(), 2);
+    assert.match(await text('[data-pool="1"]'), /主用/);
+    assert.match(await text('[data-toggle-mode="0"]'), /WireGuard/);
+    assert.equal(await page.inputValue("#draftName"), "香港专线");
     await responsive("draft");
     assert.equal(await page.isVisible("#warning.pending"), true);
     assert.equal(await page.isEnabled("#save"), true);
@@ -550,19 +653,83 @@ function group(i, inputs) {
     }
     await resize(1280);
 
+    // Only eligible pairs unlock creation. No silent fallback to public mode.
+    nodes.splice(0, nodes.length,
+      { uuid: "a", name: "甲", role: 2, protocols: ["ss"], binding_status: "unbound", can_enter: false, can_public: true, ipv4: "198.51.100.1" },
+      { uuid: "b", name: "乙", role: 2, protocols: [], binding_status: "unbound", can_enter: false, can_public: true, ipv4: "198.51.100.2" },
+    );
+    await page.reload();
+    await page.waitForSelector(".readyList");
+    assert.equal(await page.isDisabled("#create"), true);
+    nodes[1].binding_status = "bound";
+    nodes[1].can_enter = true;
+    nodes[0].ipv4 = nodes[1].ipv4;
+    await page.reload();
+    await page.waitForSelector(".readyList");
+    assert.equal(await page.isDisabled("#create"), true);
+    nodes[0].ipv4 = "198.51.100.1";
+    await page.reload();
+    await click("#create");
+    await click('[data-pool="0"]');
+    assert.match(await text("#fields"), /公网 TCP/);
+    await click("#cancel");
+    assert.equal(await page.locator(".node.to").count(), 0);
+    await click('[data-pool="0"]');
+    await click("#ok");
+    assert.equal(await page.locator("path.hit").count(), 1);
+    assert.match(await text("#props"), /公网 TCP/);
+    await click("#discard");
+    await click("#ok");
+    for (const role of [1, 2]) {
+      nodes.forEach((n) => Object.assign(n, { role, can_enter: true, binding_status: "bound" }));
+      nodes[1].protocols = role === 2 ? ["ss"] : [];
+      await page.reload();
+      await click("#create");
+      await click('[data-pool="0"]');
+      assert.equal(await text("#summary"), "1 入 · 1 落");
+      assert.equal(await page.getAttribute('[data-pool="1"]', "aria-pressed"), "true");
+      await click('[data-pool="1"]');
+      assert.equal(await page.isDisabled("#save"), true);
+      await click('[data-pool="1"]');
+      assert.equal(await page.locator("path.hit").count(), 1);
+      await click("#discard");
+      await click("#ok");
+    }
+
+    // A long, filtered list must clear the search when switching from destinations to entries.
+    for (let i = 2; i <= 9; i++)
+      nodes.push({ ...nodes[0], uuid: "extra" + i, name: "测试 " + i, reserved_ports: [18443, 18444] });
+    await page.reload();
+    await click("#create");
+    await page.fill("#search", "测试 9");
+    assert.equal(await page.locator("[data-peer]").count(), 1);
+    await click('[data-peer="extra9"]');
+    assert.equal(await page.inputValue("#search"), "");
+    await page.fill("#search", "测试 8");
+    await click('[data-pool="8"]');
+    assert.equal(await page.inputValue("#propPort"), "18445");
+    await click("#replacePeer");
+    assert.equal(await page.inputValue("#search"), "");
+    await click('[data-peer="extra7"]');
+    assert.equal(await page.inputValue("#propPort"), "18445");
+    assert.equal(await page.getAttribute('[data-pool="8"]', "aria-pressed"), "true");
+    await click("#discard");
+    await click("#ok");
+
     // Two direct-group (role: 1) nodes with non-VLESS TCP protocols can connect directly via ?node= deep-link.
     nodes.length = 0;
     nodes.push(
-      { uuid: "direct-a", name: "深圳入口", role: 1, protocols: [], binding_status: "bound" },
-      { uuid: "direct-b", name: "日本节点", role: 1, protocols: ["trojan", "ss", "vmess_ws"], binding_status: "bound" },
+      { uuid: "direct-a", name: "深圳入口", can_enter: true, role: 1, protocols: [], binding_status: "bound" },
+      { uuid: "direct-b", name: "日本节点", can_enter: true, role: 1, protocols: ["trojan", "ss", "vmess_ws"], binding_status: "bound" },
     );
     await page.goto("https://panel.test/relays?node=direct-a");
     await page.waitForSelector("#studio:not([hidden])");
     assert.equal(await page.locator('.node.from').count(), 1, "?node= must pre-stage the node on a new canvas");
-    assert.equal(await page.locator('[data-quick-peer="direct-b"]').count(), 1, "role:1 node with TCP protocols must appear in quick picks");
+    assert.equal(await page.locator('[data-peer="direct-b"]').count(), 1, "role:1 node with TCP protocols must appear in quick picks");
     // Clicking the second role:1 node in #pool wires direct-a -> direct-b automatically.
     await click('[data-pool="1"]');
     assert.equal(await page.locator("path.hit").count(), 1, "two role:1 nodes must wire in two clicks");
+    await click("#draftSettings summary");
     assert.equal(await page.inputValue("#propProto"), "trojan");
     await page.selectOption("#propProto", "ss");
     assert.equal(await page.inputValue("#propProto"), "ss");
@@ -572,11 +739,8 @@ function group(i, inputs) {
         animations: "disabled",
         fullPage: true,
       });
-    // Self-loop guard in branch editor disables the checkbox matching the chosen landing peer.
-    await click("[data-edit]");
-    assert.equal(await page.locator('.opt[data-entry-uuid="direct-b"] input').isDisabled(), true);
-    assert.equal(await page.locator('.opt[data-entry-uuid="direct-a"] input').isDisabled(), false);
-    await click("#cancel");
+    assert.equal(await page.locator('[data-pool="1"]').count(), 0, "landing cannot be its own entry");
+    assert.equal(await page.getAttribute('[data-pool="0"]', "aria-pressed"), "true");
 
     assert.deepEqual(errors, []);
     console.log(

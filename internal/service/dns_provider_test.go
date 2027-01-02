@@ -18,7 +18,7 @@ func setupDNSProviderTestDB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&database.NodePool{}, &database.SysConfig{}, &database.DNSProvider{}, &database.ForwardGroup{}, &database.PortForward{}); err != nil {
+	if err := db.AutoMigrate(&database.WGPair{}, &database.NodePool{}, &database.SysConfig{}, &database.DNSProvider{}, &database.ForwardGroup{}, &database.PortForward{}); err != nil {
 		t.Fatal(err)
 	}
 	oldDB := database.DB

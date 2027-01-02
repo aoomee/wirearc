@@ -20,7 +20,12 @@ func TestRelayCanvasBrowser(t *testing.T) {
 	if os.Getenv("WIREARC_TEST_RELAY_BROWSER") != "1" {
 		t.Skip("set WIREARC_TEST_RELAY_BROWSER=1 with Playwright installed")
 	}
-	_, landing := setupForwardAPINodes(t)
+	entry, landing := setupForwardAPINodes(t)
+	// The suggested port must skip an existing local listener.
+	entry.LinkPorts["reality"] = 18443
+	if err := database.DB.Save(&entry).Error; err != nil {
+		t.Fatal(err)
+	}
 	secret := strings.Repeat("fixture", 8)
 	if err := database.DB.Create(&database.SysConfig{Key: "jwt_secret", Value: secret}).Error; err != nil {
 		t.Fatal(err)

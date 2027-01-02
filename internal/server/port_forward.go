@@ -29,6 +29,9 @@ func apiForwards(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		type option struct {
+			ReservedPorts []int    `json:"reserved_ports,omitempty"`
+			CanEnter      bool     `json:"can_enter"`
+			CanPublic     bool     `json:"can_public"`
 			UUID          string   `json:"uuid"`
 			Name          string   `json:"name"`
 			Role          int      `json:"role"`
@@ -41,9 +44,15 @@ func apiForwards(w http.ResponseWriter, r *http.Request) {
 			wgPairError(w, 500, "读取节点失败")
 			return
 		}
+		reserved, err := service.ForwardReservedPorts(database.DB, nodes)
+		if err != nil {
+			wgPairError(w, 500, "读取入口端口失败")
+			return
+		}
 		var options []option
 		for _, n := range nodes {
 			o := option{
+				ReservedPorts: reserved[n.UUID],
 				UUID:          n.UUID,
 				Name:          n.Name,
 				Role:          n.RoutingType,
@@ -51,6 +60,7 @@ func apiForwards(w http.ResponseWriter, r *http.Request) {
 				Protocols:     service.ForwardableProtocols(n),
 				BindingStatus: service.AgentBindingStatusWithDB(database.DB, n.UUID, n.InstallID),
 			}
+			o.CanEnter, o.CanPublic = service.ForwardCapabilities(n, o.BindingStatus)
 			options = append(options, o)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -71,6 +81,16 @@ func apiForwards(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]bool{"saved": true})
+	case r.URL.Path == "/api/forwards/reorder":
+		var q service.ForwardOrder
+		if !wgPairDecodeRequest(w, r, &q) {
+			return
+		}
+		if err := service.ReorderForwardGroup(r.Context(), q); err != nil {
+			wgPairError(w, 409, err.Error())
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]bool{"updated": true})
 	case r.URL.Path == "/api/forwards/update":
 		var q service.ForwardMemberUpdate
 		if !wgPairDecodeRequest(w, r, &q) {

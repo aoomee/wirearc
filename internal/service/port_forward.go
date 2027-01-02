@@ -108,7 +108,7 @@ func forwardNodeRoleValid(n database.NodePool) bool {
 }
 
 func forwardEntryEligible(n database.NodePool) bool {
-	return forwardNodeRoleValid(n) && !n.IsBlocked && !nodeQuotaBlocked(n) && !n.TunnelEnabled && n.TunnelID == "" && wgIPv4(n.IPV4)
+	return forwardPeerEligible(n) && wgIPv4(n.IPV4)
 }
 
 func forwardPeerEligible(n database.NodePool) bool {
@@ -195,14 +195,43 @@ func forwardingLink(n database.NodePool, protocol string) (forwardLinkSpec, int,
 	return forwardLinkSpec{u: u}, port, nil
 }
 
+// Check ownership using the caller's transaction. Creation already holds the
+// node lock, so calling the locking subscription wrappers here would deadlock.
+func checkedForwardingLink(db *gorm.DB, n database.NodePool, protocol string) (forwardLinkSpec, int, error) {
+	spec, port, err := forwardingLink(n, protocol)
+	if err != nil {
+		return spec, port, err
+	}
+	ss, reality := protocol == "ss", protocol == "reality"
+	if u := spec.u; u != nil {
+		ss = ss || strings.EqualFold(u.Scheme, "ss")
+		reality = reality || (strings.EqualFold(u.Scheme, "vless") && strings.EqualFold(u.Query().Get("security"), "reality"))
+	}
+	if db == nil || (ss && landingSSBlockedWithDB(db, n.UUID)) || (reality && !realityAllowedWithDB(db, n.UUID)) {
+		return forwardLinkSpec{}, 0, errors.New("协议受 WireGuard 配对保护，无法用于中转")
+	}
+	return spec, port, nil
+}
+
+func publicForwardPeer(n database.NodePool) bool {
+	ip, err := netip.ParseAddr(n.IPV4)
+	return forwardPeerEligible(n) && err == nil && ip.Is4() && ip.IsGlobalUnicast() && !ip.IsPrivate()
+}
+
+// ForwardCapabilities mirrors the entry and public destination checks without
+// sending Agent identities to the browser.
+func ForwardCapabilities(n database.NodePool, binding string) (canEnter, canPublic bool) {
+	return binding == "bound" && forwardEntryEligible(n), publicForwardPeer(n)
+}
+
 // ForwardableProtocols returns sorted TCP-forwardable protocols enabled on a node.
 func ForwardableProtocols(n database.NodePool) []string {
-	if n.IsBlocked || n.TunnelEnabled || n.TunnelID != "" {
+	if !forwardPeerEligible(n) {
 		return []string{}
 	}
 	out := make([]string, 0, len(n.Links))
 	for proto := range n.Links {
-		if _, _, err := forwardingLink(n, proto); err == nil {
+		if _, _, err := checkedForwardingLink(database.DB, n, proto); err == nil {
 			out = append(out, proto)
 		}
 	}
@@ -210,27 +239,66 @@ func ForwardableProtocols(n database.NodePool) []string {
 	return out
 }
 
-func entryPortConflict(db *gorm.DB, entry database.NodePool, port int) error {
+func nodeProtocolPorts(entry database.NodePool) map[int]string {
+	ports := make(map[int]string)
 	for proto, raw := range entry.Links {
 		if strings.TrimSpace(raw) == "" || contains(entry.DisabledLinks, proto) {
 			continue
 		}
-		if lp := entry.LinkPorts[proto]; lp == port {
-			return fmt.Errorf("前置端口 %d 已被本机 %s 协议占用", port, strings.ToUpper(proto))
+		if port := entry.LinkPorts[proto]; port > 0 && port <= 65535 {
+			ports[port] = proto
 		}
 		if u, err := url.Parse(raw); err == nil {
-			if parsed, err := strconv.Atoi(u.Port()); err == nil && parsed == port {
-				return fmt.Errorf("前置端口 %d 已被本机 %s 协议占用", port, strings.ToUpper(proto))
+			if port, err := strconv.Atoi(u.Port()); err == nil && port > 0 && port <= 65535 {
+				ports[port] = proto
 			}
 		}
 	}
-	if db != nil && db.Migrator().HasTable(&database.WGPair{}) {
-		var wgCount int64
-		if err := db.Model(&database.WGPair{}).
-			Where("entry_uuid = ? AND entry_port = ? AND NOT (status = ? AND restore_direct = ?)", entry.UUID, port, "disabled", true).
-			Count(&wgCount).Error; err == nil && wgCount > 0 {
-			return fmt.Errorf("前置端口 %d 已被现有 WG 配对占用", port)
+	return ports
+}
+
+func reservedWGListeners(db *gorm.DB) *gorm.DB {
+	return db.Model(&database.WGPair{}).Where("NOT (status = ? AND restore_direct = ?)", "disabled", true)
+}
+
+// ForwardReservedPorts supplies the authenticated canvas with just port numbers.
+// The transaction still checks the chosen socket against current state.
+func ForwardReservedPorts(db *gorm.DB, nodes []database.NodePool) (map[string][]int, error) {
+	var pairs []database.WGPair
+	if err := reservedWGListeners(db).Select("entry_uuid", "entry_port").Find(&pairs).Error; err != nil {
+		return nil, err
+	}
+	wg := make(map[string]int, len(pairs)) // entry_uuid is unique
+	for _, pair := range pairs {
+		wg[pair.EntryUUID] = pair.EntryPort
+	}
+	out := make(map[string][]int, len(nodes))
+	for _, n := range nodes {
+		if !forwardEntryEligible(n) {
+			continue
 		}
+		ports := nodeProtocolPorts(n)
+		if port := wg[n.UUID]; port > 0 {
+			ports[port] = "wg"
+		}
+		for port := range ports {
+			out[n.UUID] = append(out[n.UUID], port)
+		}
+		sort.Ints(out[n.UUID])
+	}
+	return out, nil
+}
+
+func entryPortConflict(db *gorm.DB, entry database.NodePool, port int) error {
+	if proto, ok := nodeProtocolPorts(entry)[port]; ok {
+		return fmt.Errorf("前置端口 %d 已被本机 %s 协议占用", port, strings.ToUpper(proto))
+	}
+	var wgCount int64
+	if err := reservedWGListeners(db).Where("entry_uuid = ? AND entry_port = ?", entry.UUID, port).Count(&wgCount).Error; err != nil {
+		return errors.New("无法核对入口端口，请稍后重试")
+	}
+	if wgCount > 0 {
+		return fmt.Errorf("前置端口 %d 已被现有 WG 配对占用", port)
 	}
 	return nil
 }
@@ -243,12 +311,11 @@ func forwardNodes(db *gorm.DB, r database.PortForward) (t forwardTarget, err err
 		return t, errors.New("节点状态、流量限制或地址不满足条件")
 	}
 	if r.Mode == "public" {
-		ip, e := netip.ParseAddr(t.peer.IPV4)
-		if e != nil || !ip.Is4() || !ip.IsGlobalUnicast() || ip.IsPrivate() || t.entry.IPV4 == t.peer.IPV4 {
+		if !publicForwardPeer(t.peer) || t.entry.IPV4 == t.peer.IPV4 {
 			return t, errors.New("公网模式需要可达的独立落地公网 IPv4")
 		}
 	}
-	t.spec, t.port, err = forwardingLink(t.peer, r.Protocol)
+	t.spec, t.port, err = checkedForwardingLink(db, t.peer, r.Protocol)
 	if err != nil {
 		return t, err
 	}

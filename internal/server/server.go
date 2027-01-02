@@ -391,6 +391,7 @@ func Start(tmplFS embed.FS) {
 	mux.HandleFunc("/api/relay-canvas", withAuthAndSecure(apiRelayCanvas))
 	mux.HandleFunc("/api/forwards", withAuthAndSecure(apiForwards))
 	mux.HandleFunc("/api/forwards/update", withAuthAndSecure(apiForwards))
+	mux.HandleFunc("/api/forwards/reorder", withAuthAndSecure(apiForwards))
 	mux.HandleFunc("/api/forwards/remove", withAuthAndSecure(apiForwards))
 	mux.HandleFunc("/api/forwards/recover", withAuthAndSecure(apiForwards))
 	mux.HandleFunc("/api/forwards/recover/scan", withAuthAndSecure(apiForwards))

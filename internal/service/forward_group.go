@@ -106,10 +106,10 @@ func validateForwardGroupReq(tx *gorm.DB, req *ForwardGroupRequest) error {
 	if err := tx.First(&peer, "uuid = ?", strings.TrimSpace(req.PeerUUID)).Error; err != nil {
 		return errors.New("所选落地节点不存在")
 	}
-	if !forwardNodeRoleValid(peer) || peer.IsBlocked {
-		return errors.New("请选择未屏蔽的落地节点")
+	if !forwardPeerEligible(peer) {
+		return errors.New("请选择可用的落地节点")
 	}
-	if _, _, err := forwardingLink(peer, strings.TrimSpace(req.Protocol)); err != nil {
+	if _, _, err := checkedForwardingLink(tx, peer, strings.TrimSpace(req.Protocol)); err != nil {
 		return err
 	}
 
@@ -1122,7 +1122,7 @@ func ForwardGroupsWithRoutes(allForwards []ForwardView) ([]ForwardGroupView, err
 }
 
 func groupUnifiedDDNSLink(peer database.NodePool, g database.ForwardGroup) (string, error) {
-	spec, _, err := forwardingLink(peer, g.Protocol)
+	spec, _, err := checkedForwardingLink(database.DB, peer, g.Protocol)
 	if err != nil {
 		return "", err
 	}

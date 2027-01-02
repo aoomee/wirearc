@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,6 +42,10 @@ func canvasVersion(g database.ForwardGroup, members []ForwardView) string {
 	for _, m := range members {
 		rows = append(rows, m.PortForward)
 	}
+	return canvasRowsVersion(g, rows)
+}
+
+func canvasRowsVersion(g database.ForwardGroup, rows []database.PortForward) string {
 	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
 	data, _ := json.Marshal([]any{
 		g.ID, g.CanvasID, g.CanvasName, g.Name, g.PeerUUID, g.Protocol, g.EntryPort,
@@ -51,6 +56,62 @@ func canvasVersion(g database.ForwardGroup, members []ForwardView) string {
 }
 
 var errCanvasChanged = errors.New("配置已变化，请刷新并重新核对草稿")
+
+type ForwardOrder struct {
+	GroupID string   `json:"group_id"`
+	Version string   `json:"version"`
+	IDs     []string `json:"ids"`
+}
+
+// ReorderForwardGroup accepts only a complete permutation of the reviewed
+// membership and commits it as one change, including any tied priorities.
+func ReorderForwardGroup(ctx context.Context, q ForwardOrder) error {
+	if q.GroupID == "" || q.Version == "" || len(q.IDs) < 2 || len(q.IDs) > 999 {
+		return errCanvasChanged
+	}
+	unlock, err := lockForwardGroup(ctx, q.GroupID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return database.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var g database.ForwardGroup
+		if err := lockForwardGroupRow(tx, q.GroupID, &g); err != nil {
+			return errCanvasChanged
+		}
+		var rows []database.PortForward
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("group_id = ?", g.ID).Order("id").Find(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) != len(q.IDs) || q.Version != canvasRowsVersion(g, rows) {
+			return errCanvasChanged
+		}
+		pending := make(map[string]int, len(rows))
+		for _, r := range rows {
+			if r.Removing {
+				return errCanvasChanged
+			}
+			pending[r.ID] = r.Priority
+		}
+		step := 10
+		if len(rows) > 99 {
+			step = 1
+		}
+		for i, id := range q.IDs {
+			prev, ok := pending[id]
+			if !ok {
+				return errCanvasChanged
+			}
+			delete(pending, id)
+			if priority := (i + 1) * step; priority != prev {
+				if err := requireSingleWrite(tx.Model(&database.PortForward{}).Where("id = ? AND group_id = ? AND removing = ?", id, g.ID, false).Update("priority", priority)); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
 
 func ApplyCanvas(q CanvasRequest) (string, error) {
 	name := strings.TrimSpace(q.Name)
@@ -104,11 +165,7 @@ func ApplyCanvas(q CanvasRequest) (string, error) {
 				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("group_id = ?", g.ID).Find(&rows).Error; err != nil {
 					return err
 				}
-				views := make([]ForwardView, len(rows))
-				for i, r := range rows {
-					views[i].PortForward = r
-				}
-				if c.Version != canvasVersion(g, views) {
+				if c.Version != canvasRowsVersion(g, rows) {
 					return errCanvasChanged
 				}
 				if c.Delete {

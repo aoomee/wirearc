@@ -34,6 +34,7 @@ func openAuditSQLite(t *testing.T) *gorm.DB {
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(
+		&database.WGPair{},
 		&database.NodePool{},
 		&database.AgentIdentity{},
 		&database.SysConfig{},

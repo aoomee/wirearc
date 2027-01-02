@@ -33,7 +33,7 @@ func identityTestDB(t *testing.T) *TrafficHub {
 		t.Fatal(err)
 	}
 	sqlDB.SetMaxOpenConns(1)
-	if err = db.AutoMigrate(&database.NodePool{}, &database.AgentIdentity{}); err != nil {
+	if err = db.AutoMigrate(&database.NodePool{}, &database.AgentIdentity{}, &database.WGPair{}); err != nil {
 		t.Fatal(err)
 	}
 	old := database.DB

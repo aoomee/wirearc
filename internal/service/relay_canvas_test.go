@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 	"time"
 	"wirearc/internal/database"
@@ -112,5 +113,49 @@ func TestCanvasReportsOnlyFreshSamples(t *testing.T) {
 	forwardHealth.Store(rs[0].ID, obs)
 	if v := view(); v.ThroughputBPS != nil || v.SampledAt != 0 {
 		t.Fatal("stale sample exposed")
+	}
+}
+
+func TestForwardOrderAtomicAndVersioned(t *testing.T) {
+	g, rs, _ := failoverFixture(t)
+	db := database.DB
+	groups, err := ListForwardGroups()
+	if err != nil || len(groups) != 1 {
+		t.Fatal("group snapshot", err)
+	}
+	order := ForwardOrder{GroupID: g.ID, Version: groups[0].CanvasVersion, IDs: []string{rs[1].ID, rs[0].ID}}
+	check := func(first, second int) {
+		t.Helper()
+		for i, want := range []int{first, second} {
+			var row database.PortForward
+			if err := db.First(&row, "id = ?", rs[i].ID).Error; err != nil || row.Priority != want {
+				t.Fatalf("member %d priority %d want %d: %v", i, row.Priority, want, err)
+			}
+		}
+	}
+	for _, ids := range [][]string{{rs[1].ID}, {rs[1].ID, rs[1].ID}, {rs[1].ID, "foreign"}} {
+		bad := order
+		bad.IDs = ids
+		if err := ReorderForwardGroup(t.Context(), bad); err == nil {
+			t.Fatal("invalid order accepted", ids)
+		}
+		check(1, 2)
+	}
+	if err := db.Exec("CREATE TRIGGER reject_second BEFORE UPDATE OF priority ON port_forwards WHEN NEW.priority = 20 BEGIN SELECT RAISE(ABORT, 'second write'); END").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := ReorderForwardGroup(t.Context(), order); err == nil || !strings.Contains(err.Error(), "second write") {
+		t.Fatal("expected second write failure", err)
+	}
+	check(1, 2)
+	if err := db.Exec("DROP TRIGGER reject_second").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := ReorderForwardGroup(t.Context(), order); err != nil {
+		t.Fatal(err)
+	}
+	check(20, 10)
+	if err := ReorderForwardGroup(t.Context(), order); err == nil {
+		t.Fatal("stale order accepted")
 	}
 }

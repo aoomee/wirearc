@@ -1467,19 +1467,29 @@ func WGLandingSSSubscriptionBlocked(id string) bool {
 func (c *wgPairCoordinator) landingSSSubscriptionBlocked(id string) bool {
 	unlock := WGAcquireNodeLocks()
 	defer unlock()
-	if c.database() == nil || strings.TrimSpace(id) == "" {
+	return landingSSBlockedWithDB(c.database(), id)
+}
+
+func landingSSBlockedWithDB(db *gorm.DB, id string) bool {
+	if db == nil || strings.TrimSpace(id) == "" {
 		return false
 	}
+	return !wgDirectLinksAllowed(db.Where("peer_uuid = ?", id))
+}
+
+// Use only the release state, never the pair credentials. A lookup error
+// must withhold both ordinary and forwarded subscription links.
+func wgDirectLinksAllowed(query *gorm.DB) bool {
 	var pairs []database.WGPair
-	if err := c.database().Where("peer_uuid = ?", id).Find(&pairs).Error; err != nil {
-		return true
+	if err := query.Select("status", "topology_version", "restore_direct").Find(&pairs).Error; err != nil {
+		return false
 	}
 	for _, p := range pairs {
-		if !(p.Status == "disabled" && (p.TopologyVersion != 2 || p.RestoreDirect)) {
-			return true
+		if p.Status != "disabled" || (p.TopologyVersion == 2 && !p.RestoreDirect) {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 // WGNodePairSummary describes a node's active/pending WireGuard role for UI display.
@@ -1521,18 +1531,11 @@ func WGRealitySubscriptionAllowed(id string) bool {
 func (c *wgPairCoordinator) realitySubscriptionAllowed(id string) bool {
 	unlock := WGAcquireNodeLocks()
 	defer unlock()
-	if c.database() == nil {
-		return false
-	}
-	var p database.WGPair
-	err := c.database().First(&p, "entry_uuid = ?", id).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return true
-	}
-	if err != nil {
-		return false
-	}
-	return p.Status == "disabled" && (p.TopologyVersion != 2 || p.RestoreDirect)
+	return realityAllowedWithDB(c.database(), id)
+}
+
+func realityAllowedWithDB(db *gorm.DB, id string) bool {
+	return db != nil && wgDirectLinksAllowed(db.Where("entry_uuid = ?", id))
 }
 
 // TriggerWGPairQuotaBlock transitions any WG pair referencing nodeUUID (as entry
