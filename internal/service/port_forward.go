@@ -1379,7 +1379,9 @@ type forwardSubEntry struct {
 func readySubscriptionRoutes(rows []database.PortForward, vis SubscriptionVisibilityConfig) []database.PortForward {
 	ready := make([]database.PortForward, 0, len(rows))
 	for _, r := range rows {
-		if !vis.ShouldIncludeNodeInClashSub(r.EntryUUID) || !vis.ShouldIncludeNodeInClashSub(r.PeerUUID) {
+		// Visibility of a forwarded route follows its entry node (matching WGPair):
+		// hiding a landing node's raw direct IP must not break relay routes pointing to it.
+		if !vis.ShouldIncludeNodeInClashSub(r.EntryUUID) {
 			continue
 		}
 		if v, ok := forwardHealth.Load(r.ID); ok && v.(forwardObservation).fresh(time.Now()) && forwardRouteAgentsReady(r) {

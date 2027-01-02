@@ -12,19 +12,26 @@ import (
 
 func TestReorderNodesValidatesTypeAndGuardsActiveBindings(t *testing.T) {
 	wgTestDB(t)
-	_ = database.DB.AutoMigrate(&database.PortForward{}, &database.ForwardGroup{})
+	_ = database.DB.AutoMigrate(&database.PortForward{}, &database.ForwardGroup{}, &database.WGPairNode{})
 
 	landing := database.NodePool{UUID: "u-land-guard", InstallID: "inst-lg-0001", Name: "Land", RoutingType: 2}
 	direct := database.NodePool{UUID: "u-dir-guard", InstallID: "inst-dg-0001", Name: "Dir", RoutingType: 1}
+	wgLand := database.NodePool{UUID: "u-wg-guard", InstallID: "inst-wg-0001", Name: "WGLand", RoutingType: 2}
 	if err := database.DB.Create(&landing).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := database.DB.Create(&direct).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := database.DB.Create(&wgLand).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := database.DB.Create(&database.PortForward{
 		ID: "pf-guard-1", EntryUUID: direct.UUID, PeerUUID: landing.UUID, Protocol: "reality", EntryPort: 14443, Enabled: true,
 	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.DB.Create(&database.WGPairNode{PairID: "wg-pair-1", NodeUUID: wgLand.UUID}).Error; err != nil {
 		t.Fatal(err)
 	}
 
@@ -33,19 +40,27 @@ func TestReorderNodesValidatesTypeAndGuardsActiveBindings(t *testing.T) {
 		t.Fatal("expected invalid target_routing_type=0 to be rejected")
 	}
 
-	// 2. Changing routing_type of a node in an active PortForward must be rejected.
-	if status := panelWrite(t, apiReorderNodes, `{"target_routing_type":1,"node_uuids":["u-land-guard"]}`); status == "success" {
-		t.Fatal("expected moving PortForward landing node across groups to be rejected")
+	// 2. Active WGPair node must still block cross-group routing_type changes.
+	if status := panelWrite(t, apiReorderNodes, `{"target_routing_type":1,"node_uuids":["u-wg-guard"]}`); status == "success" {
+		t.Fatal("expected moving active WGPair node across groups to be rejected")
+	}
+	var afterWG database.NodePool
+	_ = database.DB.First(&afterWG, "uuid = ?", wgLand.UUID).Error
+	if afterWG.RoutingType != 2 {
+		t.Fatalf("expected WGPair landing routing_type to remain 2, got %d", afterWG.RoutingType)
+	}
+
+	// 3. PortForward / ForwardGroup nodes have decoupled roles and may move freely between groups 1 and 2.
+	if status := panelWrite(t, apiReorderNodes, `{"target_routing_type":1,"node_uuids":["u-land-guard"]}`); status != "success" {
+		t.Fatalf("expected moving PortForward node across groups 2->1 to succeed, got %s", status)
 	}
 	var after database.NodePool
 	_ = database.DB.First(&after, "uuid = ?", landing.UUID).Error
-	if after.RoutingType != 2 {
-		t.Fatalf("expected landing routing_type to remain 2, got %d", after.RoutingType)
+	if after.RoutingType != 1 {
+		t.Fatalf("expected landing routing_type updated to 1, got %d", after.RoutingType)
 	}
-
-	// 3. Same-group reordering remains allowed.
 	if status := panelWrite(t, apiReorderNodes, `{"target_routing_type":2,"node_uuids":["u-land-guard"]}`); status != "success" {
-		t.Fatalf("expected same-group reorder to succeed, got %s", status)
+		t.Fatalf("expected moving PortForward node back 1->2 to succeed, got %s", status)
 	}
 }
 

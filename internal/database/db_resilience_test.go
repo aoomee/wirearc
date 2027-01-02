@@ -71,6 +71,7 @@ func saveInitDBHooks(t *testing.T) {
 }
 
 func TestInitDBPostgresLateStartupRetriesAndSucceeds(t *testing.T) {
+	t.Chdir(t.TempDir())
 	saveInitDBHooks(t)
 	dir := t.TempDir()
 	dbConfigPath = filepath.Join(dir, "dbconfig.json")
@@ -203,6 +204,7 @@ func TestInitDBCorruptConfigFailsWithoutFallbackOrOverwrite(t *testing.T) {
 }
 
 func TestInitDBMissingConfigUsesSQLiteFirstInstall(t *testing.T) {
+	t.Chdir(t.TempDir())
 	saveInitDBHooks(t)
 	dir := t.TempDir()
 	dbConfigPath = filepath.Join(dir, "nonexistent-dbconfig.json")

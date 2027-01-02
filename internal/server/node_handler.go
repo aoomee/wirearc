@@ -1975,17 +1975,6 @@ func apiReorderNodes(w http.ResponseWriter, r *http.Request) {
 				sendJSON(w, "error", "节点已参与 WG 配对，请先停用并清理配对后再更改节点类型")
 				return
 			}
-			if service.PortForwardNodeInUse(old.UUID) {
-				sendJSON(w, "error", "节点已参与端口转发线路，请先移除相关转发后再更改节点类型")
-				return
-			}
-			if database.DB.Migrator().HasTable(&database.ForwardGroup{}) {
-				var grpCnt int64
-				if err := database.DB.Model(&database.ForwardGroup{}).Where("peer_uuid = ?", old.UUID).Count(&grpCnt).Error; err == nil && grpCnt > 0 {
-					sendJSON(w, "error", "节点已被中转调度组选为落地节点，请先删除或修改调度组后再更改节点类型")
-					return
-				}
-			}
 			name := strings.TrimSpace(old.Name)
 			if name == "" {
 				name = old.UUID

@@ -37,9 +37,22 @@ func forwardGroups() ([]ForwardGroup, error) {
 		if err := database.DB.Order("name ASC").Find(&managed).Error; err != nil {
 			return nil, err
 		}
+		hasPFTable := database.DB.Migrator().HasTable(&database.PortForward{})
 		for _, g := range managed {
-			if !vis.ShouldIncludeNodeInClashSub(g.PeerUUID) {
-				continue
+			if hasPFTable {
+				var members []database.PortForward
+				if err := database.DB.Select("entry_uuid").Where("group_id = ? AND removing = ?", g.ID, false).Find(&members).Error; err == nil && len(members) > 0 {
+					anyVisibleEntry := false
+					for _, m := range members {
+						if vis.ShouldIncludeNodeInClashSub(m.EntryUUID) {
+							anyVisibleEntry = true
+							break
+						}
+					}
+					if !anyVisibleEntry {
+						continue
+					}
+				}
 			}
 			gType := "fallback"
 			if !g.DDNSEnabled && (g.Strategy == ForwardStrategyRoundRobin || g.Strategy == ForwardStrategyWeighted) {
@@ -61,7 +74,7 @@ func forwardGroups() ([]ForwardGroup, error) {
 		}
 		seen := map[string]bool{}
 		for _, r := range routes {
-			if seen[r.PeerUUID] || !vis.ShouldIncludeNodeInClashSub(r.EntryUUID) || !vis.ShouldIncludeNodeInClashSub(r.PeerUUID) {
+			if seen[r.PeerUUID] || !vis.ShouldIncludeNodeInClashSub(r.EntryUUID) {
 				continue
 			}
 			var peer database.NodePool
@@ -89,7 +102,7 @@ func forwardGroups() ([]ForwardGroup, error) {
 
 func managedGroupSubscriptionLinks(vis SubscriptionVisibilityConfig, g database.ForwardGroup) []string {
 	db := database.DB
-	if db == nil || !vis.ShouldIncludeNodeInClashSub(g.PeerUUID) {
+	if db == nil {
 		return nil
 	}
 	var peer database.NodePool
@@ -259,7 +272,7 @@ func allForwardV2RayLinks(vis SubscriptionVisibilityConfig, includeLandingOverri
 		}
 	}
 	for _, route := range forwardSubscriptions(vis) {
-		if vis.ShouldIncludeNodeInV2RaySub(route.entry, includeLandingOverride) {
+		if vis.ShouldIncludeNodeInClashSub(route.entry.UUID) {
 			lines = append(lines, route.link)
 		}
 	}

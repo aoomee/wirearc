@@ -676,3 +676,41 @@ func TestRunForwardPublicBumpsRevisionOnSpecChange(t *testing.T) {
 		t.Fatalf("expected proactive public revision bump 1->2 for target 8443, got revs=%v targets=%v", seenRevs, seenTargets)
 	}
 }
+
+func TestHidingLandingNodePreservesRelaySubscriptionsAndHidingEntryWithdraws(t *testing.T) {
+	g, rs, _ := failoverFixture(t)
+	// Hide the landing node ("dst") so its raw direct link does not leak in subscriptions,
+	// while keeping entry nodes ("a", "b") visible.
+	hideLanding := SubscriptionVisibilityConfig{
+		NodeOverrides: map[string]bool{"dst": false},
+	}
+	rawVis, _ := json.Marshal(hideLanding.NodeOverrides)
+	if err := database.DB.Create(&database.SysConfig{Key: SubNodeVisibilityKey, Value: string(rawVis)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	groups, err := forwardGroups()
+	if err != nil || len(groups) != 1 {
+		t.Fatalf("expected managed forward group to remain in Clash groups when only landing is hidden, got %v (%v)", groups, err)
+	}
+	if links := managedGroupSubscriptionLinks(hideLanding, g); len(links) != 1 {
+		t.Fatalf("expected managed group relay link preserved when landing hidden, got %v", links)
+	}
+	if v2Links := allForwardV2RayLinks(hideLanding, nil); len(v2Links) != 1 {
+		t.Fatalf("expected V2Ray forward links preserved when landing hidden, got %v", v2Links)
+	}
+	// Now explicitly hide BOTH entry nodes ("a" and "b"): the relay group and links must withdraw.
+	hideEntries := SubscriptionVisibilityConfig{
+		NodeOverrides: map[string]bool{"dst": false, rs[0].EntryUUID: false, rs[1].EntryUUID: false},
+	}
+	rawEntries, _ := json.Marshal(hideEntries.NodeOverrides)
+	if err := database.DB.Model(&database.SysConfig{}).Where("key = ?", SubNodeVisibilityKey).Update("value", string(rawEntries)).Error; err != nil {
+		t.Fatal(err)
+	}
+	groupsAfter, err := forwardGroups()
+	if err != nil || len(groupsAfter) != 0 {
+		t.Fatalf("expected forward group omitted when all entries are hidden, got %v (%v)", groupsAfter, err)
+	}
+	if links := managedGroupSubscriptionLinks(hideEntries, g); len(links) != 0 {
+		t.Fatalf("expected 0 links when all entries are hidden, got %v", links)
+	}
+}
