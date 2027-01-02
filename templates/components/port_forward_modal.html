@@ -210,9 +210,7 @@
         to { opacity: 1; transform: translateY(0); }
     }
     .pf-drawer[hidden] { display: none !important; }
-    #pfRecovery > summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--pf-muted); }
-    #pfRecoveryResult, #pfScanResult { font-size: 12px; color: #515151; overflow-wrap: anywhere; }
-    #pfRecoveryResult:not(:empty), #pfRecoveryResult .pf-row + .pf-row,
+    #pfScanResult { font-size: 12px; color: #515151; overflow-wrap: anywhere; }
     #pfScanResult:not(:empty), #pfScanResult .pf-row + .pf-row { margin-top: 9px; }
     .pf-scan-head {
         display: flex;
@@ -683,11 +681,11 @@
                 <div id="pfDNSList" class="pf-list-wrap"></div>
             </div>
 
-            <!-- Tab 2: 清理与运维（待确认清理、WG 残留检查、历史单条转发） -->
+            <!-- Tab 2: 清理与运维 -->
             <div id="pfPanelOps" class="pf-panel" hidden>
                 <div id="pfPendingCleanup" class="pf-section-card" hidden>
                     <div class="pf-section-head">
-                        <span>Agent 换绑待确认清理</span>
+                        <span>待确认清理</span>
                     </div>
                     <div id="pfPendingList"></div>
                 </div>
@@ -695,38 +693,15 @@
                 <div id="pfScanCard" class="pf-drawer">
                     <div class="pf-scan-head">
                         <div class="pf-scan-title">
-                            <b>WG 转发残留检测</b>
-                            <small>自动扫描所有在线节点的端口占用，找出面板已丢失但节点仍在运行的残留转发。检测只读，不会影响现有连接。</small>
+                            <b>WG 转发残留</b>
+                            <small>只读扫描在线节点，不影响现有连接</small>
                         </div>
-                        <button type="button" id="pfAutoScan" class="pf-submit-btn">一键检测残留</button>
+                        <button type="button" id="pfAutoScan" class="pf-submit-btn">一键检测</button>
                     </div>
                     <div id="pfScanResult" role="status" aria-live="polite"></div>
                 </div>
 
-                <details id="pfRecovery" class="pf-drawer">
-                    <summary>按指定节点与端口手动检查（旧版 Agent 兼容）</summary>
-                    <p class="pf-row-meta">如部分节点 Agent 尚未升级，可手动指定原前置、落地与端口号检查。</p>
-                    <form id="pfRecoveryForm" class="pf-form">
-                        <div class="pf-field">
-                            <label for="pfRecoveryEntry">原前置节点</label>
-                            <select required id="pfRecoveryEntry"></select>
-                        </div>
-                        <div class="pf-field">
-                            <label for="pfRecoveryPeer">原落地节点</label>
-                            <select required id="pfRecoveryPeer"></select>
-                        </div>
-                        <div class="pf-field">
-                            <label for="pfRecoveryPort">原监听端口</label>
-                            <input type="number" required min="1" max="65535" id="pfRecoveryPort" placeholder="18443">
-                        </div>
-                        <div class="pf-form-actions">
-                            <button id="pfInspect" type="submit" class="pf-submit-btn">检查残留</button>
-                        </div>
-                    </form>
-                    <div id="pfRecoveryResult" role="status" aria-live="polite"></div>
-                </details>
-
-                <div id="pfLegacyLabel" class="pf-section-label" hidden>历史单条转发</div>
+                <div id="pfLegacyLabel" class="pf-section-label" hidden>旧版单条转发</div>
                 <div id="pfRows" class="pf-list-wrap"></div>
             </div>
         </div>
@@ -947,17 +922,14 @@
     }
 
     const scanResult = el('pfScanResult');
-    const recoveryResult = el('pfRecoveryResult');
     let recoveryGeneration = 0;
     function clearRecovery() {
         ++recoveryGeneration;
         if (scanResult) scanResult.replaceChildren();
-        recoveryResult.replaceChildren();
         if (el('pfAutoScan')) el('pfAutoScan').disabled = false;
-        el('pfInspect').disabled = false;
     }
 
-    function buildRecoveryRow(item, query, label, onCleared) {
+    function buildRecoveryRow(item, query, label) {
         const row = document.createElement('div');
         row.className = 'pf-row';
         const info = document.createElement('div');
@@ -967,34 +939,29 @@
         title.textContent = label;
         const meta = document.createElement('div');
         meta.className = 'pf-row-meta';
-        meta.textContent = '线路 ' + item.id;
+        meta.textContent = item.id;
         info.append(title, meta);
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'pf-mini-btn pf-mini-btn-danger';
         btn.textContent = '清理残留';
         btn.onclick = async () => {
-            const prompt = label + '\n线路 ' + item.id + '\n仅清理上述节点上的记录，仍在使用的连接将断开。请确认这条线路已废弃。';
+            const prompt = label + '\n线路 ' + item.id + '\n仅清理上述残留，不会恢复转发。请确认该线路已废弃。';
             const generation = recoveryGeneration;
             if (!await confirmAction('确认清理 WG 残留', prompt, '确认清理') || generation !== recoveryGeneration) return;
             btn.disabled = true;
             if (el('pfAutoScan')) el('pfAutoScan').disabled = true;
-            el('pfInspect').disabled = true;
-            const targetBox = onCleared === 'scan' ? scanResult : recoveryResult;
             const pending = ++recoveryGeneration;
-            targetBox.textContent = '正在等待 Agent 确认…';
+            scanResult.textContent = '等待 Agent 确认…';
             try {
                 const reply = await post('/api/forwards/recover', { ...query, id: item.id, confirmation: item.confirmation });
                 if (!reply.removed) throw new Error('清理未确认，请重新检测');
-                if (pending === recoveryGeneration) targetBox.textContent = '已清理所选残留记录';
+                if (pending === recoveryGeneration) scanResult.textContent = '已清理残留';
                 await refresh(false);
             } catch (err) {
-                if (pending === recoveryGeneration) targetBox.textContent = err.message;
+                if (pending === recoveryGeneration) scanResult.textContent = err.message;
             } finally {
-                if (pending === recoveryGeneration) {
-                    if (el('pfAutoScan')) el('pfAutoScan').disabled = false;
-                    el('pfInspect').disabled = false;
-                }
+                if (pending === recoveryGeneration && el('pfAutoScan')) el('pfAutoScan').disabled = false;
             }
         };
         row.append(info, btn);
@@ -1005,7 +972,7 @@
         clearRecovery();
         const generation = recoveryGeneration;
         el('pfAutoScan').disabled = true;
-        scanResult.textContent = '正在扫描在线节点…';
+        scanResult.textContent = '检测中…';
         try {
             const data = await post('/api/forwards/recover/scan', {});
             if (generation !== recoveryGeneration) return;
@@ -1016,9 +983,7 @@
             if (!data.records.length) {
                 const ok = document.createElement('div');
                 ok.className = 'pf-scan-ok';
-                ok.textContent = scanned > 0
-                    ? `已检测 ${scanned} 个在线节点，未发现 WG 转发残留`
-                    : '暂无可检测的在线已绑定节点';
+                ok.textContent = scanned > 0 ? `已检 ${scanned} 个节点，无残留` : '暂无在线节点';
                 frag.append(ok);
             } else {
                 const nodeLabel = (id, fallback) => {
@@ -1028,22 +993,22 @@
                 };
                 for (const item of data.records) {
                     const sides = [
-                        item.entry && '前置 ' + nodeLabel(item.entry_uuid, item.entry_name || '未知前置'),
-                        item.peer && '落地 ' + nodeLabel(item.peer_uuid, item.peer_name || '未知落地')
+                        item.entry && nodeLabel(item.entry_uuid, item.entry_name || '未知前置'),
+                        item.peer && nodeLabel(item.peer_uuid, item.peer_name || '未知落地')
                     ].filter(Boolean).join(' → ');
-                    const label = `${sides} · 端口 ${item.entry_port}`;
+                    const label = `${sides} · :${item.entry_port}`;
                     const query = {
                         entry_uuid: item.entry_uuid || '',
                         peer_uuid: item.peer_uuid || '',
                         entry_port: item.entry_port
                     };
-                    frag.append(buildRecoveryRow(item, query, label, 'scan'));
+                    frag.append(buildRecoveryRow(item, query, label));
                 }
             }
             if (skipped.length) {
                 const note = document.createElement('div');
                 note.className = 'pf-scan-note';
-                note.textContent = '未参与检测：' + skipped.join('、');
+                note.textContent = '已跳过：' + skipped.join('、');
                 frag.append(note);
             }
             scanResult.replaceChildren(frag);
@@ -1051,41 +1016,6 @@
             if (generation === recoveryGeneration) scanResult.textContent = err.message;
         } finally {
             if (generation === recoveryGeneration) el('pfAutoScan').disabled = false;
-        }
-    });
-
-    el('pfRecoveryForm').addEventListener('input', clearRecovery);
-    el('pfRecoveryForm').addEventListener('submit', async event => {
-        event.preventDefault();
-        clearRecovery();
-        const generation = recoveryGeneration;
-        const query = {
-            entry_uuid: el('pfRecoveryEntry').value,
-            peer_uuid: el('pfRecoveryPeer').value,
-            entry_port: Number(el('pfRecoveryPort').value)
-        };
-        const nodeLabel = id => {
-            const n = nodes.find(n => n.uuid === id);
-            return n ? [n.name, n.ipv4].filter(Boolean).join(' · ') : id;
-        };
-        const entry = nodeLabel(query.entry_uuid);
-        const peer = nodeLabel(query.peer_uuid);
-        el('pfInspect').disabled = true;
-        recoveryResult.textContent = '正在核对两端记录…';
-        try {
-            const data = await post('/api/forwards/recover', query);
-            if (generation !== recoveryGeneration) return;
-            if (!Array.isArray(data.records)) throw new Error('检查结果无效，请重试');
-            recoveryResult.textContent = data.records.length ? '' : '所选节点和端口未发现残留记录';
-            for (const item of data.records) {
-                const sides = [item.entry && '前置 ' + entry, item.peer && '落地 ' + peer].filter(Boolean).join(' → ');
-                const label = sides + ' · 端口 ' + query.entry_port;
-                recoveryResult.append(buildRecoveryRow(item, query, label, 'manual'));
-            }
-        } catch (err) {
-            if (generation === recoveryGeneration) recoveryResult.textContent = err.message;
-        } finally {
-            if (generation === recoveryGeneration) el('pfInspect').disabled = false;
         }
     });
 
@@ -1174,10 +1104,7 @@
 
         if (el('pfLegacyLabel')) el('pfLegacyLabel').hidden = !standalone.length;
         if (!standalone.length) {
-            renderCentered(rowsEl, '暂无历史单条转发', {
-                icon: 'relay',
-                subText: '新建单条或多条中转，直接在画布里点选连线即可。'
-            });
+            renderCentered(rowsEl, '暂无旧版单条转发', { icon: 'relay' });
             return;
         }
         rowsEl.replaceChildren(...standalone.map(r => {
@@ -1227,9 +1154,9 @@
         if (!force && sig === lastDNSSig) return;
         lastDNSSig = sig;
         if (!dnsProviders.length) {
-            renderCentered(listEl, globalCFConfigured ? '已复用全局 CF，也可添加更多 DNS' : '暂无 DNS 提供商', {
+            renderCentered(listEl, globalCFConfigured ? '已复用全局 CF' : '暂无 DNS 提供商', {
                 icon: 'dns',
-                subText: '添加 DNS 账号后，可在画布右侧为任意线路开启 DDNS 自动切换解析。',
+                subText: '添加后可在画布开启 DDNS',
                 actionText: '+ 添加 DNS',
                 onAction: () => { resetDNSForm(null); setDNSDrawerOpen(true); }
             });
@@ -1343,10 +1270,6 @@
             dnsProviders = data.dns_providers || [];
             globalCFConfigured = !!data.global_cf_configured;
 
-            const recoveryOptions = role => [['', '请选择节点'], ...nodes.filter(n => n.role === role).map(n => [n.uuid, [formatNodeLabel(n), n.ipv4].filter(Boolean).join(' · ')])];
-            setOptions(el('pfRecoveryEntry'), recoveryOptions(1));
-            setOptions(el('pfRecoveryPeer'), recoveryOptions(2));
-
             renderDNSProviders();
             renderOps();
             return true;
@@ -1366,7 +1289,6 @@
 
     function openModal(initialTab = 'dns') {
         clearRecovery();
-        el('pfRecovery').open = false;
         setMsg('');
         setDNSDrawerOpen(false);
         switchTab(initialTab);

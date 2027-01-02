@@ -3625,11 +3625,11 @@ main:has(#library:not([hidden])) > footer {
         '<div class="stageGuide' +
         (es.length ? " isRight" : "") +
         '"><div class="stageGuideFlow"><span>入口</span>→<span class="isLand">落地</span></div><b>' +
-        (es.length ? "再选一个落地，立即连线" : "点选落地或入口，开始搭线路") +
+        (es.length ? "再选一个落地连线" : "点选节点开始搭线路") +
         "</b><p>" +
         (es.length
-          ? "已选 " + es.length + " 个入口，点下方落地即可自动连成 WireGuard 线路。"
-          : "1 个入口就是单条转发；多点几个入口自动变成主备切换。") +
+          ? "已选 " + es.length + " 个入口"
+          : "单入口即单线，多入口自动主备") +
         '</p><div class="stageGuidePicks">' +
         peers
           .slice(0, 6)
@@ -3856,9 +3856,9 @@ main:has(#library:not([hidden])) > footer {
         esc(line.name) +
         '" placeholder="华南专线"></div></div>' +
         '<div class="section"><div class="guideSteps">' +
-        "<div><b>1. 选节点：</b>点左侧或画布里的落地与入口，直接放上画布自动连线。</div>" +
-        "<div><b>2. 单线或多线：</b>连 1 个入口就是单条转发；多连几个入口自动主备切换。</div>" +
-        "<div><b>3. 确认应用：</b>搭好后点右上角「检查变更」一次生效。</div>" +
+        "<div><b>1. 选节点：</b>点落地与入口自动连线</div>" +
+        "<div><b>2. 单/多线：</b>单入口即单线，多入口自动主备</div>" +
+        "<div><b>3. 应用：</b>点右上角「检查变更」生效</div>" +
         "</div></div>";
       return;
     }

@@ -180,7 +180,6 @@ window.waConfirm = async (msg, opts) => {
       const emptyStyle = getComputedStyle(empty);
       return {
         dnsDrawerHidden: document.getElementById('pfDNSDrawer').hidden,
-        recoveryOpen: document.getElementById('pfRecovery').open,
         modalRadius: getComputedStyle(document.querySelector('.pf-modal-card')).borderRadius,
         tabsRadius: getComputedStyle(document.querySelector('.pf-tabs')).borderRadius,
         activeTab: getComputedStyle(document.querySelector('.pf-tab-btn.active')).backgroundColor,
@@ -195,7 +194,6 @@ window.waConfirm = async (msg, opts) => {
       };
     });
     assert.equal(metrics.dnsDrawerHidden, true, 'DNS drawer must start collapsed');
-    assert.equal(metrics.recoveryOpen, false, 'WG recovery details must start collapsed');
     assert.equal(metrics.modalRadius, '26px', 'modal card must use WireArc 26px rounded corners');
     assert.equal(metrics.tabsRadius, '999px', 'segmented tabs must use pill corners');
     assert.equal(metrics.activeTab, 'rgb(234, 234, 234)', 'selected tab uses the relay toolbar highlight');
@@ -293,39 +291,22 @@ window.waConfirm = async (msg, opts) => {
     await page.click('#pfAutoScan');
     await page.waitForSelector('#pfScanResult button');
     assert.match(await page.locator('#pfScanResult').innerText(), /19443/);
-    assert.match(await page.locator('#pfScanResult').innerText(), /未参与检测：离线节点/);
+    assert.match(await page.locator('#pfScanResult').innerText(), /已跳过：离线节点/);
+    for (const width of [320, 375, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      assert.ok(await page.locator('#pfScanCard').evaluate(x => x.scrollWidth <= x.clientWidth + 1));
+    }
+    await page.evaluate(() => { window.waConfirm = async () => false; });
     await page.click('#pfScanResult button');
-    await page.waitForSelector('#pfScanResult:text-is("已清理所选残留记录")');
+    assert.equal(recoveries.length, 0);
+    await page.evaluate(() => { window.waConfirm = window.origConfirm; });
+    await page.click('#pfScanResult button');
+    await page.waitForSelector('#pfScanResult:text-is("已清理残留")');
     assert.deepEqual(recoveries.at(-1), {
       entry_uuid: 'entry-1', peer_uuid: 'land-1', entry_port: 19443, id: 'e'.repeat(32), confirmation: 'scan-proof'
     });
     const scanPrompt = await page.evaluate(() => window.__waConfirmCalls.splice(0)[0].msg);
     assert.ok(scanPrompt.includes('19443') && scanPrompt.includes('日本落地'));
-
-    await page.click('#pfRecovery summary');
-    await page.selectOption('#pfRecoveryEntry', 'entry-1');
-    await page.selectOption('#pfRecoveryPeer', 'land-1');
-    await page.fill('#pfRecoveryPort', '18443');
-    await page.click('#pfInspect');
-    await page.waitForSelector('#pfRecoveryResult button');
-    for (const width of [320, 375, 1280]) {
-      await page.setViewportSize({ width, height: 800 });
-      assert.ok(await page.locator('#pfRecovery').evaluate(x => x.scrollWidth <= x.clientWidth + 1));
-      assert.ok(await page.locator('#pfScanCard').evaluate(x => x.scrollWidth <= x.clientWidth + 1));
-    }
-    const beforeCancel = recoveries.length;
-    await page.evaluate(() => { window.waConfirm = async () => false; });
-    await page.click('#pfRecoveryResult button');
-    assert.equal(recoveries.length, beforeCancel);
-    await page.fill('#pfRecoveryPort', '18444');
-    assert.equal(await page.locator('#pfRecoveryResult button').count(), 0);
-    await page.evaluate(() => { window.waConfirm = window.origConfirm; });
-    await page.click('#pfInspect');
-    await page.click('#pfRecoveryResult button');
-    await page.waitForSelector('#pfRecoveryResult:text-is("已清理所选残留记录")');
-    assert.deepEqual(recoveries.at(-1), { entry_uuid: 'entry-1', peer_uuid: 'land-1', entry_port: 18444, id: 'd'.repeat(32), confirmation: 'recovery-proof' });
-    const recoveryPrompt = await page.evaluate(() => window.__waConfirmCalls.splice(0)[0].msg);
-    assert.ok(recoveryPrompt.includes('18444') && recoveryPrompt.includes('日本落地'));
 
     // Delete DNS provider uses waConfirm (never native confirm).
     await page.click('#pfTabDNS');
