@@ -275,6 +275,12 @@ main .dot {
   color: var(--danger);
 }
 
+main:has(#library:not([hidden])) > #note {
+  max-width: 1120px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
 /* ===== Library View ===== */
 #library {
   max-width: 1120px;
@@ -842,6 +848,120 @@ main .dot {
 .empty small {
   max-width: 90%;
   overflow-wrap: anywhere;
+}
+
+.emptyTitle {
+  font-size: 15px;
+  font-weight: 660;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+
+.emptySub {
+  font-size: 12.5px;
+  font-weight: 480;
+  color: var(--mut);
+  max-width: 420px;
+  line-height: 1.5;
+}
+
+.readyList {
+  width: min(100%, 420px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 6px 0 8px;
+  text-align: left;
+}
+
+.readyItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 13px;
+  border-radius: 14px;
+  background: var(--soft);
+  border: 1px solid transparent;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.readyItem.isDone {
+  background: var(--green-tint);
+  border-color: color-mix(in srgb, var(--green) 22%, transparent);
+}
+
+.readyMark {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--paper);
+  color: var(--mut);
+  border: 1px solid var(--line);
+}
+
+.readyItem.isDone .readyMark {
+  background: var(--green);
+  color: #fff;
+  border-color: transparent;
+}
+
+.readyText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.readyText b {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.readyText span {
+  font-size: 11.5px;
+  font-weight: 480;
+  color: var(--mut);
+  overflow-wrap: anywhere;
+}
+
+.readyItem.isDone .readyText span {
+  color: var(--green);
+}
+
+.emptyAction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  padding: 0 18px;
+  border-radius: 999px;
+  background: var(--dock-ink);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 560;
+  text-decoration: none;
+  transition: transform 0.16s var(--ease), opacity 0.16s ease;
+}
+
+.emptyAction:hover {
+  opacity: 0.9;
+  transform: translateY(-1px);
+}
+
+.poolHint {
+  font-size: 11px;
+  color: var(--mut);
+  padding: 6px 8px 2px;
+  line-height: 1.45;
 }
 
 /* ===== Studio View ===== */
@@ -2828,7 +2948,8 @@ main:has(#library:not([hidden])) > footer {
     filter = "all",
     paused = false;
   let snapshot = "",
-    optionsKey = "";
+    optionsKey = "",
+    pendingNodeFocus = new URLSearchParams(window.location.search).get("node") || "";
   let nodes = new Map(),
     groups = new Map(),
     routes = [],
@@ -2841,6 +2962,30 @@ main:has(#library:not([hidden])) > footer {
   const members = (l) => [
     ...new Set([...(l.staged || []), ...l.branches.flatMap((b) => b.entries.map((e) => e.uuid))]),
   ];
+  function relayReadiness() {
+    const all = [...nodes.values()];
+    const landings = all.filter((n) => n.protocols?.length);
+    return {
+      total: all.length,
+      protoCount: landings.length,
+      hasNodes: all.length >= 2,
+      hasProtocol: landings.length >= 1,
+      ready: all.length >= 2 && landings.length >= 1,
+    };
+  }
+  function sortedEntries() {
+    return [...nodes.values()].sort((a, b) => (a.role === 1 ? 0 : 1) - (b.role === 1 ? 0 : 1));
+  }
+  function sortedLandings() {
+    return [...nodes.values()]
+      .filter((n) => n.protocols?.length)
+      .sort((a, b) => (a.role === 2 ? 0 : 1) - (b.role === 2 ? 0 : 1));
+  }
+  function readinessError(r = relayReadiness()) {
+    if (!r.hasNodes) return "请先在面板添加至少 2 台可用节点";
+    if (!r.hasProtocol) return "请先在节点中启用至少 1 个 TCP 协议（VLESS / Trojan / SS / VMess / AnyTLS）";
+    return "";
+  }
   const mode = (m) => (m === "wireguard" ? "WireGuard" : "公网 TCP");
   const strategies = {
     failover: "主备故障转移",
@@ -3123,7 +3268,35 @@ main:has(#library:not([hidden])) > footer {
       indexData(data);
       stale = false;
       collect();
-      $("create").disabled = false;
+      const readyState = relayReadiness();
+      $("create").disabled = !readyState.ready;
+      $("create").title = readyState.ready ? "新建线路" : readinessError(readyState);
+      $("create").setAttribute("aria-label", readyState.ready ? "新建线路" : $("create").title);
+      if (pendingNodeFocus) {
+        const focusUuid = pendingNodeFocus;
+        pendingNodeFocus = "";
+        if (nodes.has(focusUuid)) {
+          const hit = lines.find(
+            (l) => members(l).includes(focusUuid) || l.branches.some((b) => b.peer_uuid === focusUuid),
+          );
+          if (hit) {
+            const bIdx = Math.max(0, hit.branches.findIndex((b) => b.peer_uuid === focusUuid));
+            openLine(hit.id, bIdx);
+            if (!hit.branches.some((b) => b.peer_uuid === focusUuid) && members(hit).includes(focusUuid)) {
+              selected = focusUuid;
+              draw();
+            }
+            return;
+          }
+          if (readyState.ready) {
+            createCanvas();
+            const n = nodes.get(focusUuid);
+            if (n.role === 2 && n.protocols?.length) addDestinationDirect(n.uuid);
+            else connectEntryDirect(n.uuid);
+            return;
+          }
+        }
+      }
       if (target && catalog.has(target)) {
         openLine(target, branchIndex(catalog.get(target), previous));
         return;
@@ -3333,7 +3506,38 @@ main:has(#library:not([hidden])) > footer {
       '<div class="empty">' +
         (lines.length
           ? '无匹配线路<button id="clear" class="link">显示全部</button>'
-          : '暂无中转线路<button data-new>＋ 新建线路</button>') +
+          : (() => {
+              const r = relayReadiness();
+              if (r.ready) {
+                return (
+                  '<span class="emptyTitle">暂无中转线路</span>' +
+                  '<span class="emptySub">任意两台节点即可串联，支持所有 TCP 协议</span>' +
+                  '<button data-new>＋ 新建线路</button>'
+                );
+              }
+              return (
+                '<span class="emptyTitle">准备就绪后即可创建中转</span>' +
+                '<span class="emptySub">不限直连或落地分组，任意两台节点即可自由串联</span>' +
+                '<div class="readyList">' +
+                '<div class="readyItem' +
+                (r.hasNodes ? " isDone" : "") +
+                '"><span class="readyMark">' +
+                (r.hasNodes ? "✓" : "1") +
+                '</span><div class="readyText"><b>至少 2 台可用节点</b><span>' +
+                (r.hasNodes ? "已就绪（当前 " + r.total + " 台）" : "当前 " + r.total + " 台，还需添加 " + (2 - r.total) + " 台") +
+                '</span></div></div>' +
+                '<div class="readyItem' +
+                (r.hasProtocol ? " isDone" : "") +
+                '"><span class="readyMark">' +
+                (r.hasProtocol ? "✓" : "2") +
+                '</span><div class="readyText"><b>至少 1 台节点启用 TCP 协议</b><span>' +
+                (r.hasProtocol
+                  ? "已就绪（" + r.protoCount + " 台可用）"
+                  : "支持 VLESS / Trojan / SS / VMess / AnyTLS / SOCKS5") +
+                "</span></div></div></div>" +
+                '<a class="emptyAction" href="/">前往节点列表配置</a>'
+              );
+            })()) +
         "</div>";
     $("scope").textContent = { all: "全部线路", dirty: "待应用", ready: "已配置" }[filter];
     $("number").textContent = count + " 条";
@@ -3372,55 +3576,63 @@ main:has(#library:not([hidden])) > footer {
     const list = [...nodes.values()];
     const current = selected ?? B()?.peer_uuid;
     const scrollTop = $("items").scrollTop;
-    $("items").innerHTML = [1, 2]
-      .map((role) => {
-        const matched = list
-          .map((n, i) => ({ n, i }))
-          .filter(({ n }) => n.role === role && name(n.uuid).toLowerCase().includes(q));
-        return (
-          '<div class="kind"><span>' +
-          (role === 1 ? "入口" : "落地") +
-          "</span><span>" +
-          matched.length +
-          "</span></div>" +
-          matched
-            .map(({ n, i }) => {
-              const bCur = B();
-              const found =
-                role === 1
-                  ? bCur && selected === null && (!bCur.id || !bCur.entries.length)
-                    ? bCur.entries.some((e) => e.uuid === n.uuid)
-                    : members(line).includes(n.uuid)
-                  : line.branches.some((b) => b.peer_uuid === n.uuid);
-              const rs =
-                role === 1
-                  ? line.branches.filter((b) => b.entries.some((e) => e.uuid === n.uuid)).map((b) => route(b, n.uuid))
-                  : line.branches.filter((b) => b.peer_uuid === n.uuid).map((b) => active(b));
-              const st = found ? health(rs.find((r) => r?.healthy) || rs[0]) : "unknown";
-              return (
-                '<button class="poolNode" aria-current="' +
-                (current === n.uuid) +
-                '" data-health="' +
-                st +
-                '" data-pool="' +
-                i +
-                '" data-tip="' +
-                esc(name(n.uuid)) +
-                '" title="' +
-                esc(name(n.uuid)) +
-                '" ' +
-                (!found && line.standalone ? "disabled" : "") +
-                '><i class="dot"></i><span>' +
-                esc(name(n.uuid)) +
-                "</span>" +
-                (found ? "" : "<small>＋</small>") +
-                "</button>"
-              );
-            })
-            .join("")
-        );
-      })
-      .join("");
+    const roleGroups = [1, 2].map((role) => ({
+      role,
+      matched: list
+        .map((n, i) => ({ n, i }))
+        .filter(({ n }) => n.role === role && name(n.uuid).toLowerCase().includes(q)),
+    }));
+    const visibleGroups = roleGroups.filter((g) => g.matched.length > 0 || q !== "");
+    const activeGroups = visibleGroups.length ? visibleGroups : roleGroups;
+    const singleGroupOnly = roleGroups.filter((g) => g.matched.length > 0).length === 1 && !q;
+    $("items").innerHTML =
+      activeGroups
+        .map(({ role, matched }) => {
+          return (
+            '<div class="kind"><span>' +
+            (role === 1 ? "直连" : "落地") +
+            "</span><span>" +
+            matched.length +
+            "</span></div>" +
+            matched
+              .map(({ n, i }) => {
+                const bCur = B();
+                const asEntry = members(line).includes(n.uuid);
+                const asBranch = line.branches.some((b) => b.peer_uuid === n.uuid);
+                const found =
+                  bCur && selected === null && (!bCur.id || !bCur.entries.length) && n.uuid !== bCur.peer_uuid
+                    ? bCur.entries.some((e) => e.uuid === n.uuid) || asBranch
+                    : asEntry || asBranch;
+                const rs = [
+                  ...line.branches.filter((b) => b.entries.some((e) => e.uuid === n.uuid)).map((b) => route(b, n.uuid)),
+                  ...line.branches.filter((b) => b.peer_uuid === n.uuid).map((b) => active(b)),
+                ];
+                const st = found ? health(rs.find((r) => r?.healthy) || rs[0]) : "unknown";
+                return (
+                  '<button class="poolNode" aria-current="' +
+                  (current === n.uuid) +
+                  '" data-health="' +
+                  st +
+                  '" data-pool="' +
+                  i +
+                  '" data-tip="' +
+                  esc(name(n.uuid)) +
+                  '" title="' +
+                  esc(name(n.uuid)) +
+                  '" ' +
+                  (!found && line.standalone ? "disabled" : "") +
+                  '><i class="dot"></i><span>' +
+                  esc(name(n.uuid)) +
+                  "</span>" +
+                  (found ? "" : "<small>＋</small>") +
+                  "</button>"
+                );
+              })
+              .join("")
+          );
+        })
+        .join("") +
+      (singleGroupOnly ? '<div class="poolHint">任意两台节点均可自由串联为入口与落地</div>' : "");
     $("items").scrollTop = scrollTop;
   }
   function autoTop(j, count) {
@@ -3620,16 +3832,16 @@ main:has(#library:not([hidden])) > footer {
     });
     let guideHtml = "";
     if (!bs.length) {
-      const peers = [...nodes.values()].filter((p) => p.role === 2 && p.protocols?.length);
+      const peers = sortedLandings().filter((p) => !(line.staged?.length === 1 && line.staged[0] === p.uuid));
       guideHtml =
         '<div class="stageGuide' +
         (es.length ? " isRight" : "") +
         '"><div class="stageGuideFlow"><span>入口</span>→<span class="isLand">落地</span></div><b>' +
-        (es.length ? "再选一个落地连线" : "点选节点开始搭线路") +
+        (es.length ? "再选一台落地完成连线" : "点选节点开始搭线路") +
         "</b><p>" +
         (es.length
           ? "已选 " + es.length + " 个入口"
-          : "单入口即单线，多入口自动主备") +
+          : "任意节点均可互连 · 单入口即单线，多入口自动主备") +
         '</p><div class="stageGuidePicks">' +
         peers
           .slice(0, 6)
@@ -4272,10 +4484,10 @@ main:has(#library:not([hidden])) > footer {
     const fresh = action === "new",
       update = action === "edit",
       b = update ? B() : null;
-    const peers = [...nodes.values()].filter((n) => n.role === 2 && n.protocols?.length);
-    const entries = [...nodes.values()].filter((n) => n.role === 1);
-    if (!entries.length || (!b?.id && !peers.length)) {
-      notify("请先添加入口节点和启用协议的落地节点", true);
+    const peers = sortedLandings();
+    const entries = sortedEntries();
+    if (entries.length < 2 || (!b?.id && !peers.length)) {
+      notify(readinessError() || "请先添加至少 2 台可用节点并启用 TCP 协议", true);
       return;
     }
     const order = entries.map((n) => n.uuid);
@@ -4308,7 +4520,9 @@ main:has(#library:not([hidden])) > footer {
       order
         .map(
           (id, i) =>
-            '<label class="opt"><input type="checkbox" value="' +
+            '<label class="opt" data-entry-uuid="' +
+            esc(id) +
+            '"><input type="checkbox" value="' +
             i +
             '" ' +
             (checked(id) ? "checked" : "") +
@@ -4337,6 +4551,7 @@ main:has(#library:not([hidden])) > footer {
           v.protocol = $("proto").value;
           v.port = +$("port").value;
         }
+        if (ids.includes(v.peer_uuid)) throw Error("入口与落地不能为同一节点");
         if (conflict(v, ids)) throw Error("入口端口已被占用");
         // Preserve priorities on existing sockets, including remove-then-reselect.
         const previous = [...(original?.entries || []), ...pending];
@@ -4368,6 +4583,15 @@ main:has(#library:not([hidden])) > footer {
         });
       },
     );
+    const syncPeerGuard = (peerUuid) => {
+      $("fields").querySelectorAll(".opt").forEach((row) => {
+        const isSame = row.dataset.entryUuid === peerUuid;
+        const cb = row.querySelector('input[type="checkbox"]');
+        if (isSame) cb.checked = false;
+        cb.disabled = isSame;
+        row.style.opacity = isSame ? "0.45" : "";
+      });
+    };
     const modes = new Set(pending.map((e) => e.mode));
     if (modes.size > 1) {
       $("mode").prepend(new Option("保留各自方式，新增使用 WireGuard", ""));
@@ -4376,8 +4600,11 @@ main:has(#library:not([hidden])) > footer {
     if (!b?.id) {
       const idx = peers.findIndex((n) => n.uuid === (b?.peer_uuid || preselect));
       if (idx >= 0) $("dest").value = idx;
-      $("dest").onchange = () =>
-        $("proto").replaceChildren(...peers[+$("dest").value].protocols.map((p) => new Option(p, p)));
+      $("dest").onchange = () => {
+        const p = peers[+$("dest").value];
+        $("proto").replaceChildren(...(p?.protocols || []).map((proto) => new Option(proto, proto)));
+        syncPeerGuard(p?.uuid || "");
+      };
       $("dest").onchange();
       if (b) {
         if (idx < 0) {
@@ -4386,6 +4613,8 @@ main:has(#library:not([hidden])) > footer {
           $("proto").replaceChildren();
         } else $("proto").value = b.protocol;
       }
+    } else {
+      syncPeerGuard(b.peer_uuid);
     }
   }
   function nextFreePort(ids = [], ignoreKey = "") {
@@ -4406,10 +4635,9 @@ main:has(#library:not([hidden])) > footer {
     return base + " " + i;
   }
   function createCanvas() {
-    const peers = [...nodes.values()].filter((n) => n.role === 2 && n.protocols?.length);
-    const entries = [...nodes.values()].filter((n) => n.role === 1);
-    if (!entries.length || !peers.length) {
-      notify("请先添加入口节点和启用协议的落地节点", true);
+    const r = relayReadiness();
+    if (!r.ready) {
+      notify(readinessError(r), true);
       return;
     }
     const id = "draft:" + crypto.randomUUID();
@@ -4440,14 +4668,15 @@ main:has(#library:not([hidden])) > footer {
     if (!line || line.standalone) return;
     const peer = nodes.get(peerUuid);
     if (!peer || !peer.protocols?.length) {
-      notify("该落地节点暂无可用协议", true);
+      notify("该节点暂无已启用的 TCP 协议", true);
       return;
     }
-    const initialIds = line.staged?.length
+    const initialIds = (line.staged?.length
       ? line.staged.slice()
       : selected !== null
         ? [selected]
-        : [];
+        : []
+    ).filter((id) => id !== peer.uuid);
     const port = nextFreePort(initialIds);
     const v = {
       key: crypto.randomUUID(),
@@ -4479,6 +4708,10 @@ main:has(#library:not([hidden])) > footer {
     }
     const b = line.branches[branchIdx];
     if (!b) return;
+    if (b.peer_uuid === entryUuid) {
+      notify("同一台节点不能同时作为入口和落地", true);
+      return;
+    }
     if (b.entries.some((e) => e.uuid === entryUuid)) {
       notify("该入口已连接");
       return;
@@ -4950,20 +5183,42 @@ main:has(#library:not([hidden])) > footer {
     if (d.pool !== undefined) {
       const n = [...nodes.values()][+d.pool],
         entry = n.role === 1,
-        bCur = B();
-      if (entry && bCur && selected === null && (!bCur.id || !bCur.entries.length) && !bCur.entries.some((e) => e.uuid === n.uuid)) {
+        bCur = B(),
+        hasRole2Landing = [...nodes.values()].some((x) => x.role === 2 && x.protocols?.length);
+      if (
+        bCur &&
+        selected === null &&
+        (!bCur.id || !bCur.entries.length) &&
+        bCur.peer_uuid !== n.uuid &&
+        !bCur.entries.some((e) => e.uuid === n.uuid) &&
+        (entry || !n.protocols?.length)
+      ) {
         connectEntryDirect(n.uuid);
         return;
       }
-      const idx = entry
-        ? members(line).indexOf(n.uuid)
-        : line.branches.findIndex((b) => b.peer_uuid === n.uuid);
-      if (idx >= 0) {
+      const entryIdx = members(line).indexOf(n.uuid);
+      const branchIdx = line.branches.findIndex((b) => b.peer_uuid === n.uuid);
+      if (entry ? entryIdx >= 0 : branchIdx >= 0) {
         x = y = 0;
         scale = 1;
-        pick((entry ? "e" : "d") + idx);
-      } else if (entry) connectEntryDirect(n.uuid);
-      else addDestinationDirect(n.uuid);
+        pick((entry ? "e" : "d") + (entry ? entryIdx : branchIdx));
+      } else if (branchIdx >= 0) {
+        x = y = 0;
+        scale = 1;
+        pick("d" + branchIdx);
+      } else if (entryIdx >= 0) {
+        x = y = 0;
+        scale = 1;
+        pick("e" + entryIdx);
+      } else if (!line.branches.length && entry && line.staged?.length > 0 && !line.staged.includes(n.uuid) && !hasRole2Landing && n.protocols?.length) {
+        addDestinationDirect(n.uuid);
+      } else if (entry) {
+        connectEntryDirect(n.uuid);
+      } else if (n.protocols?.length) {
+        addDestinationDirect(n.uuid);
+      } else {
+        connectEntryDirect(n.uuid);
+      }
     }
     if (btn.id === "remove")
       popup(

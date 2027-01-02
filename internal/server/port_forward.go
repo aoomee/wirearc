@@ -3,8 +3,6 @@ package server
 import (
 	"encoding/json"
 	"net/http"
-	"sort"
-	"strings"
 
 	"wirearc/internal/database"
 	"wirearc/internal/service"
@@ -50,14 +48,9 @@ func apiForwards(w http.ResponseWriter, r *http.Request) {
 				Name:          n.Name,
 				Role:          n.RoutingType,
 				IPV4:          n.IPV4,
+				Protocols:     service.ForwardableProtocols(n),
 				BindingStatus: service.AgentBindingStatusWithDB(database.DB, n.UUID, n.InstallID),
 			}
-			for proto, link := range n.Links {
-				if strings.HasPrefix(link, "vless://") {
-					o.Protocols = append(o.Protocols, proto)
-				}
-			}
-			sort.Strings(o.Protocols)
 			options = append(options, o)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{

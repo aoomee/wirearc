@@ -512,6 +512,72 @@ function group(i, inputs) {
       assert.ok(overflow <= 1, "DNS & ops modal overflowed at " + width);
     }
     await click("#pfClose");
+
+    // Onboarding readiness checklist, aligned #note banner, flexible same-group roles, non-VLESS TCP protocols, and ?node= deep-link.
+    groups.length = 0;
+    nodes.length = 0;
+    nodes.push({ uuid: "solo", name: "香港 01", role: 1, protocols: [], binding_status: "bound" });
+    await click("#reload");
+    await page.waitForSelector(".readyList");
+    assert.equal(await page.isDisabled("#create"), true, "create must stay disabled when prerequisites are unmet");
+    assert.equal(await page.locator(".readyItem").count(), 2);
+    assert.equal(await page.locator(".readyItem.isDone").count(), 0);
+    assert.equal(await page.locator(".emptyAction").getAttribute("href"), "/");
+    // Error notice must align with the 1120px library container instead of spanning full viewport.
+    offline = true;
+    await click("#reload");
+    await page.waitForSelector("#note.error");
+    await resize(1280);
+    const aligned = await page.evaluate(() => {
+      const note = document.getElementById("note").getBoundingClientRect();
+      const lib = document.getElementById("library").getBoundingClientRect();
+      return Math.abs(note.left - lib.left) <= 1 && Math.abs(note.right - lib.right) <= 1;
+    });
+    assert.equal(aligned, true, "#note banner must align with #library width");
+    offline = false;
+    await click("#reload");
+    await page.waitForSelector("#note", { state: "hidden" });
+    for (const width of [1280, 375, 320]) {
+      await resize(width);
+      const ov = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      assert.ok(ov <= 1, "readiness checklist overflowed at " + width);
+      if (process.env.CANVAS_SHOTS && (width === 1280 || width === 375))
+        await page.screenshot({
+          path: path.join(process.env.CANVAS_SHOTS, "readiness" + width + ".png"),
+          animations: "disabled",
+          fullPage: true,
+        });
+    }
+    await resize(1280);
+
+    // Two direct-group (role: 1) nodes with non-VLESS TCP protocols can connect directly via ?node= deep-link.
+    nodes.length = 0;
+    nodes.push(
+      { uuid: "direct-a", name: "深圳入口", role: 1, protocols: [], binding_status: "bound" },
+      { uuid: "direct-b", name: "日本节点", role: 1, protocols: ["trojan", "ss", "vmess_ws"], binding_status: "bound" },
+    );
+    await page.goto("https://panel.test/relays?node=direct-a");
+    await page.waitForSelector("#studio:not([hidden])");
+    assert.equal(await page.locator('.node.from').count(), 1, "?node= must pre-stage the node on a new canvas");
+    assert.equal(await page.locator('[data-quick-peer="direct-b"]').count(), 1, "role:1 node with TCP protocols must appear in quick picks");
+    // Clicking the second role:1 node in #pool wires direct-a -> direct-b automatically.
+    await click('[data-pool="1"]');
+    assert.equal(await page.locator("path.hit").count(), 1, "two role:1 nodes must wire in two clicks");
+    assert.equal(await page.inputValue("#propProto"), "trojan");
+    await page.selectOption("#propProto", "ss");
+    assert.equal(await page.inputValue("#propProto"), "ss");
+    if (process.env.CANVAS_SHOTS)
+      await page.screenshot({
+        path: path.join(process.env.CANVAS_SHOTS, "flexible-canvas1280.png"),
+        animations: "disabled",
+        fullPage: true,
+      });
+    // Self-loop guard in branch editor disables the checkbox matching the chosen landing peer.
+    await click("[data-edit]");
+    assert.equal(await page.locator('.opt[data-entry-uuid="direct-b"] input').isDisabled(), true);
+    assert.equal(await page.locator('.opt[data-entry-uuid="direct-a"] input').isDisabled(), false);
+    await click("#cancel");
+
     assert.deepEqual(errors, []);
     console.log(
       "PASS: live telemetry, switch confirmation, canvas editing, atomic payload, drafts and responsive layouts",

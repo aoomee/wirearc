@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/url"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -107,7 +106,7 @@ func validateForwardGroupReq(tx *gorm.DB, req *ForwardGroupRequest) error {
 	if err := tx.First(&peer, "uuid = ?", strings.TrimSpace(req.PeerUUID)).Error; err != nil {
 		return errors.New("所选落地节点不存在")
 	}
-	if peer.RoutingType != 2 || peer.IsBlocked {
+	if !forwardNodeRoleValid(peer) || peer.IsBlocked {
 		return errors.New("请选择未屏蔽的落地节点")
 	}
 	if _, _, err := forwardingLink(peer, strings.TrimSpace(req.Protocol)); err != nil {
@@ -1123,13 +1122,9 @@ func ForwardGroupsWithRoutes(allForwards []ForwardView) ([]ForwardGroupView, err
 }
 
 func groupUnifiedDDNSLink(peer database.NodePool, g database.ForwardGroup) (string, error) {
-	u, _, err := forwardingLink(peer, g.Protocol)
+	spec, _, err := forwardingLink(peer, g.Protocol)
 	if err != nil {
 		return "", err
 	}
-	copyURL := *u
-	copyURL.Host = net.JoinHostPort(g.DDNSDomain, strconv.Itoa(g.EntryPort))
-	copyURL.Fragment = g.Name
-	copyURL.RawFragment = ""
-	return copyURL.String(), nil
+	return spec.rewrite(g.DDNSDomain, g.EntryPort, g.Name), nil
 }

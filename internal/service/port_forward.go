@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,9 +49,40 @@ type ForwardMemberUpdate struct {
 	Enabled  *bool  `json:"enabled,omitempty"`
 }
 
+type forwardLinkSpec struct {
+	u     *url.URL
+	vmess map[string]any
+}
+
+func (s forwardLinkSpec) rewrite(host string, port int, label string) string {
+	if s.vmess != nil {
+		cp := make(map[string]any, len(s.vmess)+3)
+		for k, v := range s.vmess {
+			cp[k] = v
+		}
+		cp["add"] = host
+		cp["port"] = strconv.Itoa(port)
+		cp["ps"] = label
+		raw, err := json.Marshal(cp)
+		if err != nil {
+			return ""
+		}
+		return "vmess://" + base64.StdEncoding.EncodeToString(raw)
+	}
+	if s.u == nil {
+		return ""
+	}
+	u := *s.u
+	u.Host = net.JoinHostPort(host, strconv.Itoa(port))
+	u.Fragment = label
+	u.RawFragment = ""
+	return u.String()
+}
+
 type forwardTarget struct {
 	entry, peer                 database.NodePool
 	link                        *url.URL
+	spec                        forwardLinkSpec
 	port                        int
 	entryIdentity, peerIdentity string
 }
@@ -62,25 +94,120 @@ func forwardRevision(r database.PortForward) uint64 {
 	return r.Revision
 }
 
-func forwardingLink(n database.NodePool, protocol string) (*url.URL, int, error) {
-	raw := n.Links[protocol]
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "vless" || u.User == nil || contains(n.DisabledLinks, protocol) || n.TunnelEnabled {
-		return nil, 0, errors.New("落地缺少已启用的 VLESS TCP 传输")
+func isForwardableTCPTransport(transport string) bool {
+	switch strings.ToLower(strings.TrimSpace(transport)) {
+	case "", "tcp", "ws", "httpupgrade", "grpc", "http", "h2":
+		return true
+	default:
+		return false
 	}
-	if _, err = uuid.Parse(u.User.Username()); err != nil {
-		return nil, 0, errors.New("落地 VLESS UUID 无效")
+}
+
+func forwardNodeRoleValid(n database.NodePool) bool {
+	return n.RoutingType == 1 || n.RoutingType == 2
+}
+
+func forwardEntryEligible(n database.NodePool) bool {
+	return forwardNodeRoleValid(n) && !n.IsBlocked && !nodeQuotaBlocked(n) && !n.TunnelEnabled && n.TunnelID == "" && wgIPv4(n.IPV4)
+}
+
+func forwardPeerEligible(n database.NodePool) bool {
+	return forwardNodeRoleValid(n) && !n.IsBlocked && !nodeQuotaBlocked(n) && !n.TunnelEnabled && n.TunnelID == ""
+}
+
+func forwardingLink(n database.NodePool, protocol string) (forwardLinkSpec, int, error) {
+	raw := strings.TrimSpace(n.Links[protocol])
+	if raw == "" || contains(n.DisabledLinks, protocol) || n.TunnelEnabled {
+		return forwardLinkSpec{}, 0, errors.New("落地缺少已启用的 TCP 转发协议")
+	}
+	lower := strings.ToLower(raw)
+	if strings.HasPrefix(lower, "vmess://") {
+		decoded := safeBase64Decode(raw[8:])
+		if decoded == "" {
+			return forwardLinkSpec{}, 0, errors.New("落地 VMess 链接格式无效")
+		}
+		var body map[string]any
+		if err := json.Unmarshal([]byte(decoded), &body); err != nil {
+			return forwardLinkSpec{}, 0, errors.New("落地 VMess 链接格式无效")
+		}
+		idStr, _ := body["id"].(string)
+		if strings.TrimSpace(idStr) == "" {
+			return forwardLinkSpec{}, 0, errors.New("落地 VMess UUID 无效")
+		}
+		port := parseInt(body["port"])
+		if port < 1 || port > 65535 {
+			return forwardLinkSpec{}, 0, errors.New("落地监听端口无效")
+		}
+		netType := ""
+		if v, ok := body["net"]; ok && v != nil {
+			netType = fmt.Sprint(v)
+		}
+		if !isForwardableTCPTransport(netType) {
+			return forwardLinkSpec{}, 0, errors.New("此 VMess 传输不支持 TCP 透传")
+		}
+		return forwardLinkSpec{vmess: body}, port, nil
+	}
+
+	u, err := url.Parse(raw)
+	if err != nil {
+		return forwardLinkSpec{}, 0, errors.New("落地协议链接格式无效")
 	}
 	port, err := strconv.Atoi(u.Port())
 	if err != nil || port < 1 || port > 65535 {
-		return nil, 0, errors.New("落地监听端口无效")
+		return forwardLinkSpec{}, 0, errors.New("落地监听端口无效")
 	}
-	switch u.Query().Get("type") {
-	case "", "tcp", "ws", "httpupgrade", "grpc", "http", "h2":
+	switch strings.ToLower(u.Scheme) {
+	case "vless":
+		if u.User == nil {
+			return forwardLinkSpec{}, 0, errors.New("落地 VLESS UUID 无效")
+		}
+		if _, err = uuid.Parse(u.User.Username()); err != nil {
+			return forwardLinkSpec{}, 0, errors.New("落地 VLESS UUID 无效")
+		}
+		if !isForwardableTCPTransport(u.Query().Get("type")) {
+			return forwardLinkSpec{}, 0, errors.New("此 VLESS 传输不支持 TCP 透传")
+		}
+	case "trojan":
+		if u.User == nil || u.User.String() == "" {
+			return forwardLinkSpec{}, 0, errors.New("落地 Trojan 凭据无效")
+		}
+		if !isForwardableTCPTransport(u.Query().Get("type")) {
+			return forwardLinkSpec{}, 0, errors.New("此 Trojan 传输不支持 TCP 透传")
+		}
+	case "ss":
+		if u.User == nil || u.User.String() == "" {
+			return forwardLinkSpec{}, 0, errors.New("落地 Shadowsocks 凭据无效")
+		}
+	case "anytls":
+		if u.User == nil || u.User.String() == "" {
+			return forwardLinkSpec{}, 0, errors.New("落地 AnyTLS 凭据无效")
+		}
+		if !isForwardableTCPTransport(u.Query().Get("type")) {
+			return forwardLinkSpec{}, 0, errors.New("此 AnyTLS 传输不支持 TCP 透传")
+		}
+	case "socks5", "socks":
+		if u.Hostname() == "" {
+			return forwardLinkSpec{}, 0, errors.New("落地 SOCKS5 地址无效")
+		}
 	default:
-		return nil, 0, errors.New("此 VLESS 传输不支持 TCP 透传")
+		return forwardLinkSpec{}, 0, errors.New("该协议不支持 TCP 转发（仅支持 VLESS / Trojan / SS / VMess TCP / AnyTLS / SOCKS5）")
 	}
-	return u, port, nil
+	return forwardLinkSpec{u: u}, port, nil
+}
+
+// ForwardableProtocols returns sorted TCP-forwardable protocols enabled on a node.
+func ForwardableProtocols(n database.NodePool) []string {
+	if n.IsBlocked || n.TunnelEnabled || n.TunnelID != "" {
+		return []string{}
+	}
+	out := make([]string, 0, len(n.Links))
+	for proto := range n.Links {
+		if _, _, err := forwardingLink(n, proto); err == nil {
+			out = append(out, proto)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func entryPortConflict(db *gorm.DB, entry database.NodePool, port int) error {
@@ -112,8 +239,8 @@ func forwardNodes(db *gorm.DB, r database.PortForward) (t forwardTarget, err err
 	if r.EntryUUID == r.PeerUUID || db.First(&t.entry, "uuid = ?", r.EntryUUID).Error != nil || db.First(&t.peer, "uuid = ?", r.PeerUUID).Error != nil {
 		return t, errors.New("请选择不同的前置和落地节点")
 	}
-	if !wgNodeEligible(t.entry, "entry") || t.peer.RoutingType != 2 || t.peer.IsBlocked || nodeQuotaBlocked(t.peer) || t.peer.TunnelEnabled || t.peer.TunnelID != "" {
-		return t, errors.New("节点类型、流量限制或地址不满足条件")
+	if !forwardEntryEligible(t.entry) || !forwardPeerEligible(t.peer) {
+		return t, errors.New("节点状态、流量限制或地址不满足条件")
 	}
 	if r.Mode == "public" {
 		ip, e := netip.ParseAddr(t.peer.IPV4)
@@ -121,10 +248,11 @@ func forwardNodes(db *gorm.DB, r database.PortForward) (t forwardTarget, err err
 			return t, errors.New("公网模式需要可达的独立落地公网 IPv4")
 		}
 	}
-	t.link, t.port, err = forwardingLink(t.peer, r.Protocol)
+	t.spec, t.port, err = forwardingLink(t.peer, r.Protocol)
 	if err != nil {
 		return t, err
 	}
+	t.link = t.spec.u
 	t.entryIdentity, err = wgDefault.identityState(db, t.entry, false)
 	if err != nil {
 		return t, errors.New("前置 Agent 需要绑定独立身份")
@@ -721,11 +849,11 @@ func removeForward(ctx context.Context, r database.PortForward) {
 }
 
 func forwardedLink(t forwardTarget, r database.PortForward) string {
-	u := *t.link
-	u.Host = net.JoinHostPort(t.entry.IPV4, strconv.Itoa(r.EntryPort))
-	u.Fragment = fmt.Sprintf("%s → %s · %d", t.entry.Name, t.peer.Name, r.EntryPort)
-	u.RawFragment = ""
-	return u.String()
+	spec := t.spec
+	if spec.u == nil && spec.vmess == nil {
+		spec.u = t.link
+	}
+	return spec.rewrite(t.entry.IPV4, r.EntryPort, fmt.Sprintf("%s → %s · %d", t.entry.Name, t.peer.Name, r.EntryPort))
 }
 
 // PortForwardNodeInUse reports whether nodeUUID participates in any port-forward route.

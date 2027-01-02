@@ -299,6 +299,8 @@ const login = renderComponents("login.html").replace(/{{if .Error}}[\s\S]*?{{end
       }
       await row.locator(".node-actions-toggle").click();
       assert.ok(await row.locator(".wa-act-edit").isVisible());
+      assert.equal(await row.locator(".wa-act-relay").getAttribute("href"), "/relays?node=node-2");
+      assert.ok(await row.evaluate(el => el.scrollWidth <= el.clientWidth + 1), "node actions overflow " + width);
       await page.goto("https://panel.test/login");
       await capture("login",width);
       assert.equal(await page.locator(".input-group label:visible").count(), 2);

@@ -60,15 +60,11 @@ func recoveryConfirmation(ends [2]recoveryEndpoint, recs [2]wgrelay.ForwardRecor
 	return wgHash(string(raw))
 }
 
-func resolveRecoveryEndpoint(ctx context.Context, uuid string, routingType int) (recoveryEndpoint, error) {
-	role := "entry"
-	if routingType == 2 {
-		role = "landing"
-	}
+func resolveRecoveryEndpoint(ctx context.Context, uuid string, role string) (recoveryEndpoint, error) {
 	e := recoveryEndpoint{UUID: uuid, Role: role}
 	db := database.DB.WithContext(ctx)
 	var node database.NodePool
-	if e.UUID == "" || db.Where("uuid = ? AND routing_type = ?", e.UUID, routingType).First(&node).Error != nil {
+	if e.UUID == "" || db.Where("uuid = ? AND routing_type IN ?", e.UUID, []int{1, 2}).First(&node).Error != nil {
 		return e, errForwardRecovery
 	}
 	pin, err := wgDefault.identityState(db, node, false)
@@ -85,6 +81,7 @@ func recoveryEndpoints(ctx context.Context, req ForwardRecoveryRequest) ([2]reco
 	if req.EntryUUID == "" && req.PeerUUID == "" {
 		return ends, errForwardRecovery
 	}
+	roles := [2]string{"entry", "landing"}
 	for i, uuid := range [2]string{req.EntryUUID, req.PeerUUID} {
 		if uuid == "" {
 			if !singleSideRetire {
@@ -92,7 +89,7 @@ func recoveryEndpoints(ctx context.Context, req ForwardRecoveryRequest) ([2]reco
 			}
 			continue
 		}
-		e, err := resolveRecoveryEndpoint(ctx, uuid, i+1)
+		e, err := resolveRecoveryEndpoint(ctx, uuid, roles[i])
 		if err != nil {
 			return ends, err
 		}
@@ -152,9 +149,9 @@ func ScanForwardResiduals(ctx context.Context) (ForwardRecoveryScanResult, error
 	}
 
 	type scannedNode struct {
-		node database.NodePool
-		end  recoveryEndpoint
-		idx  int
+		node    database.NodePool
+		install string
+		pin     string
 	}
 	var active []scannedNode
 	var skipped []string
@@ -170,46 +167,46 @@ func ScanForwardResiduals(ctx context.Context) (ForwardRecoveryScanResult, error
 			skipped = append(skipped, label+"（离线或未绑定）")
 			continue
 		}
-		idx := 0
-		role := "entry"
-		if n.RoutingType == 2 {
-			idx = 1
-			role = "landing"
-		}
-		active = append(active, scannedNode{
-			node: n,
-			end:  recoveryEndpoint{UUID: n.UUID, Install: n.InstallID, Pin: pin, Role: role, IP: n.IPV4},
-			idx:  idx,
-		})
+		active = append(active, scannedNode{node: n, install: n.InstallID, pin: pin})
 	}
 
 	type nodeReport struct {
 		sn      scannedNode
-		records []wgrelay.ForwardRecord
+		ends    [2]recoveryEndpoint
+		records [2][]wgrelay.ForwardRecord
 		err     error
 	}
 	reports := make([]nodeReport, len(active))
 	sem := make(chan struct{}, 6)
 	var wg sync.WaitGroup
+	roles := [2]string{"entry", "landing"}
 	for i, sn := range active {
 		wg.Add(1)
 		go func(i int, sn scannedNode) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			raw, err := sendBoundCommand(ctx, sn.end.Install, sn.end.Pin, "wg-forward-inspect", wgrelay.ForwardRecord{EntryPort: 0, Role: sn.end.Role})
-			var recs []wgrelay.ForwardRecord
-			if err != nil || json.Unmarshal(raw, &recs) != nil || recs == nil {
-				reports[i] = nodeReport{sn: sn, err: errors.New("检查失败或 Agent 需升级")}
-				return
-			}
-			for _, rec := range recs {
-				if !validRecoveryRecord(rec, sn.end.Role, 0) {
-					reports[i] = nodeReport{sn: sn, err: errForwardRecovery}
+			rep := nodeReport{sn: sn}
+			for idx, role := range roles {
+				end := recoveryEndpoint{UUID: sn.node.UUID, Install: sn.install, Pin: sn.pin, Role: role, IP: sn.node.IPV4}
+				raw, err := sendBoundCommand(ctx, end.Install, end.Pin, "wg-forward-inspect", wgrelay.ForwardRecord{EntryPort: 0, Role: role})
+				var recs []wgrelay.ForwardRecord
+				if err != nil || json.Unmarshal(raw, &recs) != nil || recs == nil {
+					rep.err = errors.New("检查失败或 Agent 需升级")
+					reports[i] = rep
 					return
 				}
+				for _, rec := range recs {
+					if !validRecoveryRecord(rec, role, 0) {
+						rep.err = errForwardRecovery
+						reports[i] = rep
+						return
+					}
+				}
+				rep.ends[idx] = end
+				rep.records[idx] = recs
 			}
-			reports[i] = nodeReport{sn: sn, records: recs}
+			reports[i] = rep
 		}(i, sn)
 	}
 	wg.Wait()
@@ -231,24 +228,27 @@ func ScanForwardResiduals(ctx context.Context) (ForwardRecoveryScanResult, error
 			continue
 		}
 		scanned++
-		if rep.sn.end.IP != "" {
-			byIP[rep.sn.idx][rep.sn.end.IP] = append(byIP[rep.sn.idx][rep.sn.end.IP], rep.sn.end)
-		}
-		for _, rec := range rep.records {
-			if known[rec.PairID] {
-				continue
+		for idx := 0; idx < 2; idx++ {
+			end := rep.ends[idx]
+			if end.IP != "" {
+				byIP[idx][end.IP] = append(byIP[idx][end.IP], end)
 			}
-			fp := found[rec.PairID]
-			if fp == nil {
-				fp = &foundPair{port: rec.EntryPort}
-				found[rec.PairID] = fp
+			for _, rec := range rep.records[idx] {
+				if known[rec.PairID] {
+					continue
+				}
+				fp := found[rec.PairID]
+				if fp == nil {
+					fp = &foundPair{port: rec.EntryPort}
+					found[rec.PairID] = fp
+				}
+				if fp.port != rec.EntryPort || fp.recs[idx].PairID != "" {
+					fp.invalid = true
+					continue
+				}
+				fp.ends[idx] = end
+				fp.recs[idx] = rec
 			}
-			if fp.port != rec.EntryPort || fp.recs[rep.sn.idx].PairID != "" {
-				fp.invalid = true
-				continue
-			}
-			fp.ends[rep.sn.idx] = rep.sn.end
-			fp.recs[rep.sn.idx] = rec
 		}
 	}
 

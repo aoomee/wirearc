@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -310,5 +311,106 @@ func TestQuotaSharedLandingWithInactiveRoutes(t *testing.T) {
 	must23(t, db.First(&untouched, "id = ?", old.ID).Error)
 	if stopped.Revision != r.Revision+2 || untouched.Revision != old.Revision {
 		t.Fatal("expected only the enabled route to receive a stop")
+	}
+}
+
+func TestPortForwardFlexibleRolesAndAllTCPProtocols(t *testing.T) {
+	c, _ := newWGTest(t)
+	prevDB := database.DB
+	database.DB = c.db
+	t.Cleanup(func() { database.DB = prevDB })
+	if err := c.db.AutoMigrate(&database.PortForward{}, &database.ForwardGroup{}); err != nil {
+		t.Fatal(err)
+	}
+
+	vmessWS := "vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"orig-vmess","add":"198.51.100.3","port":"20001","id":"11111111-1111-4111-8111-111111111111","aid":"0","net":"ws","type":"none","host":"ws.example.com","path":"/ws","tls":"tls","sni":"ws.example.com"}`))
+	vmessQUIC := "vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"orig-quic","add":"198.51.100.3","port":"20002","id":"11111111-1111-4111-8111-111111111111","aid":"0","net":"quic","type":"none","tls":"tls"}`))
+
+	directB := database.NodePool{
+		UUID:        "direct-b",
+		InstallID:   "dddddddddddd",
+		Name:        "Direct-B",
+		RoutingType: 1,
+		IPV4:        "198.51.100.3",
+		Links: map[string]string{
+			"reality":    "vless://11111111-1111-4111-8111-111111111111@198.51.100.3:8443?security=reality&type=tcp&sni=example.com&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=1234#raw",
+			"trojan":     "trojan://secretpass@198.51.100.3:9443?sni=example.com&allowInsecure=1#raw",
+			"ss":         "ss://2022-blake3-aes-128-gcm:c2VjcmV0a2V5MTIzNDU2@198.51.100.3:10443#raw",
+			"vmess_ws":   vmessWS,
+			"anytls":     "anytls://anypass@198.51.100.3:11443?security=tls&sni=example.com&type=tcp#raw",
+			"socks5":     "socks5://user:pass@198.51.100.3:12443#raw",
+			"hy2":        "hysteria2://hy2pass@198.51.100.3:13443?sni=example.com#raw",
+			"tuic":       "tuic://11111111-1111-4111-8111-111111111111:tuicpass@198.51.100.3:14443#raw",
+			"vmess_quic": vmessQUIC,
+		},
+		DisabledLinks: []string{"socks5"},
+	}
+	if err := c.db.Create(&directB).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := c.db.Create(&database.AgentIdentity{
+		NodeUUID: directB.UUID, InstallID: directB.InstallID, Bound: true, SecretHash: strings.Repeat("d", 64),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// ForwardableProtocols exposes enabled TCP protocols and excludes UDP-only / disabled ones.
+	gotProtos := ForwardableProtocols(directB)
+	wantProtos := []string{"anytls", "reality", "ss", "trojan", "vmess_ws"}
+	if strings.Join(gotProtos, ",") != strings.Join(wantProtos, ",") {
+		t.Fatalf("ForwardableProtocols = %v, want %v", gotProtos, wantProtos)
+	}
+
+	// Direct (routing_type=1) -> Direct (routing_type=1) is allowed across all TCP protocols.
+	for i, proto := range []string{"trojan", "ss", "vmess_ws", "anytls"} {
+		port := 19000 + i
+		if err := CreateForward(ForwardRequest{
+			EntryUUID: "entry", PeerUUID: "direct-b", EntryPort: port, Mode: "wireguard", Protocol: proto,
+		}); err != nil {
+			t.Fatalf("CreateForward(%s) on routing_type=1 peer failed: %v", proto, err)
+		}
+		var row database.PortForward
+		if err := c.db.First(&row, "entry_port = ?", port).Error; err != nil {
+			t.Fatal(err)
+		}
+		target, err := forwardNodes(c.db, row)
+		if err != nil {
+			t.Fatalf("forwardNodes(%s): %v", proto, err)
+		}
+		rewritten := forwardedLink(target, row)
+		parsed := ParseLinkToClashNode(rewritten, "")
+		if parsed == nil || parsed.Server != target.entry.IPV4 || parsed.Port != port {
+			t.Fatalf("ParseLinkToClashNode(%s) = %+v from %q", proto, parsed, rewritten)
+		}
+		ddnsLink, err := groupUnifiedDDNSLink(directB, database.ForwardGroup{
+			Name: "DDNS-" + proto, Protocol: proto, DDNSDomain: "relay.example.org", EntryPort: port,
+		})
+		if err != nil {
+			t.Fatalf("groupUnifiedDDNSLink(%s): %v", proto, err)
+		}
+		parsedDDNS := ParseLinkToClashNode(ddnsLink, "")
+		if parsedDDNS == nil || parsedDDNS.Server != "relay.example.org" || parsedDDNS.Port != port || parsedDDNS.Name != "DDNS-"+proto {
+			t.Fatalf("ParseLinkToClashNode(DDNS %s) = %+v from %q", proto, parsedDDNS, ddnsLink)
+		}
+	}
+
+	// Landing (routing_type=2) -> Direct (routing_type=1) is also allowed (decoupled grouping).
+	if err := CreateForward(ForwardRequest{
+		EntryUUID: "landing", PeerUUID: "direct-b", EntryPort: 19100, Mode: "wireguard", Protocol: "trojan",
+	}); err != nil {
+		t.Fatalf("CreateForward(routing_type=2 -> routing_type=1) failed: %v", err)
+	}
+
+	// Self-loop, disabled protocol, and UDP-only protocols remain rejected.
+	for _, bad := range []ForwardRequest{
+		{EntryUUID: "direct-b", PeerUUID: "direct-b", EntryPort: 19200, Mode: "wireguard", Protocol: "trojan"},
+		{EntryUUID: "entry", PeerUUID: "direct-b", EntryPort: 19201, Mode: "wireguard", Protocol: "socks5"},
+		{EntryUUID: "entry", PeerUUID: "direct-b", EntryPort: 19202, Mode: "wireguard", Protocol: "hy2"},
+		{EntryUUID: "entry", PeerUUID: "direct-b", EntryPort: 19203, Mode: "wireguard", Protocol: "tuic"},
+		{EntryUUID: "entry", PeerUUID: "direct-b", EntryPort: 19204, Mode: "wireguard", Protocol: "vmess_quic"},
+	} {
+		if err := CreateForward(bad); err == nil {
+			t.Fatalf("expected rejection for %+v", bad)
+		}
 	}
 }
