@@ -189,7 +189,20 @@ function group(i, inputs) {
     assert.equal(await page.evaluate(() => document.activeElement.id), "create");
     assert.equal(await page.locator(".mode button").count(), 4);
     assert.equal(await page.isVisible("#query"), false);
-    await click('[data-filter="ready"]');
+    // Inspect the indicator between press and release without sampling a running transition.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const indicatorSlot = () => page.locator(".mode").evaluate((dock) => {
+      const style = getComputedStyle(dock, "::before");
+      return new DOMMatrix(style.transform).m41 / parseFloat(style.width);
+    });
+    await click("#toggleQuery");
+    await page.hover('[data-filter="ready"]');
+    await page.mouse.down();
+    assert.equal(await indicatorSlot(), 1, "pressing a filter must not flash back to All");
+    await page.mouse.up();
+    assert.equal(await indicatorSlot(), 2);
+    assert.ok(await page.locator('[data-filter="ready"]:focus').count());
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     assert.equal(await text("#scope"), "已配置");
     await click("#toggleQuery");
     assert.equal(await page.evaluate(() => document.activeElement.id), "query");

@@ -3921,6 +3921,11 @@ main:has(#library:not([hidden])) > footer {
       library();
     }
   }
+  // Keep the search indicator in place until click commits the new filter.
+  document.querySelector(".filters .mode").addEventListener("mousedown", (event) => {
+    if (event.button === 0 && document.activeElement === $("query") && event.target.closest("[data-filter]"))
+      event.preventDefault();
+  });
   $("toggleQuery").onclick = () => setSearch($("query").hidden);
   $("query").onkeydown = (event) => {
     if (event.key !== "Escape") return;
@@ -4025,9 +4030,11 @@ main:has(#library:not([hidden])) > footer {
     const d = btn.dataset;
     if (d.open !== undefined) openLine(lines[+d.open].id, d.branch !== undefined ? +d.branch : 0);
     if (d.filter || btn.id === "clear") {
+      const fromSearch = document.activeElement === $("query");
       filter = d.filter || "all";
       if (filter === "all" || !$("query").value) setSearch(false);
       else library();
+      if (fromSearch && d.filter) btn.focus({ preventScroll: true });
     }
     if (d.new !== undefined) editBranch("new");
     if (!line) return;
