@@ -143,35 +143,36 @@ func saveNodeTrafficPointsBatchOnce(items []TrafficBatchItem, reportedAt time.Ti
 
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
 		var nodes []database.NodePool
-		if err := tx.Select("uuid", "install_id").Where("install_id IN ?", installIDs).Find(&nodes).Error; err != nil {
+		if err := tx.Select("uuid", "install_id", "traffic_cycle").Where("install_id IN ?", installIDs).Find(&nodes).Error; err != nil {
 			return err
 		}
 		if len(nodes) == 0 {
 			return nil
 		}
-		uuidByInstall := make(map[string]string, len(nodes))
-		for _, n := range nodes {
-			uuidByInstall[n.InstallID] = n.UUID
+		byInstall := make(map[string]*database.NodePool, len(nodes))
+		for i := range nodes {
+			byInstall[nodes[i].InstallID] = &nodes[i]
 		}
 
 		records := make([]database.NodeTrafficStat, 0, len(nodes))
 		savedUUIDs = make([]string, 0, len(nodes))
 		for _, item := range items {
 			iid := strings.TrimSpace(item.InstallID)
-			uid, ok := uuidByInstall[iid]
-			if !ok || uid == "" {
+			node := byInstall[iid]
+			if node == nil || node.UUID == "" {
 				continue
 			}
 			records = append(records, database.NodeTrafficStat{
-				NodeUUID:   uid,
-				ReportedAt: reportedAt,
-				HourKey:    hk,
-				TwoHourKey: thk,
-				DayKey:     dk,
-				TXBytes:    item.TXBytes,
-				RXBytes:    item.RXBytes,
+				NodeUUID:     node.UUID,
+				TrafficCycle: node.TrafficCycle,
+				ReportedAt:   reportedAt,
+				HourKey:      hk,
+				TwoHourKey:   thk,
+				DayKey:       dk,
+				TXBytes:      item.TXBytes,
+				RXBytes:      item.RXBytes,
 			})
-			savedUUIDs = append(savedUUIDs, uid)
+			savedUUIDs = append(savedUUIDs, node.UUID)
 		}
 		if len(records) == 0 {
 			return nil
@@ -196,6 +197,8 @@ func saveNodeTrafficPointsBatchOnce(items []TrafficBatchItem, reportedAt time.Ti
 
 // SaveNodeTrafficPointsBatch 批量写入多个节点的历史流量采样点，并节流执行过期清理。
 func SaveNodeTrafficPointsBatch(items []TrafficBatchItem, reportedAt time.Time) error {
+	trafficCycleMu.RLock()
+	defer trafficCycleMu.RUnlock()
 	trafficHistoryCountMu.RLock()
 	defer trafficHistoryCountMu.RUnlock()
 	return saveNodeTrafficPointsBatchLocked(items, reportedAt)
@@ -238,13 +241,14 @@ func saveNodeTrafficPointOnce(installID string, rxBytes, txBytes int64, reported
 		found = true
 
 		rec := database.NodeTrafficStat{
-			NodeUUID:   node.UUID,
-			ReportedAt: reportedAt,
-			HourKey:    hourKey(reportedAt),
-			TwoHourKey: twoHourKey(reportedAt),
-			DayKey:     dayKey(reportedAt),
-			TXBytes:    txBytes,
-			RXBytes:    rxBytes,
+			NodeUUID:     node.UUID,
+			TrafficCycle: node.TrafficCycle,
+			ReportedAt:   reportedAt,
+			HourKey:      hourKey(reportedAt),
+			TwoHourKey:   twoHourKey(reportedAt),
+			DayKey:       dayKey(reportedAt),
+			TXBytes:      txBytes,
+			RXBytes:      rxBytes,
 		}
 		if err := tx.Create(&rec).Error; err != nil {
 			return err
@@ -433,7 +437,7 @@ func cleanupExpiredTrafficStats(tx *gorm.DB, now time.Time, retentionDays int) e
 		}
 		if found {
 			if err := tx.Model(&database.NodePool{}).Where("uuid = ?", c.NodeUUID).
-				UpdateColumns(map[string]any{"traffic_history_base_up": last.TXBytes, "traffic_history_base_down": last.RXBytes}).Error; err != nil {
+				UpdateColumns(map[string]any{"traffic_history_base_cycle": last.TrafficCycle, "traffic_history_base_up": last.TXBytes, "traffic_history_base_down": last.RXBytes}).Error; err != nil {
 				return err
 			}
 		}
@@ -502,6 +506,8 @@ func SaveNodeTrafficPointOnly(installID string, rxBytes, txBytes int64, reported
 		reportedAt = time.Now()
 	}
 
+	trafficCycleMu.RLock()
+	defer trafficCycleMu.RUnlock()
 	found, err := saveNodeTrafficPointOnce(installID, rxBytes, txBytes, reportedAt)
 	if err == nil {
 		return found, nil
@@ -570,9 +576,39 @@ func trafficSampleOrder(db *gorm.DB, descending bool) string {
 
 func trafficBeforeHour(db *gorm.DB, uuid string, key int) (database.NodeTrafficStat, bool, error) {
 	var row database.NodeTrafficStat
-	res := db.Select("tx_bytes", "rx_bytes").Where("node_uuid = ? AND hour_key < ?", uuid, key).
+	res := db.Select("tx_bytes", "rx_bytes", "traffic_cycle").Where("node_uuid = ? AND hour_key < ?", uuid, key).
 		Order(trafficSampleOrder(db, true)).Limit(1).Find(&row)
 	return row, res.RowsAffected > 0, res.Error
+}
+
+// A reset can be followed by a sample larger than the previous cycle's
+// final count. Only subtract counters from the same billing cycle. Keep
+// the per-direction rollback fallback for pre-migration samples (cycle 0).
+type trafficReading struct{ up, down, cycle int64 }
+
+func readingOf(s *database.NodeTrafficStat) trafficReading {
+	return trafficReading{s.TXBytes, s.RXBytes, s.TrafficCycle}
+}
+
+func historyBase(n *database.NodePool) trafficReading {
+	if n.TrafficHistoryBaseUp == nil || n.TrafficHistoryBaseDown == nil {
+		return trafficReading{}
+	}
+	return trafficReading{*n.TrafficHistoryBaseUp, *n.TrafficHistoryBaseDown, n.TrafficHistoryBaseCycle}
+}
+
+func (prev *trafficReading) advance(s *database.NodeTrafficStat) (up, down int64) {
+	up, down = s.TXBytes, s.RXBytes
+	if prev.cycle == s.TrafficCycle {
+		if up >= prev.up {
+			up -= prev.up
+		}
+		if down >= prev.down {
+			down -= prev.down
+		}
+	}
+	*prev = readingOf(s)
+	return
 }
 
 // GetTrafficConsumptionRank 返回节点流量消耗排行榜（支持按日期查询历史）。
@@ -597,7 +633,7 @@ func GetTrafficConsumptionRank(limit int, rankDate string) (*TrafficConsumptionR
 
 	var nodes []database.NodePool
 	if err := database.DB.
-		Select("uuid", "install_id", "name", "region", "traffic_limit", "traffic_limit_type", "traffic_up", "traffic_down", "traffic_update_at", "updated_at", "traffic_history_base_up", "traffic_history_base_down").
+		Select("uuid", "install_id", "name", "region", "traffic_limit", "traffic_limit_type", "traffic_up", "traffic_down", "traffic_update_at", "updated_at", "traffic_history_base_up", "traffic_history_base_down", "traffic_history_base_cycle").
 		Where("install_id <> ?", "").
 		Order("updated_at DESC").
 		Find(&nodes).Error; err != nil {
@@ -609,24 +645,16 @@ func GetTrafficConsumptionRank(limit int, rankDate string) (*TrafficConsumptionR
 
 	var samples []database.NodeTrafficStat
 	if err := database.DB.
-		Select("node_uuid", "reported_at", "tx_bytes", "rx_bytes").
+		Select("node_uuid", "reported_at", "tx_bytes", "rx_bytes", "traffic_cycle").
 		Where("day_key = ?", targetDayKey).
 		Order("node_uuid ASC, " + trafficSampleOrder(database.DB, false)).
 		Find(&samples).Error; err != nil {
 		return nil, err
 	}
 
-	type trafficPair struct {
-		up   int64
-		down int64
-	}
-
-	prevRaw := make(map[string]trafficPair, len(nodes))
-	baseline := make(map[string]trafficPair, len(nodes))
-	for _, n := range nodes {
-		if n.TrafficHistoryBaseUp != nil && n.TrafficHistoryBaseDown != nil {
-			baseline[n.UUID] = trafficPair{up: *n.TrafficHistoryBaseUp, down: *n.TrafficHistoryBaseDown}
-		}
+	previous := make(map[string]trafficReading, len(nodes))
+	for i := range nodes {
+		previous[nodes[i].UUID] = historyBase(&nodes[i])
 	}
 	upByNode := make(map[string]int64, len(nodes))
 	downByNode := make(map[string]int64, len(nodes))
@@ -644,37 +672,16 @@ func GetTrafficConsumptionRank(limit int, rankDate string) (*TrafficConsumptionR
 			return nil, err
 		}
 		if found {
-			baseline[s.NodeUUID] = trafficPair{up: b.TXBytes, down: b.RXBytes}
+			previous[s.NodeUUID] = readingOf(&b)
 		}
 	}
 
 	for _, s := range samples {
-		currUp := s.TXBytes
-		currDown := s.RXBytes
-
-		base, hasBase := baseline[s.NodeUUID]
-		prev, hasPrev := prevRaw[s.NodeUUID]
-
-		deltaUp := currUp
-		deltaDown := currDown
-		if hasPrev {
-			deltaUp = currUp - prev.up
-			deltaDown = currDown - prev.down
-		} else if hasBase {
-			deltaUp = currUp - base.up
-			deltaDown = currDown - base.down
-		}
-
-		if deltaUp < 0 {
-			deltaUp = currUp
-		}
-		if deltaDown < 0 {
-			deltaDown = currDown
-		}
-
+		prev := previous[s.NodeUUID]
+		deltaUp, deltaDown := prev.advance(&s)
 		upByNode[s.NodeUUID] += deltaUp
 		downByNode[s.NodeUUID] += deltaDown
-		prevRaw[s.NodeUUID] = trafficPair{up: currUp, down: currDown}
+		previous[s.NodeUUID] = prev
 
 		if lastAtByNode[s.NodeUUID].IsZero() || s.ReportedAt.After(lastAtByNode[s.NodeUUID]) {
 			lastAtByNode[s.NodeUUID] = s.ReportedAt
@@ -787,7 +794,7 @@ func QueryTrafficSeries(opts TrafficSeriesOptions) (*TrafficSeriesResult, error)
 	}
 
 	var node database.NodePool
-	if err := database.DB.Select("uuid", "name", "traffic_history_base_up", "traffic_history_base_down").Where("uuid = ?", nodeUUID).First(&node).Error; err != nil {
+	if err := database.DB.Select("uuid", "name", "traffic_history_base_up", "traffic_history_base_down", "traffic_history_base_cycle").Where("uuid = ?", nodeUUID).First(&node).Error; err != nil {
 		return nil, err
 	}
 
@@ -802,7 +809,7 @@ func QueryTrafficSeries(opts TrafficSeriesOptions) (*TrafficSeriesResult, error)
 
 	var samples []database.NodeTrafficStat
 	if err := database.DB.
-		Select("reported_at", "hour_key", "tx_bytes", "rx_bytes").
+		Select("reported_at", "hour_key", "tx_bytes", "rx_bytes", "traffic_cycle").
 		Where("node_uuid = ? AND hour_key >= ? AND hour_key <= ?", nodeUUID, hourKey(startHour), hourKey(endHour)).
 		Order(trafficSampleOrder(database.DB, false)).
 		Find(&samples).Error; err != nil {
@@ -813,37 +820,17 @@ func QueryTrafficSeries(opts TrafficSeriesOptions) (*TrafficSeriesResult, error)
 	if err != nil {
 		return nil, err
 	}
-	baselineUp, baselineDown := baseline.TXBytes, baseline.RXBytes
-	if !hasBaseline && mode == "increment" && node.TrafficHistoryBaseUp != nil && node.TrafficHistoryBaseDown != nil {
-		hasBaseline = true
-		baselineUp, baselineDown = *node.TrafficHistoryBaseUp, *node.TrafficHistoryBaseDown
+	prev := readingOf(&baseline)
+	if !hasBaseline && mode == "increment" {
+		prev = historyBase(&node)
 	}
-
 	if hasDate && opts.Raw {
 		points := make([]TrafficSeriesPoint, 0, len(samples))
-		prevUp := baselineUp
-		prevDown := baselineDown
-		hasPrev := hasBaseline
-
 		for _, s := range samples {
-			up := s.TXBytes
-			down := s.RXBytes
-
-			outUp := up
-			outDown := down
+			outUp, outDown := s.TXBytes, s.RXBytes
 			if mode == "increment" {
-				if hasPrev {
-					outUp = up - prevUp
-					outDown = down - prevDown
-					if outUp < 0 {
-						outUp = up
-					}
-					if outDown < 0 {
-						outDown = down
-					}
-				}
+				outUp, outDown = prev.advance(&s)
 			}
-
 			points = append(points, TrafficSeriesPoint{
 				Time:       s.ReportedAt.Format(time.RFC3339),
 				Label:      s.ReportedAt.Local().Format("15:04"),
@@ -852,9 +839,6 @@ func QueryTrafficSeries(opts TrafficSeriesOptions) (*TrafficSeriesResult, error)
 				TotalBytes: outUp + outDown,
 			})
 
-			prevUp = up
-			prevDown = down
-			hasPrev = true
 		}
 
 		return &TrafficSeriesResult{
@@ -871,27 +855,12 @@ func QueryTrafficSeries(opts TrafficSeriesOptions) (*TrafficSeriesResult, error)
 	// 使用 HourKey 整数（存储时基于本地时间计算）作为 map key，
 	// 避免 SQLite 返回 UTC 时区的 ReportedAt 与本地时间 ts 比较失配导致所有桶为零。
 	aggByHour := make(map[int]hourlyAgg, hours+2)
-	prevUp := baselineUp
-	prevDown := baselineDown
-	hasPrev := hasBaseline
-
 	for _, s := range samples {
 		key := s.HourKey // 已在写入时用本地时间计算，与输出循环 hourKey(ts) 对齐
 		agg := aggByHour[key]
 		agg.Has = true
 
-		upDelta := s.TXBytes
-		downDelta := s.RXBytes
-		if hasPrev {
-			upDelta = s.TXBytes - prevUp
-			downDelta = s.RXBytes - prevDown
-			if upDelta < 0 {
-				upDelta = s.TXBytes
-			}
-			if downDelta < 0 {
-				downDelta = s.RXBytes
-			}
-		}
+		upDelta, downDelta := prev.advance(&s)
 		agg.SumUp += upDelta
 		agg.SumDown += downDelta
 
@@ -902,14 +871,11 @@ func QueryTrafficSeries(opts TrafficSeriesOptions) (*TrafficSeriesResult, error)
 		}
 		aggByHour[key] = agg
 
-		prevUp = s.TXBytes
-		prevDown = s.RXBytes
-		hasPrev = true
 	}
 
 	points := make([]TrafficSeriesPoint, 0, hours)
-	runningUp := baselineUp
-	runningDown := baselineDown
+	runningUp := baseline.TXBytes
+	runningDown := baseline.RXBytes
 
 	for ts := startHour; !ts.After(endHour); ts = ts.Add(time.Duration(intervalHours) * time.Hour) {
 		intervalEnd := ts.Add(time.Duration(intervalHours) * time.Hour)

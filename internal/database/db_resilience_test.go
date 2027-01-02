@@ -243,7 +243,7 @@ func seedMigrationSourceAndTarget(t *testing.T, srcDB, dstDB *gorm.DB) {
 		t.Fatal(err)
 	}
 	srcNodes := []NodePool{
-		{UUID: "src-entry", InstallID: "srcentry0001", Name: "SrcEntry", RoutingType: 1, IPV4: "198.51.100.1"},
+		{UUID: "src-entry", InstallID: "srcentry0001", Name: "SrcEntry", RoutingType: 1, IPV4: "198.51.100.1", TrafficCycle: 3, TrafficHistoryBaseCycle: 1},
 		{UUID: "src-land", InstallID: "srcland00002", Name: "SrcLand", RoutingType: 2, IPV4: "198.51.100.2"},
 	}
 	for _, n := range srcNodes {
@@ -293,14 +293,15 @@ func seedMigrationSourceAndTarget(t *testing.T, srcDB, dstDB *gorm.DB) {
 	// 12 traffic stat rows with gaps in IDs (10, 20, ..., 120) to verify stable PK keyset pagination.
 	for i := 1; i <= 12; i++ {
 		st := NodeTrafficStat{
-			ID:         uint64(i * 10),
-			NodeUUID:   "src-entry",
-			ReportedAt: now.Add(time.Duration(i) * time.Minute),
-			HourKey:    2026120100 + i%24,
-			TwoHourKey: 2026120100,
-			DayKey:     20261201,
-			TXBytes:    int64(i * 1000),
-			RXBytes:    int64(i * 2000),
+			ID:           uint64(i * 10),
+			TrafficCycle: int64(2 + i/7),
+			NodeUUID:     "src-entry",
+			ReportedAt:   now.Add(time.Duration(i) * time.Minute),
+			HourKey:      2026120100 + i%24,
+			TwoHourKey:   2026120100,
+			DayKey:       20261201,
+			TXBytes:      int64(i * 1000),
+			RXBytes:      int64(i * 2000),
 		}
 		if err := srcDB.Create(&st).Error; err != nil {
 			t.Fatal(err)
@@ -405,6 +406,14 @@ func verifyRollbackAndRetry(t *testing.T, srcDB, dstDB *gorm.DB) {
 	if len(migratedStats) != 12 || migratedStats[0].ID != 10 || migratedStats[11].ID != 120 {
 		t.Fatalf("keyset pagination lost or reordered rows: len=%d first=%d last=%d",
 			len(migratedStats), migratedStats[0].ID, migratedStats[len(migratedStats)-1].ID)
+	}
+
+	var migratedNode NodePool
+	if err := dstDB.First(&migratedNode, "uuid = ?", "src-entry").Error; err != nil {
+		t.Fatal(err)
+	}
+	if migratedNode.TrafficCycle != 3 || migratedNode.TrafficHistoryBaseCycle != 1 || migratedStats[0].TrafficCycle != 2 || migratedStats[11].TrafficCycle != 3 {
+		t.Fatal("billing cycle lost when migrating history or node counters")
 	}
 
 	// 3. First new insert after migration (auto-increment ID) must succeed without PK collision.
@@ -757,5 +766,39 @@ func TestRelayCanvasLegacySchemaUpgrade(t *testing.T) {
 		if g.CanvasID != "" || g.CanvasName != "" || g.Name != "旧线路" || g.ActiveRouteID != "active" || g.Switchback || g.DDNSKeySecret != "test-only" {
 			t.Fatal("upgrade modified legacy group state")
 		}
+	}
+}
+
+func TestUpgradeExistingTrafficHistory(t *testing.T) {
+	db := openIsolatedSQLite(t, filepath.Join(t.TempDir(), "legacy.db"))
+	if err := autoMigrateAll(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&NodePool{UUID: "legacy", InstallID: "legacy-id", TrafficUp: 120}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&NodeTrafficStat{NodeUUID: "legacy", ReportedAt: time.Now(), TXBytes: 100}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{"ALTER TABLE node_pool DROP COLUMN traffic_cycle", "ALTER TABLE node_pool DROP COLUMN traffic_history_base_cycle", "ALTER TABLE node_traffic_stats DROP COLUMN traffic_cycle"} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if err := autoMigrateAll(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var n NodePool
+	var stat NodeTrafficStat
+	if err := db.First(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&stat).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n.TrafficUp != 120 || stat.TXBytes != 100 || n.TrafficCycle != 0 || stat.TrafficCycle != 0 || n.TrafficHistoryBaseCycle != 0 {
+		t.Fatal("legacy traffic history changed during upgrade")
 	}
 }

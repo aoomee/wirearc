@@ -358,6 +358,7 @@ func resetNodeTrafficCycle(node *database.NodePool, mode string, resetDay int, i
 			return nil
 		}
 		result = tx.Model(&database.NodePool{}).Where("uuid = ?", node.UUID).Updates(map[string]interface{}{
+			"traffic_cycle":                    gorm.Expr("traffic_cycle + 1"),
 			"traffic_up":                       int64(0),
 			"traffic_down":                     int64(0),
 			"traffic_update_at":                now,

@@ -263,13 +263,15 @@ type NodePool struct {
 	TrafficCounterTX              int64             `gorm:"column:traffic_counter_tx;default:0" json:"-"`                                       // 上次持久化时的网卡累计上传基线
 	AgentVersion                  string            `gorm:"column:agent_version;type:varchar(32);default:''" json:"agent_version"`              // Agent 版本号
 	TrafficHistoryCount           *int64            `gorm:"column:traffic_history_count" json:"traffic_history_count"`                          // 历史流量记录条数（写入计数，NULL表示未初始化需查库）
-	TrafficHistoryBaseUp          *int64            `gorm:"column:traffic_history_base_up" json:"-"`                                            // 最早保留样本之前的上传累计值
-	TrafficHistoryBaseDown        *int64            `gorm:"column:traffic_history_base_down" json:"-"`                                          // 最早保留样本之前的下载累计值
-	TunnelEnabled                 bool              `gorm:"column:tunnel_enabled;default:false" json:"tunnel_enabled"`                          // 是否启用 tunnel 加速
-	TunnelID                      string            `gorm:"column:tunnel_id;type:varchar(64);default:''" json:"tunnel_id"`                      // 节点绑定的 Tunnel ID
-	TunnelToken                   string            `gorm:"column:tunnel_token;type:text;default:''" json:"-"`                                  // 节点专属 Tunnel Token（仅服务端保留，严禁序列化下发）
-	TunnelName                    string            `gorm:"column:tunnel_name;type:varchar(128);default:''" json:"tunnel_name"`                 // 节点 Tunnel 名称
-	TunnelDomain                  string            `gorm:"column:tunnel_domain;type:varchar(255);default:''" json:"tunnel_domain"`             // tunnel 加速域名
+	TrafficCycle                  int64             `gorm:"column:traffic_cycle;not null;default:0" json:"-"`                                   // 只在实际清零时递增，修改重置规则不改变周期
+	TrafficHistoryBaseCycle       int64             `gorm:"column:traffic_history_base_cycle;not null;default:0" json:"-"`
+	TrafficHistoryBaseUp          *int64            `gorm:"column:traffic_history_base_up" json:"-"`                                // 最早保留样本之前的上传累计值
+	TrafficHistoryBaseDown        *int64            `gorm:"column:traffic_history_base_down" json:"-"`                              // 最早保留样本之前的下载累计值
+	TunnelEnabled                 bool              `gorm:"column:tunnel_enabled;default:false" json:"tunnel_enabled"`              // 是否启用 tunnel 加速
+	TunnelID                      string            `gorm:"column:tunnel_id;type:varchar(64);default:''" json:"tunnel_id"`          // 节点绑定的 Tunnel ID
+	TunnelToken                   string            `gorm:"column:tunnel_token;type:text;default:''" json:"-"`                      // 节点专属 Tunnel Token（仅服务端保留，严禁序列化下发）
+	TunnelName                    string            `gorm:"column:tunnel_name;type:varchar(128);default:''" json:"tunnel_name"`     // 节点 Tunnel 名称
+	TunnelDomain                  string            `gorm:"column:tunnel_domain;type:varchar(255);default:''" json:"tunnel_domain"` // tunnel 加速域名
 	CreatedAt                     time.Time         `gorm:"column:created_at" json:"created_at"`
 	UpdatedAt                     time.Time         `gorm:"column:updated_at" json:"updated_at"`
 }
@@ -280,15 +282,16 @@ func (NodePool) TableName() string {
 
 // NodeTrafficStat 节点流量历史原始记录表（仅存储上报原始值）
 type NodeTrafficStat struct {
-	ID         uint64    `gorm:"primaryKey;autoIncrement" json:"id"`
-	NodeUUID   string    `gorm:"column:node_uuid;type:varchar(36);not null;index:idx_nts_node_hour,priority:1;index:idx_nts_node_time,priority:1" json:"node_uuid"`
-	ReportedAt time.Time `gorm:"column:reported_at;not null;index:idx_nts_node_time,priority:2" json:"reported_at"`
-	HourKey    int       `gorm:"column:hour_key;not null;index:idx_nts_node_hour,priority:2" json:"hour_key"` // 时间字典: YYYYMMDDHH
-	TwoHourKey int       `gorm:"column:two_hour_key;not null;index:idx_nts_two_hour_key" json:"two_hour_key"` // 时间字典: YYYYMMDDHH(偶数小时)
-	DayKey     int       `gorm:"column:day_key;not null;index:idx_nts_day_key" json:"day_key"`                // 时间字典: YYYYMMDD
-	TXBytes    int64     `gorm:"column:tx_bytes;default:0" json:"tx_bytes"`                                   // 节点原始上报上传值
-	RXBytes    int64     `gorm:"column:rx_bytes;default:0" json:"rx_bytes"`                                   // 节点原始上报下载值
-	CreatedAt  time.Time `gorm:"column:created_at" json:"created_at"`
+	TrafficCycle int64     `gorm:"column:traffic_cycle;not null;default:0" json:"-"`
+	ID           uint64    `gorm:"primaryKey;autoIncrement" json:"id"`
+	NodeUUID     string    `gorm:"column:node_uuid;type:varchar(36);not null;index:idx_nts_node_hour,priority:1;index:idx_nts_node_time,priority:1" json:"node_uuid"`
+	ReportedAt   time.Time `gorm:"column:reported_at;not null;index:idx_nts_node_time,priority:2" json:"reported_at"`
+	HourKey      int       `gorm:"column:hour_key;not null;index:idx_nts_node_hour,priority:2" json:"hour_key"` // 时间字典: YYYYMMDDHH
+	TwoHourKey   int       `gorm:"column:two_hour_key;not null;index:idx_nts_two_hour_key" json:"two_hour_key"` // 时间字典: YYYYMMDDHH(偶数小时)
+	DayKey       int       `gorm:"column:day_key;not null;index:idx_nts_day_key" json:"day_key"`                // 时间字典: YYYYMMDD
+	TXBytes      int64     `gorm:"column:tx_bytes;default:0" json:"tx_bytes"`                                   // 节点原始上报上传值
+	RXBytes      int64     `gorm:"column:rx_bytes;default:0" json:"rx_bytes"`                                   // 节点原始上报下载值
+	CreatedAt    time.Time `gorm:"column:created_at" json:"created_at"`
 
 	Node NodePool `gorm:"foreignKey:NodeUUID;references:UUID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
 }
@@ -1335,6 +1338,7 @@ func ClearTrafficStatsWithBaseline(nodeUUID string, batchSize int, up, down int6
 				if remaining != 0 {
 					return errors.New("traffic history deletion incomplete")
 				}
+				values["traffic_history_base_cycle"] = gorm.Expr("traffic_cycle")
 				values["traffic_history_base_up"] = gorm.Expr("CASE WHEN traffic_up > ? THEN traffic_up ELSE ? END", up, up)
 				values["traffic_history_base_down"] = gorm.Expr("CASE WHEN traffic_down > ? THEN traffic_down ELSE ? END", down, down)
 			}

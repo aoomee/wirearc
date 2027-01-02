@@ -183,7 +183,8 @@ func ClearNodeTrafficHistory(nodeUUID string) (int64, error) {
 	// The sampler and the total-counter writer run independently. Include
 	// the most recent point and any pending live report from this cycle.
 	var node database.NodePool
-	if err := database.DB.Select("uuid", "install_id", "traffic_reset_at").Where("uuid = ?", nodeUUID).First(&node).Error; err != nil {
+	if err := database.DB.Select("uuid", "install_id", "traffic_reset_at", "traffic_cycle",
+		"traffic_history_base_up", "traffic_history_base_down", "traffic_history_base_cycle").Where("uuid = ?", nodeUUID).First(&node).Error; err != nil {
 		return 0, err
 	}
 	var last database.NodeTrafficStat
@@ -191,13 +192,18 @@ func ClearNodeTrafficHistory(nodeUUID string) (int64, error) {
 		return 0, err
 	}
 	var up, down int64
-	if node.TrafficResetAt == nil || last.ReportedAt.After(*node.TrafficResetAt) {
+	// A repeated clear before the next sample must not roll the baseline
+	// back to older billing totals. A real cycle reset invalidates it.
+	if last.ID == 0 && node.TrafficHistoryBaseCycle == node.TrafficCycle {
+		base := historyBase(&node)
+		up, down = base.up, base.down
+	} else if last.TrafficCycle == node.TrafficCycle &&
+		(node.TrafficCycle != 0 || node.TrafficResetAt == nil || last.ReportedAt.After(*node.TrafficResetAt)) {
 		up, down = last.TXBytes, last.RXBytes
 	}
 	if hub := globalHubPtr.Load(); hub != nil {
 		hub.mu.RLock()
-		if live := hub.nodes[node.InstallID]; live != nil && live.NodeUUID == nodeUUID &&
-			(node.TrafficResetAt == nil || live.LastLiveAt.After(*node.TrafficResetAt)) {
+		if live := hub.nodes[node.InstallID]; live != nil && live.NodeUUID == nodeUUID {
 			up, down = max(up, live.TotalTXBytes), max(down, live.TotalRXBytes)
 		}
 		hub.mu.RUnlock()
