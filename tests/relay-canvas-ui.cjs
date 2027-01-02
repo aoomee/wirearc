@@ -116,11 +116,27 @@ function group(i, inputs) {
             const m = g.members.find((item) => item.id === body.id);
             if (m) {
               if (body.priority !== undefined) m.priority = body.priority;
+              if (body.weight !== undefined) m.weight = body.weight;
               if (body.enabled !== undefined) m.enabled = body.enabled;
               g.members.sort((a, b) => a.priority - b.priority);
             }
           }
           return route.fulfill({ json: { updated: true } });
+        }
+        if (url.pathname === "/api/relay-canvas/rename") {
+          for (const g of groups) {
+            if ((g.canvas_id || g.id) === body.id) {
+              g.canvas_id = body.id;
+              g.canvas_name = body.name;
+              g.name = body.name;
+            }
+          }
+          return route.fulfill({ json: { renamed: true } });
+        }
+        if (url.pathname === "/api/forward-groups/delete") {
+          const idx = groups.findIndex((g) => g.id === body.id);
+          if (idx >= 0) groups.splice(idx, 1);
+          return route.fulfill({ json: { deleted: true } });
         }
         if (url.pathname === "/api/relay-canvas") {
           if (reject) return route.fulfill({ status: 409, json: { message: "端口冲突 <img src=x>" } });
@@ -368,6 +384,31 @@ function group(i, inputs) {
     await page.waitForFunction(() => document.querySelector("#props .specChips")?.textContent.includes("最低延迟优先"));
     assert.equal(writes.at(-1).body.ddns_provider_id, "dns-2");
     assert.equal(writes.pop().url, "/api/forward-groups/update");
+    // Weighted strategy exposes inline per-entry weight controls inside the inspector.
+    await page.selectOption("#propStrategy", "weighted");
+    await click("#propPolicySave");
+    await page.waitForSelector('[data-weight-id="g00"]');
+    await page.fill('[data-weight-id="g00"]', "5");
+    await page.locator('[data-weight-id="g00"]').dispatchEvent("change");
+    await page.waitForFunction(() => document.querySelector('[data-weight-id="g00"]')?.value === "5");
+    assert.deepEqual(writes.pop(), { url: "/api/forwards/update", body: { id: "g00", weight: 5 } });
+    // Restore failover strategy for subsequent assertions.
+    await page.selectOption("#propStrategy", "failover");
+    await click("#propPolicySave");
+    await page.waitForFunction(() => !document.querySelector('[data-weight-id="g00"]'));
+    writes.splice(0);
+    // Rename saved line directly from studio bar.
+    await click("#renameLine");
+    await page.fill("#renameInput", "粤港专线");
+    await click("#ok");
+    await page.waitForFunction(() => document.querySelector("#routes")?.selectedOptions[0]?.text === "粤港专线");
+    assert.deepEqual(writes.pop(), { url: "/api/relay-canvas/rename", body: { id: "line", name: "粤港专线" } });
+    // Restore original name.
+    await click("#renameLine");
+    await page.fill("#renameInput", "华南专线");
+    await click("#ok");
+    await page.waitForFunction(() => document.querySelector("#routes")?.selectedOptions[0]?.text === "华南专线");
+    writes.splice(0);
     // Priority reorder ↑/↓ directly inside canvas inspector.
     await page.locator('#props .choice').nth(1).locator('button[data-move="-1"]').click();
     await page.waitForFunction(() => document.querySelector("#props .choice .name")?.textContent.includes("广州联通"));
@@ -812,6 +853,13 @@ function group(i, inputs) {
         animations: "disabled",
         fullPage: true,
       });
+    // Single-branch saved line exposes a direct delete action on the toolbar.
+    assert.equal(await page.getAttribute("#remove", "aria-label"), "删除线路");
+    await click("#remove");
+    await page.waitForSelector("#dialog[open]");
+    await click("#ok");
+    await page.waitForSelector("#library:not([hidden])");
+    assert.equal(writes.at(-1).url, "/api/forward-groups/delete");
 
     assert.deepEqual(errors, []);
     console.log(

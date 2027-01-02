@@ -256,3 +256,39 @@ func ApplyCanvas(q CanvasRequest) (string, error) {
 	}
 	return id, nil
 }
+
+// RenameCanvas updates the display name of a saved canvas and its scheduler groups atomically.
+func RenameCanvas(id, newName string) error {
+	id = strings.TrimSpace(id)
+	name := strings.TrimSpace(newName)
+	if id == "" || len(id) > 32 || name == "" || len([]rune(name)) > 64 {
+		return errors.New("线路名称需为 1-64 个字符")
+	}
+	return database.DB.Transaction(func(tx *gorm.DB) error {
+		var groups []database.ForwardGroup
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("canvas_id = ? OR (id = ? AND COALESCE(canvas_id,'') = '')", id, id).
+			Order("id").Find(&groups).Error; err != nil || len(groups) == 0 {
+			return errors.New("线路不存在")
+		}
+		for _, g := range groups {
+			if _, busy := forwardGroupOps.Load(g.ID); busy {
+				return errors.New("调度组正在同步，请稍后再重命名")
+			}
+		}
+		for _, g := range groups {
+			groupName := name
+			if len(groups) > 1 {
+				groupName = fmt.Sprintf("%s · %d", truncateRunes(name, 54), g.EntryPort)
+			}
+			if err := requireSingleWrite(tx.Model(&g).Updates(map[string]any{
+				"canvas_id":   id,
+				"canvas_name": name,
+				"name":        groupName,
+			})); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}

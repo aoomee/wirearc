@@ -323,3 +323,18 @@ func apiRelayCanvas(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewEncoder(w).Encode(map[string]string{"canvas_id": id})
 }
+
+func apiRelayCanvasRename(w http.ResponseWriter, r *http.Request) {
+	var q struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	if !decodeIdentityRequest(w, r, true, &q, 16<<10) {
+		return
+	}
+	if err := service.RenameCanvas(q.ID, q.Name); err != nil {
+		wgPairError(w, http.StatusConflict, err.Error())
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]bool{"renamed": true})
+}

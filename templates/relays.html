@@ -2147,6 +2147,38 @@ aside h3 {
   background: var(--danger-tint);
 }
 
+#props .choiceWeight {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 4px 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  background: #fff;
+  color: var(--mut);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+#props .choiceWeight input {
+  width: 38px;
+  height: 20px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 650;
+  text-align: center;
+  padding: 0;
+}
+
+#props .choiceWeight input:focus {
+  outline: none;
+}
+
 #props .inlineMetaEdit {
   display: flex;
   flex-wrap: wrap;
@@ -2919,6 +2951,7 @@ main:has(#library:not([hidden])) > footer {
     </header>
     <div id="telemetry">
       <span id="sampleTime" class="sample-label"></span>
+      <button type="button" class="link" id="renameLine" hidden>重命名</button>
       <button type="button" id="applyBar" hidden>应用变更</button>
       <button class="link" id="discard" hidden>丢弃草稿</button>
       <div class="push dock traffic">
@@ -3126,7 +3159,7 @@ main:has(#library:not([hidden])) > footer {
     quota_relay: "主用入口流量用到阈值后自动接力到下一台",
     least_conn: "自动挑选当前连接数最少的入口",
     round_robin: "按冷却周期轮流使用各入口",
-    weighted: "按各入口权重比例分配切换",
+    weighted: "按各入口权重比例分配切换（保存后可在上方入口卡片调整 1-20 权重）",
   };
   const vendorNames = {
     cloudflare: "Cloudflare",
@@ -3455,7 +3488,7 @@ main:has(#library:not([hidden])) > footer {
             notify("线路已被删除");
             return;
           }
-          if (!same(next.base, line.base)) {
+          if (next.name !== line.name || !same(next.base, line.base)) {
             history.delete(line.id);
             focus = branchIndex(next, B());
             line = clone(next);
@@ -3894,6 +3927,7 @@ main:has(#library:not([hidden])) > footer {
           : "ready";
     $("undo").disabled = !h.undo.length;
     $("redo").disabled = !h.redo.length;
+    $("renameLine").hidden = !!line.fresh || !!line.standalone || !!n || stale || !!picking || !b;
     $("discard").hidden = !n;
     $("save").hidden = line.standalone;
     $("save").disabled = !!picking || !n || stale || bs.some((v) => !v.entries.length);
@@ -4379,6 +4413,17 @@ main:has(#library:not([hidden])) > footer {
           );
         }
         if (canLive && !t.removing) {
+          if (g?.strategy === "weighted") {
+            tools.push(
+              '<label class="choiceWeight" title="加权轮换权重（1-20）">权重<input type="number" min="1" max="20" value="' +
+                esc(t.weight || 1) +
+                '" data-weight-id="' +
+                esc(t.id) +
+                '" aria-label="' +
+                esc(name(e.uuid)) +
+                ' 权重"></label>',
+            );
+          }
           tools.push(
             '<button type="button" class="choiceTool" data-toggle-entry="' +
               k +
@@ -4505,7 +4550,13 @@ main:has(#library:not([hidden])) > footer {
       standaloneAction;
     const actions = $("branchActions").content.cloneNode(true);
     if (!editable || !b.id) actions.querySelector("[data-edit]").remove();
-    if (line.standalone || line.branches.length < 2) actions.querySelector("#remove").remove();
+    const removeBtn = actions.querySelector("#remove");
+    if (line.standalone || (line.branches.length < 2 && (!b.id || isDirty || stale))) {
+      removeBtn.remove();
+    } else if (line.branches.length === 1 && b.id) {
+      removeBtn.setAttribute("aria-label", "删除线路");
+      removeBtn.title = "删除线路";
+    }
     if (actions.querySelector("button")) $("props").querySelector(".props-title").after(actions);
     if ($("branchPolicy")) restorePolicy(g);
     if (b.id) {
@@ -5003,6 +5054,47 @@ main:has(#library:not([hidden])) > footer {
       busy = false;
     }
   }
+  async function updateEntryWeight(routeId, input) {
+    if (!routeId || dirty(line) || stale || line.standalone || busy) return;
+    const weight = Number(input.value);
+    if (!Number.isInteger(weight) || weight < 1 || weight > 20) {
+      notify("入口权重需在 1 - 20 之间", true);
+      draw();
+      return;
+    }
+    busy = true;
+    input.disabled = true;
+    try {
+      await post("/api/forwards/update", { id: routeId, weight });
+      await refresh();
+      if (!stale) notify("已更新入口权重");
+    } catch (err) {
+      notify(err.message, true);
+      draw();
+    } finally {
+      busy = false;
+      input.disabled = false;
+    }
+  }
+  function renameCurrentLine() {
+    if (!line || line.fresh || line.standalone || dirty(line) || stale || busy) return;
+    popup(
+      "重命名线路",
+      '<label>线路名称<input id="renameInput" class="find" maxlength="48" value="' +
+        esc(line.name) +
+        '" required></label>',
+      "保存名称",
+      async () => {
+        const nextName = ($("renameInput")?.value || "").trim();
+        if (!nextName) throw Error("请输入线路名称");
+        if (nextName === line.name) return;
+        await post("/api/relay-canvas/rename", { id: line.id, name: nextName });
+        await refresh(line.id, B());
+        if (!stale) notify("线路名称已更新");
+      },
+    );
+    $("renameInput")?.select();
+  }
   async function toggleBranchEntry(idx) {
     const b = B();
     const r = b && route(b, b.entries[idx]?.uuid);
@@ -5267,6 +5359,7 @@ main:has(#library:not([hidden])) > footer {
   $("save").onclick = review;
   $("reviewDraft").onclick = () => $("save").click();
   $("applyBar").onclick = () => $("save").click();
+  $("renameLine").onclick = renameCurrentLine;
   $("create").onclick = createCanvas;
   $("cleanup").onclick = () => {
     advanced.dispatchEvent(new CustomEvent("open-tab", { detail: "ops" }));
@@ -5459,7 +5552,11 @@ main:has(#library:not([hidden])) > footer {
       scale = 1;
       pick(branchIdx >= 0 ? "d" + branchIdx : "e" + entryIdx);
     }
-    if (btn.id === "remove")
+    if (btn.id === "remove") {
+      if (line.branches.length === 1 && B()?.id) {
+        deleteSingleBranchGroup();
+        return;
+      }
       popup(
         "移除 " + name(B().peer_uuid) + "？",
         B().id ? "<p>应用后将停止该分支下的转发。</p>" : "<p>该分支将从本地草稿移除。</p>",
@@ -5470,6 +5567,7 @@ main:has(#library:not([hidden])) > footer {
             focus = 0;
           }),
       );
+    }
   });
   $("props").addEventListener("input", rememberPolicy);
   $("props").addEventListener("change", rememberPolicy);
@@ -5494,6 +5592,8 @@ main:has(#library:not([hidden])) > footer {
     } else if (t.id === "propDDNSEnabled") {
       const box = $("propDDNSFields");
       if (box) box.hidden = !t.checked;
+    } else if (t.dataset.weightId) {
+      updateEntryWeight(t.dataset.weightId, t);
     } else if (t.id === "propProto" && line && B() && !B().id) {
       edit(() => {
         B().protocol = t.value;

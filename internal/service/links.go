@@ -560,9 +560,13 @@ func ParseLinkToClashNode(link string, nameSuffix string) *ClashNode {
 		}
 	}
 
-	// [8] 处理 Socks5 协议
-	if strings.HasPrefix(lowerLink, "socks5://") {
-		body := link[9:]
+	// [8] 处理 Socks5 协议 (兼容 socks5:// 和 socks://)
+	if strings.HasPrefix(lowerLink, "socks5://") || strings.HasPrefix(lowerLink, "socks://") {
+		prefixLen := len("socks5://")
+		if strings.HasPrefix(lowerLink, "socks://") {
+			prefixLen = len("socks://")
+		}
+		body := link[prefixLen:]
 		if !strings.Contains(body, "@") {
 			if decoded := safeBase64Decode(body); decoded != "" {
 				body = decoded
@@ -578,13 +582,17 @@ func ParseLinkToClashNode(link string, nameSuffix string) *ClashNode {
 			portStr = "1080"
 		}
 		port, _ := strconv.Atoi(portStr)
-		pass, _ := parsedURL.User.Password()
+		var user, pass string
+		if parsedURL.User != nil {
+			user = parsedURL.User.Username()
+			pass, _ = parsedURL.User.Password()
+		}
 		node := &ClashNode{
 			Name:     parsedURL.Fragment + nameSuffix,
 			Type:     "socks5",
 			Server:   parsedURL.Hostname(),
 			Port:     port,
-			Username: parsedURL.User.Username(),
+			Username: user,
 			Password: pass,
 			UDP:      true,
 		}

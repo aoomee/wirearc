@@ -159,3 +159,44 @@ func TestForwardOrderAtomicAndVersioned(t *testing.T) {
 		t.Fatal("stale order accepted")
 	}
 }
+
+func TestRenameCanvasAtomic(t *testing.T) {
+	legacy, _, _ := failoverFixture(t)
+	if err := RenameCanvas(legacy.ID, ""); err == nil {
+		t.Fatal("empty rename accepted")
+	}
+	forwardGroupOps.Store(legacy.ID, make(chan struct{}))
+	busyErr := RenameCanvas(legacy.ID, "并发重命名")
+	forwardGroupOps.Delete(legacy.ID)
+	if busyErr == nil {
+		t.Fatal("renamed while group op busy")
+	}
+	if err := RenameCanvas(legacy.ID, "新线路名称"); err != nil {
+		t.Fatalf("RenameCanvas single group: %v", err)
+	}
+	g := readFailoverGroup(t, legacy.ID)
+	if g.CanvasID != legacy.ID || g.CanvasName != "新线路名称" || g.Name != "新线路名称" {
+		t.Fatalf("unexpected renamed group: %+v", g)
+	}
+	// Multi-branch canvas rename updates all branches with port suffix.
+	id, err := ApplyCanvas(CanvasRequest{
+		Name: "旧专线",
+		Changes: []CanvasChange{
+			{PeerUUID: "dst", Protocol: "reality", Port: 18443, Entries: []CanvasEntry{{"a", "public"}}},
+			{PeerUUID: "dst", Protocol: "reality", Port: 18444, Entries: []CanvasEntry{{"b", "public"}}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RenameCanvas(id, "双分支专线"); err != nil {
+		t.Fatalf("RenameCanvas multi-branch: %v", err)
+	}
+	var groups []database.ForwardGroup
+	if err := database.DB.Where("canvas_id = ?", id).Order("entry_port ASC").Find(&groups).Error; err != nil || len(groups) != 2 {
+		t.Fatalf("expected 2 groups after rename, got %d (%v)", len(groups), err)
+	}
+	if groups[0].CanvasName != "双分支专线" || groups[0].Name != "双分支专线 · 18443" || groups[1].Name != "双分支专线 · 18444" {
+		t.Fatalf("unexpected multi-branch renamed groups: %+v", groups)
+	}
+}

@@ -389,6 +389,7 @@ func Start(tmplFS embed.FS) {
 	mux.HandleFunc("/api/agent/enroll", apiAgentEnroll)
 	mux.HandleFunc("/relays", withAuthAndSecure(relayStudio))
 	mux.HandleFunc("/api/relay-canvas", withAuthAndSecure(apiRelayCanvas))
+	mux.HandleFunc("/api/relay-canvas/rename", withAuthAndSecure(apiRelayCanvasRename))
 	mux.HandleFunc("/api/forwards", withAuthAndSecure(apiForwards))
 	mux.HandleFunc("/api/forwards/update", withAuthAndSecure(apiForwards))
 	mux.HandleFunc("/api/forwards/reorder", withAuthAndSecure(apiForwards))

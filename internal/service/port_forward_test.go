@@ -532,3 +532,147 @@ func TestForwardReservedPortsMatchValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicForwardPeerRejectsSpecialIPv4Ranges(t *testing.T) {
+	base := database.NodePool{UUID: "land", RoutingType: 2}
+	for _, bad := range []string{"100.64.0.1", "100.127.255.254", "198.18.0.1", "198.19.255.1", "240.0.0.1", "10.0.0.1", "127.0.0.1"} {
+		n := base
+		n.IPV4 = bad
+		if publicForwardPeer(n) {
+			t.Fatalf("publicForwardPeer(%s) = true, want false", bad)
+		}
+	}
+	for _, ok := range []string{"198.51.100.2", "203.0.113.9", "1.1.1.1"} {
+		n := base
+		n.IPV4 = ok
+		if !publicForwardPeer(n) {
+			t.Fatalf("publicForwardPeer(%s) = false, want true", ok)
+		}
+	}
+}
+
+func TestNodeProtocolPortsParsesVMessJSON(t *testing.T) {
+	vmessRaw := base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"vm","add":"198.51.100.1","port":"28443","id":"11111111-1111-1111-1111-111111111111","aid":"0","net":"ws","path":"/ws"}`))
+	n := database.NodePool{
+		UUID:        "entry-vm",
+		RoutingType: 1,
+		IPV4:        "198.51.100.1",
+		Links:       map[string]string{"vmess_ws": "vmess://" + vmessRaw},
+	}
+	ports := nodeProtocolPorts(n)
+	if ports[28443] != "vmess_ws" {
+		t.Fatalf("expected VMess port 28443 in nodeProtocolPorts, got %v", ports)
+	}
+}
+
+func TestForwardRewritePreservesDomainSNIAndNormalizesSocks(t *testing.T) {
+	vmessTLS := base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"vm","add":"jp.example.com","port":"443","id":"11111111-1111-1111-1111-111111111111","aid":"0","net":"ws","tls":"tls","path":"/ws"}`))
+	landing := database.NodePool{
+		UUID:        "land-sni",
+		RoutingType: 2,
+		IPV4:        "198.51.100.2",
+		Links: map[string]string{
+			"trojan":    "trojan://secret@jp.example.com:443?type=tcp#JP",
+			"vless_wst": "vless://11111111-1111-1111-1111-111111111111@jp.example.com:443?security=tls&type=ws&path=/ws#JP",
+			"anytls":    "anytls://secret@jp.example.com:443?type=tcp#JP",
+			"vmess_wst": "vmess://" + vmessTLS,
+			"socks5":    "socks://user:pass@198.51.100.2:1080#JP",
+		},
+	}
+	for _, proto := range []string{"trojan", "vless_wst", "anytls", "vmess_wst"} {
+		spec, port, err := forwardingLink(landing, proto)
+		if err != nil || port != 443 {
+			t.Fatalf("forwardingLink(%s) err=%v port=%d", proto, err, port)
+		}
+		rewritten := spec.rewrite("203.0.113.10", 18443, "relay")
+		parsed := ParseLinkToClashNode(rewritten, "")
+		if parsed == nil || parsed.Server != "203.0.113.10" || parsed.Port != 18443 {
+			t.Fatalf("ParseLinkToClashNode(%s) = %+v from %q", proto, parsed, rewritten)
+		}
+		sni := parsed.SNI
+		if sni == "" {
+			sni = parsed.ServerName
+		}
+		if sni != "jp.example.com" {
+			t.Fatalf("%s lost original domain SNI: got %q (parsed=%+v, link=%q)", proto, sni, parsed, rewritten)
+		}
+	}
+	spec, port, err := forwardingLink(landing, "socks5")
+	if err != nil || port != 1080 {
+		t.Fatalf("forwardingLink(socks5) err=%v port=%d", err, port)
+	}
+	rewrittenSocks := spec.rewrite("203.0.113.10", 18444, "relay-socks")
+	if !strings.HasPrefix(rewrittenSocks, "socks5://") {
+		t.Fatalf("expected socks:// normalized to socks5://, got %q", rewrittenSocks)
+	}
+	if parsed := ParseLinkToClashNode(rewrittenSocks, ""); parsed == nil || parsed.Type != "socks5" || parsed.Port != 18444 {
+		t.Fatalf("ParseLinkToClashNode(rewritten socks5) = %+v", parsed)
+	}
+	if parsed := ParseLinkToClashNode("socks://198.51.100.2:1080#Bare", ""); parsed == nil || parsed.Type != "socks5" || parsed.Port != 1080 {
+		t.Fatalf("ParseLinkToClashNode(bare socks://) = %+v", parsed)
+	}
+}
+
+func TestRunForwardPublicBumpsRevisionOnSpecChange(t *testing.T) {
+	c, _ := newWGTest(t)
+	prevDB := database.DB
+	database.DB = c.db
+	t.Cleanup(func() { database.DB = prevDB })
+	if err := c.db.AutoMigrate(&database.PortForward{}); err != nil {
+		t.Fatal(err)
+	}
+	var landing database.NodePool
+	if err := c.db.First(&landing, "uuid = ?", "landing").Error; err != nil {
+		t.Fatal(err)
+	}
+	landing.IPV4 = "198.51.100.2"
+	landing.Links = map[string]string{
+		"reality": "vless://11111111-1111-1111-1111-111111111111@198.51.100.2:443?security=reality&sni=example.com#L",
+	}
+	if err := c.db.Save(&landing).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateForward(ForwardRequest{
+		EntryUUID: "entry", PeerUUID: "landing", EntryPort: 19443, Mode: "public", Protocol: "reality",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var r database.PortForward
+	if err := c.db.First(&r, "entry_port = ?", 19443).Error; err != nil {
+		t.Fatal(err)
+	}
+	origReady, origSend := forwardReadyCheckFn, forwardSendFn
+	t.Cleanup(func() {
+		forwardReadyCheckFn = origReady
+		forwardSendFn = origSend
+		forwardHealth.Delete(r.ID)
+	})
+	forwardReadyCheckFn = func(string, string) bool { return true }
+	var seenRevs []uint64
+	var seenTargets []int
+	forwardSendFn = func(_ context.Context, _ string, _ string, action string, payload interface{}) (json.RawMessage, error) {
+		p := payload.(wgrelay.Payload)
+		seenRevs = append(seenRevs, p.Revision)
+		seenTargets = append(seenTargets, p.TargetPort)
+		return json.Marshal(wgrelay.Status{
+			PairID: p.PairID, Revision: p.Revision, Phase: "active",
+			ProxyListening: true, TargetTCPVerified: true, LatencyMs: 12,
+		})
+	}
+	runForward(t.Context(), r)
+	// Mutate landing protocol port and re-run without restarting process.
+	if err := c.db.First(&landing, "uuid = ?", "landing").Error; err != nil {
+		t.Fatal(err)
+	}
+	landing.Links["reality"] = strings.Replace(landing.Links["reality"], ":443?", ":8443?", 1)
+	if err := c.db.Save(&landing).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := c.db.First(&r, "id = ?", r.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	runForward(t.Context(), r)
+	if len(seenRevs) != 2 || seenRevs[0] != 1 || seenRevs[1] != 2 || seenTargets[1] != 8443 {
+		t.Fatalf("expected proactive public revision bump 1->2 for target 8443, got revs=%v targets=%v", seenRevs, seenTargets)
+	}
+}

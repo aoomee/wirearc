@@ -56,9 +56,18 @@ type forwardLinkSpec struct {
 
 func (s forwardLinkSpec) rewrite(host string, port int, label string) string {
 	if s.vmess != nil {
-		cp := make(map[string]any, len(s.vmess)+3)
+		cp := make(map[string]any, len(s.vmess)+4)
 		for k, v := range s.vmess {
 			cp[k] = v
+		}
+		origHost, _ := cp["add"].(string)
+		origHost = strings.TrimSpace(origHost)
+		tlsVal, _ := cp["tls"].(string)
+		sniVal, _ := cp["sni"].(string)
+		if strings.EqualFold(strings.TrimSpace(tlsVal), "tls") &&
+			strings.TrimSpace(sniVal) == "" &&
+			origHost != "" && net.ParseIP(origHost) == nil {
+			cp["sni"] = origHost
 		}
 		cp["add"] = host
 		cp["port"] = strconv.Itoa(port)
@@ -73,6 +82,22 @@ func (s forwardLinkSpec) rewrite(host string, port int, label string) string {
 		return ""
 	}
 	u := *s.u
+	scheme := strings.ToLower(u.Scheme)
+	origHost := strings.TrimSpace(u.Hostname())
+	if scheme == "socks" {
+		u.Scheme = "socks5"
+	}
+	if origHost != "" && net.ParseIP(origHost) == nil {
+		q := u.Query()
+		sec := strings.ToLower(strings.TrimSpace(q.Get("security")))
+		needsSNI := (scheme == "trojan" && sec != "none") ||
+			(scheme == "anytls" && sec != "none") ||
+			(scheme == "vless" && (sec == "tls" || sec == "reality"))
+		if needsSNI && strings.TrimSpace(q.Get("sni")) == "" && strings.TrimSpace(q.Get("peer")) == "" {
+			q.Set("sni", origHost)
+			u.RawQuery = q.Encode()
+		}
+	}
 	u.Host = net.JoinHostPort(host, strconv.Itoa(port))
 	u.Fragment = label
 	u.RawFragment = ""
@@ -213,9 +238,18 @@ func checkedForwardingLink(db *gorm.DB, n database.NodePool, protocol string) (f
 	return spec, port, nil
 }
 
+var (
+	forwardCGNATPrefix     = netip.MustParsePrefix("100.64.0.0/10")
+	forwardBenchmarkPrefix = netip.MustParsePrefix("198.18.0.0/15")
+	forwardReservedPrefix  = netip.MustParsePrefix("240.0.0.0/4")
+)
+
 func publicForwardPeer(n database.NodePool) bool {
-	ip, err := netip.ParseAddr(n.IPV4)
-	return forwardPeerEligible(n) && err == nil && ip.Is4() && ip.IsGlobalUnicast() && !ip.IsPrivate()
+	ip, err := netip.ParseAddr(strings.TrimSpace(n.IPV4))
+	if !forwardPeerEligible(n) || err != nil || !ip.Is4() || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		return false
+	}
+	return !forwardCGNATPrefix.Contains(ip) && !forwardBenchmarkPrefix.Contains(ip) && !forwardReservedPrefix.Contains(ip)
 }
 
 // ForwardCapabilities mirrors the entry and public destination checks without
@@ -242,13 +276,25 @@ func ForwardableProtocols(n database.NodePool) []string {
 func nodeProtocolPorts(entry database.NodePool) map[int]string {
 	ports := make(map[int]string)
 	for proto, raw := range entry.Links {
-		if strings.TrimSpace(raw) == "" || contains(entry.DisabledLinks, proto) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || contains(entry.DisabledLinks, proto) {
 			continue
 		}
 		if port := entry.LinkPorts[proto]; port > 0 && port <= 65535 {
 			ports[port] = proto
 		}
-		if u, err := url.Parse(raw); err == nil {
+		if strings.HasPrefix(strings.ToLower(trimmed), "vmess://") {
+			if decoded := safeBase64Decode(trimmed[8:]); decoded != "" {
+				var body map[string]any
+				if json.Unmarshal([]byte(decoded), &body) == nil {
+					if port := parseInt(body["port"]); port > 0 && port <= 65535 {
+						ports[port] = proto
+					}
+				}
+			}
+			continue
+		}
+		if u, err := url.Parse(trimmed); err == nil {
 			if port, err := strconv.Atoi(u.Port()); err == nil && port > 0 && port <= 65535 {
 				ports[port] = proto
 			}
@@ -1099,10 +1145,10 @@ func runForward(ctx context.Context, r database.PortForward) {
 			err = errors.New("落地 Agent 离线或尚未升级到支持端口转发的版本")
 			hardFailure = true
 		default:
-			// If WG forwarding parameters (e.g. landing target port or tunnel endpoint IP) changed
-			// while active, advance revision so both agents reconfigure cleanly instead of fast-pathing
-			// the stale cached port/endpoint.
-			if r.Mode == "wireguard" && specChanged {
+			// If forwarding parameters (e.g. landing target port or endpoint IP) changed
+			// while active, advance revision so agents reconfigure cleanly instead of
+			// fast-pathing stale settings or hitting an avoidable revision conflict.
+			if specChanged {
 				nextRev := rev + 1
 				res := database.DB.Model(&database.PortForward{}).
 					Where("id = ? AND revision = ? AND removing = ? AND enabled = ?", r.ID, r.Revision, false, true).
