@@ -569,3 +569,85 @@ func TestReportedLinksKeepEndpointWhenDiscoveryTimesOut(t *testing.T) {
 		t.Fatal("overwrote custom host")
 	}
 }
+
+func TestTrafficLandingFallbackCustomSocksAndClashForwardYamlq(t *testing.T) {
+	db := openAuditSQLite(t)
+	if err := db.AutoMigrate(&database.ForwardGroup{}, &database.PortForward{}, &database.CustomNode{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. DetectProtocolFromLink recognizes both socks:// and socks5://, and service custom-node helpers enforce 0..2 routing_type.
+	if got := DetectProtocolFromLink("socks://user:pass@1.2.3.4:1080#Alias"); got != "socks5" {
+		t.Fatalf("expected socks:// protocol socks5, got %q", got)
+	}
+	if got := DetectProtocolFromLink("socks5://user:pass@1.2.3.4:1080#Std"); got != "socks5" {
+		t.Fatalf("expected socks5:// protocol socks5, got %q", got)
+	}
+	if _, err := AddCustomNode("socks://1.2.3.4:1080#Bad", 3); err == nil {
+		t.Fatal("expected AddCustomNode routingType=3 to fail")
+	}
+	if _, err := AddCustomNode("socks://1.2.3.4:1080#BadNeg", -1); err == nil {
+		t.Fatal("expected AddCustomNode routingType=-1 to fail")
+	}
+	cn, err := AddCustomNode("socks://1.2.3.4:1080#Good", 0)
+	if err != nil || cn.Protocol != "socks5" || cn.RoutingType != 0 {
+		t.Fatalf("expected AddCustomNode routingType=0 socks5 to succeed, got cn=%+v err=%v", cn, err)
+	}
+	if err := UpdateCustomNode(cn.ID, "socks://1.2.3.4:1080#BadUpd", 4); err == nil {
+		t.Fatal("expected UpdateCustomNode routingType=4 to fail")
+	}
+	if err := BatchSaveCustomNodes([]database.CustomNode{{Link: "socks://1.2.3.4:1080#BatchBad", RoutingType: -2}}); err == nil {
+		t.Fatal("expected BatchSaveCustomNodes routingType=-2 to fail")
+	}
+	if err := BatchSaveCustomNodes([]database.CustomNode{{Link: "socks://1.2.3.4:1080#BatchBlocked", RoutingType: 0}}); err != nil {
+		t.Fatalf("expected BatchSaveCustomNodes routingType=0 to succeed, got %v", err)
+	}
+	savedCustom, err := ListCustomNodes()
+	if err != nil || len(savedCustom) != 1 || savedCustom[0].RoutingType != 0 || savedCustom[0].Protocol != "socks5" {
+		t.Fatalf("expected BatchSaveCustomNodes to preserve routingType=0 socks5, got %+v err=%v", savedCustom, err)
+	}
+
+	// 2. GetTrafficLandingNodes includes direct-only setups as fallback and orders landing (2) ahead of direct (1).
+	nDirect := database.NodePool{UUID: "u-dir-only", InstallID: "inst-dir-001", Name: "DirectOnly", Region: "hk", RoutingType: 1, SortIndex: 1}
+	if err := db.Create(&nDirect).Error; err != nil {
+		t.Fatal(err)
+	}
+	onlyDirectList, err := GetTrafficLandingNodes()
+	if err != nil || len(onlyDirectList) != 1 || onlyDirectList[0].UUID != nDirect.UUID {
+		t.Fatalf("expected GetTrafficLandingNodes fallback to direct node, got %+v err=%v", onlyDirectList, err)
+	}
+	nLanding := database.NodePool{UUID: "u-land-prio", InstallID: "inst-lnd-002", Name: "LandingPrio", Region: "jp", RoutingType: 2, SortIndex: 5}
+	nGhost := database.NodePool{UUID: "u-ghost-3", InstallID: "inst-ghs-003", Name: "GhostOutOfRange", Region: "us", RoutingType: 3, SortIndex: 0}
+	if err := db.Create(&nLanding).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&nGhost).Error; err != nil {
+		t.Fatal(err)
+	}
+	orderedList, err := GetTrafficLandingNodes()
+	if err != nil || len(orderedList) != 2 || orderedList[0].UUID != nLanding.UUID || orderedList[1].UUID != nDirect.UUID {
+		t.Fatalf("expected landing node first then direct node (excluding routing_type=0), got %+v err=%v", orderedList, err)
+	}
+
+	// 3. RenderClashConfig strips control characters in ForwardGroups names uniformly via yamlq.
+	if err := db.Create(&database.ForwardGroup{
+		ID:   "fg-ctrl-chars",
+		Name: "HK\r\nRelay\x00Group",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	clashOut, err := RenderClashConfig("https://p.example/r", "https://p.example/e", "https://p.example", "tok")
+	if err != nil {
+		t.Fatalf("RenderClashConfig failed: %v", err)
+	}
+	if strings.Contains(clashOut, `\n`) || strings.Contains(clashOut, `\r`) || strings.Contains(clashOut, `\x00`) {
+		t.Fatalf("expected control characters stripped from ForwardGroups in Clash output, got:\n%s", clashOut)
+	}
+	if got := strings.Count(clashOut, `"HKRelayGroup"`); got != 3 {
+		t.Fatalf("expected sanitized ForwardGroup name in all 3 Clash policy sections, count=%d", got)
+	}
+	var parsed map[string]any
+	if err := yaml.Unmarshal([]byte(clashOut), &parsed); err != nil {
+		t.Fatalf("rendered Clash YAML invalid: %v", err)
+	}
+}

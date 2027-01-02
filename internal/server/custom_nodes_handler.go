@@ -42,7 +42,7 @@ func apiCustomNodesAdd(w http.ResponseWriter, r *http.Request) {
 
 	var req struct {
 		Link        string `json:"link"`
-		RoutingType int    `json:"routing_type"`
+		RoutingType *int   `json:"routing_type"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		logger.Log.Warn("添加自定义节点: JSON 解析失败", "error", err, "ip", clientIP)
@@ -54,8 +54,12 @@ func apiCustomNodesAdd(w http.ResponseWriter, r *http.Request) {
 		sendJSON(w, "error", "协议链接不能为空")
 		return
 	}
+	if req.RoutingType == nil || *req.RoutingType < 0 || *req.RoutingType > 2 {
+		sendJSON(w, "error", "请选择屏蔽、直连或落地")
+		return
+	}
 
-	node, err := service.AddCustomNode(req.Link, req.RoutingType)
+	node, err := service.AddCustomNode(req.Link, *req.RoutingType)
 	if err != nil {
 		sendJSON(w, "error", "添加失败: "+err.Error())
 		return
@@ -80,7 +84,7 @@ func apiCustomNodesUpdate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ID          string `json:"id"`
 		Link        string `json:"link"`
-		RoutingType int    `json:"routing_type"`
+		RoutingType *int   `json:"routing_type"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		logger.Log.Warn("更新自定义节点: JSON 解析失败", "error", err, "ip", clientIP)
@@ -96,8 +100,12 @@ func apiCustomNodesUpdate(w http.ResponseWriter, r *http.Request) {
 		sendJSON(w, "error", "协议链接不能为空")
 		return
 	}
+	if req.RoutingType == nil || *req.RoutingType < 0 || *req.RoutingType > 2 {
+		sendJSON(w, "error", "请选择屏蔽、直连或落地")
+		return
+	}
 
-	if err := service.UpdateCustomNode(req.ID, req.Link, req.RoutingType); err != nil {
+	if err := service.UpdateCustomNode(req.ID, req.Link, *req.RoutingType); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			sendJSON(w, "error", "自定义节点不存在，请刷新后重试")
 			return

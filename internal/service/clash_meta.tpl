@@ -135,7 +135,7 @@ proxy_groups: &proxy_groups
     - 🇨🇳 大陆
     - ⛔️ 拒绝连接
 {{range .ForwardGroups}}
-    - {{printf "%q" .Name}}
+    - {{yamlq .Name}}
 {{end}}
   use:
     - 中转机场
@@ -144,7 +144,7 @@ proxy_groups: &proxy_groups
 # -------------------- 策略组自动生成 --------------------
 proxy-groups:
 {{range .ForwardGroups}}
-  - name: {{printf "%q" .Name}}
+  - name: {{yamlq .Name}}
     type: {{if .GroupType}}{{.GroupType}}{{else}}fallback{{end}}
     url: https://www.gstatic.com/generate_204
     interval: 30
@@ -157,7 +157,7 @@ proxy-groups:
     proxies:
       - 🇨🇳 大陆
 {{range .ForwardGroups}}
-      - {{printf "%q" .Name}}
+      - {{yamlq .Name}}
 {{end}}
     use:
       - 中转机场

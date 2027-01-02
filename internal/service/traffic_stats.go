@@ -525,12 +525,12 @@ func SaveNodeTrafficPointOnly(installID string, rxBytes, txBytes int64, reported
 	return saveNodeTrafficPointOnce(installID, rxBytes, txBytes, reportedAt)
 }
 
-// GetTrafficLandingNodes 返回可用于统计的落地节点列表。
+// GetTrafficLandingNodes 返回可用于统计的节点列表（落地节点优先，兼容仅配置直连节点的场景）。
 func GetTrafficLandingNodes() ([]TrafficLandingNode, error) {
 	var nodes []database.NodePool
 	if err := database.DB.
-		Where("routing_type = ?", 2).
-		Order("sort_index ASC, updated_at DESC").
+		Where("routing_type IN ?", []int{1, 2}).
+		Order("routing_type DESC, sort_index ASC, updated_at DESC").
 		Find(&nodes).Error; err != nil {
 		return nil, err
 	}

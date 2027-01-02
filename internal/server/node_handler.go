@@ -274,6 +274,10 @@ func apiUpdateNode(w http.ResponseWriter, r *http.Request) {
 		sendJSON(w, "error", "无效的数据格式")
 		return
 	}
+	if req.RoutingType != nil && *req.RoutingType != 1 && *req.RoutingType != 2 {
+		sendJSON(w, "error", "无效的节点分组类型")
+		return
+	}
 
 	unlockWG := sync.OnceFunc(service.WGAcquireNodeLocks(req.UUID))
 	defer unlockWG()
@@ -712,6 +716,10 @@ func apiAddNode(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		logger.Log.Warn("解析 JSON 失败", "error", err, "ip", clientIP, "path", reqPath)
 		sendJSON(w, "error", "请求格式错误")
+		return
+	}
+	if req.RoutingType != 1 && req.RoutingType != 2 {
+		sendJSON(w, "error", "无效的节点分组类型")
 		return
 	}
 
