@@ -36,7 +36,10 @@ func recoveryRecord(r *record) (ForwardRecord, bool) {
 // state lock but do not replay any kernel configuration just to inspect it.
 func RecoverForward(ctx context.Context, m *Manager, dir, action string, raw json.RawMessage) (json.RawMessage, error) {
 	var query ForwardRecord
-	if json.Unmarshal(raw, &query) != nil || query.EntryPort < 1 || query.EntryPort > 65535 || (query.Role != "entry" && query.Role != "landing") {
+	if json.Unmarshal(raw, &query) != nil || query.EntryPort < 0 || query.EntryPort > 65535 || (query.Role != "entry" && query.Role != "landing") {
+		return nil, errors.New("invalid forwarding query")
+	}
+	if action != "inspect" && query.EntryPort < 1 {
 		return nil, errors.New("invalid forwarding query")
 	}
 	if m == nil {
@@ -63,7 +66,7 @@ func RecoverForward(ctx context.Context, m *Manager, dir, action string, raw jso
 		}
 		matches := []ForwardRecord{}
 		for _, r := range m.records {
-			if r.Config.EntryPort != query.EntryPort || r.Config.Role != query.Role {
+			if r.Config.Role != query.Role || (query.EntryPort > 0 && r.Config.EntryPort != query.EntryPort) {
 				continue
 			}
 			if info, ok := recoveryRecord(r); ok {

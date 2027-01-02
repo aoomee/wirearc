@@ -88,6 +88,17 @@ func apiForwards(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]bool{"updated": true})
+	case r.URL.Path == "/api/forwards/recover/scan":
+		var q struct{}
+		if !agentIdentityRequest(w, r, true, &q) {
+			return
+		}
+		res, err := service.ScanForwardResiduals(r.Context())
+		if err != nil {
+			wgPairError(w, http.StatusConflict, err.Error())
+			return
+		}
+		_ = json.NewEncoder(w).Encode(res)
 	case r.URL.Path == "/api/forwards/recover":
 		var q service.ForwardRecoveryRequest
 		if !agentIdentityRequest(w, r, true, &q) {

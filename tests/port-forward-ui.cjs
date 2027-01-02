@@ -76,6 +76,26 @@ window.waConfirm = async (msg, opts) => {
           json: { routes, groups, nodes, dns_providers: dnsProviders, global_cf_configured: false }
         });
       }
+      if (url.pathname === '/api/forwards/recover/scan') {
+        return route.fulfill({
+          status: 200,
+          json: {
+            scanned: 2,
+            skipped: ['离线节点（离线或未绑定）'],
+            records: [{
+              entry_uuid: 'entry-1',
+              entry_name: '香港前置 A',
+              peer_uuid: 'land-1',
+              peer_name: '日本落地 L',
+              entry_port: 19443,
+              id: 'e'.repeat(32),
+              entry: true,
+              peer: true,
+              confirmation: 'scan-proof'
+            }]
+          }
+        });
+      }
       if (url.pathname === '/api/forwards/recover') {
         const body = route.request().postDataJSON();
         recoveries.push(body);
@@ -269,6 +289,19 @@ window.waConfirm = async (msg, opts) => {
     assert.equal(prompts.length, 2);
     assert.ok(prompts.every(c => c.msg.includes('不会恢复转发')));
 
+    // One-click auto-scan discovers residuals without manual node/port selection.
+    await page.click('#pfAutoScan');
+    await page.waitForSelector('#pfScanResult button');
+    assert.match(await page.locator('#pfScanResult').innerText(), /19443/);
+    assert.match(await page.locator('#pfScanResult').innerText(), /未参与检测：离线节点/);
+    await page.click('#pfScanResult button');
+    await page.waitForSelector('#pfScanResult:text-is("已清理所选残留记录")');
+    assert.deepEqual(recoveries.at(-1), {
+      entry_uuid: 'entry-1', peer_uuid: 'land-1', entry_port: 19443, id: 'e'.repeat(32), confirmation: 'scan-proof'
+    });
+    const scanPrompt = await page.evaluate(() => window.__waConfirmCalls.splice(0)[0].msg);
+    assert.ok(scanPrompt.includes('19443') && scanPrompt.includes('日本落地'));
+
     await page.click('#pfRecovery summary');
     await page.selectOption('#pfRecoveryEntry', 'entry-1');
     await page.selectOption('#pfRecoveryPeer', 'land-1');
@@ -278,10 +311,12 @@ window.waConfirm = async (msg, opts) => {
     for (const width of [320, 375, 1280]) {
       await page.setViewportSize({ width, height: 800 });
       assert.ok(await page.locator('#pfRecovery').evaluate(x => x.scrollWidth <= x.clientWidth + 1));
+      assert.ok(await page.locator('#pfScanCard').evaluate(x => x.scrollWidth <= x.clientWidth + 1));
     }
+    const beforeCancel = recoveries.length;
     await page.evaluate(() => { window.waConfirm = async () => false; });
     await page.click('#pfRecoveryResult button');
-    assert.equal(recoveries.length, 1);
+    assert.equal(recoveries.length, beforeCancel);
     await page.fill('#pfRecoveryPort', '18444');
     assert.equal(await page.locator('#pfRecoveryResult button').count(), 0);
     await page.evaluate(() => { window.waConfirm = window.origConfirm; });

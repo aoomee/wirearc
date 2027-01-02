@@ -268,6 +268,9 @@ func TestForwardRecoveryRequestGuards(t *testing.T) {
 		{"https://panel.test/api/forwards/recover", "", "{}", 403},
 		{"https://panel.test/api/forwards/recover", "1", `{"pin":"forged"}`, 400},
 		{"https://panel.test/api/forwards/recover", "1", `{"entry_port":443,"id":"only-id"}`, 409},
+		{"http://panel.test/api/forwards/recover/scan", "1", "{}", 400},
+		{"https://panel.test/api/forwards/recover/scan", "", "{}", 403},
+		{"https://panel.test/api/forwards/recover/scan", "1", `{"extra":1}`, 400},
 	} {
 		req := httptest.NewRequest(http.MethodPost, tc.url, strings.NewReader(tc.body))
 		req.Header.Set("Content-Type", "application/json")

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"sync"
 	"time"
 
 	"wirearc/internal/agent/wgrelay"
@@ -13,8 +14,8 @@ import (
 )
 
 type ForwardRecoveryRequest struct {
-	EntryUUID    string `json:"entry_uuid"`
-	PeerUUID     string `json:"peer_uuid"`
+	EntryUUID    string `json:"entry_uuid,omitempty"`
+	PeerUUID     string `json:"peer_uuid,omitempty"`
 	EntryPort    int    `json:"entry_port"`
 	ID           string `json:"id,omitempty"`
 	Confirmation string `json:"confirmation,omitempty"`
@@ -27,28 +28,77 @@ type ForwardRecoveryCandidate struct {
 	Confirmation string `json:"confirmation"`
 }
 
+type ForwardRecoveryScanItem struct {
+	EntryUUID    string `json:"entry_uuid,omitempty"`
+	EntryName    string `json:"entry_name,omitempty"`
+	PeerUUID     string `json:"peer_uuid,omitempty"`
+	PeerName     string `json:"peer_name,omitempty"`
+	EntryPort    int    `json:"entry_port"`
+	ID           string `json:"id"`
+	Entry        bool   `json:"entry"`
+	Peer         bool   `json:"peer"`
+	Confirmation string `json:"confirmation"`
+}
+
+type ForwardRecoveryScanResult struct {
+	Records []ForwardRecoveryScanItem `json:"records"`
+	Scanned int                       `json:"scanned"`
+	Skipped []string                  `json:"skipped,omitempty"`
+}
+
 type recoveryEndpoint struct {
 	UUID, Install, Pin, Role, IP string
 }
 
 var errForwardRecovery = errors.New("线路或 Agent 状态已变化，请重新检查 WG 残留")
 
-func recoveryEndpoints(ctx context.Context, req ForwardRecoveryRequest) ([2]recoveryEndpoint, error) {
-	ends := [2]recoveryEndpoint{{UUID: req.EntryUUID, Role: "entry"}, {UUID: req.PeerUUID, Role: "landing"}}
-	db := database.DB.WithContext(ctx)
-	for i := range ends {
-		e := &ends[i]
-		var node database.NodePool
-		if e.UUID == "" || db.Where("uuid = ? AND routing_type = ?", e.UUID, i+1).First(&node).Error != nil {
-			return ends, errForwardRecovery
-		}
-		pin, err := wgDefault.identityState(db, node, false)
-		if err != nil || node.InstallID == "" || !forwardReadyCheckFn(node.InstallID, pin) {
-			return ends, errors.New("请确认前置和落地 Agent 均已绑定并在线")
-		}
-		e.Install, e.Pin, e.IP = node.InstallID, pin, node.IPV4
+func recoveryConfirmation(ends [2]recoveryEndpoint, recs [2]wgrelay.ForwardRecord) string {
+	raw, _ := json.Marshal(struct {
+		Ends    [2]recoveryEndpoint
+		Records [2]wgrelay.ForwardRecord
+	}{ends, recs})
+	return wgHash(string(raw))
+}
+
+func resolveRecoveryEndpoint(ctx context.Context, uuid string, routingType int) (recoveryEndpoint, error) {
+	role := "entry"
+	if routingType == 2 {
+		role = "landing"
 	}
-	if ends[0].Install == ends[1].Install {
+	e := recoveryEndpoint{UUID: uuid, Role: role}
+	db := database.DB.WithContext(ctx)
+	var node database.NodePool
+	if e.UUID == "" || db.Where("uuid = ? AND routing_type = ?", e.UUID, routingType).First(&node).Error != nil {
+		return e, errForwardRecovery
+	}
+	pin, err := wgDefault.identityState(db, node, false)
+	if err != nil || node.InstallID == "" || !forwardReadyCheckFn(node.InstallID, pin) {
+		return e, errors.New("请确认前置和落地 Agent 均已绑定并在线")
+	}
+	e.Install, e.Pin, e.IP = node.InstallID, pin, node.IPV4
+	return e, nil
+}
+
+func recoveryEndpoints(ctx context.Context, req ForwardRecoveryRequest) ([2]recoveryEndpoint, error) {
+	var ends [2]recoveryEndpoint
+	singleSideRetire := req.ID != "" && ((req.EntryUUID != "") != (req.PeerUUID != ""))
+	if req.EntryUUID == "" && req.PeerUUID == "" {
+		return ends, errForwardRecovery
+	}
+	for i, uuid := range [2]string{req.EntryUUID, req.PeerUUID} {
+		if uuid == "" {
+			if !singleSideRetire {
+				return ends, errForwardRecovery
+			}
+			continue
+		}
+		e, err := resolveRecoveryEndpoint(ctx, uuid, i+1)
+		if err != nil {
+			return ends, err
+		}
+		ends[i] = e
+	}
+	if ends[0].Install != "" && ends[0].Install == ends[1].Install {
 		return ends, errForwardRecovery
 	}
 	return ends, nil
@@ -71,6 +121,185 @@ func knownForwardIDs(ctx context.Context) (map[string]bool, error) {
 	return known, nil
 }
 
+func validRecoveryRecord(rec wgrelay.ForwardRecord, role string, expectedPort int) bool {
+	if _, err := hex.DecodeString(rec.PairID); err != nil || len(rec.PairID) != 32 || rec.Role != role || len(rec.Fingerprint) != 64 {
+		return false
+	}
+	if rec.EntryPort < 1 || rec.EntryPort > 65535 {
+		return false
+	}
+	if expectedPort > 0 && rec.EntryPort != expectedPort {
+		return false
+	}
+	return true
+}
+
+// ScanForwardResiduals performs a read-only scan across all bound, online
+// entry and landing agents to discover orphaned transparent WG forwards that
+// are no longer tracked in the panel database. Retiring any discovered item
+// still requires an explicit confirmed RecoverForward call.
+func ScanForwardResiduals(ctx context.Context) (ForwardRecoveryScanResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	db := database.DB.WithContext(ctx)
+	var allNodes []database.NodePool
+	if err := db.Where("routing_type IN ?", []int{1, 2}).Order("routing_type ASC, name ASC, uuid ASC").Find(&allNodes).Error; err != nil {
+		return ForwardRecoveryScanResult{}, errForwardRecovery
+	}
+	known, err := knownForwardIDs(ctx)
+	if err != nil {
+		return ForwardRecoveryScanResult{}, err
+	}
+
+	type scannedNode struct {
+		node database.NodePool
+		end  recoveryEndpoint
+		idx  int
+	}
+	var active []scannedNode
+	var skipped []string
+	nodeNames := map[string]string{}
+	for _, n := range allNodes {
+		label := n.Name
+		if label == "" {
+			label = n.UUID
+		}
+		nodeNames[n.UUID] = label
+		pin, err := wgDefault.identityState(db, n, false)
+		if err != nil || n.InstallID == "" || !forwardReadyCheckFn(n.InstallID, pin) {
+			skipped = append(skipped, label+"（离线或未绑定）")
+			continue
+		}
+		idx := 0
+		role := "entry"
+		if n.RoutingType == 2 {
+			idx = 1
+			role = "landing"
+		}
+		active = append(active, scannedNode{
+			node: n,
+			end:  recoveryEndpoint{UUID: n.UUID, Install: n.InstallID, Pin: pin, Role: role, IP: n.IPV4},
+			idx:  idx,
+		})
+	}
+
+	type nodeReport struct {
+		sn      scannedNode
+		records []wgrelay.ForwardRecord
+		err     error
+	}
+	reports := make([]nodeReport, len(active))
+	sem := make(chan struct{}, 6)
+	var wg sync.WaitGroup
+	for i, sn := range active {
+		wg.Add(1)
+		go func(i int, sn scannedNode) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			raw, err := sendBoundCommand(ctx, sn.end.Install, sn.end.Pin, "wg-forward-inspect", wgrelay.ForwardRecord{EntryPort: 0, Role: sn.end.Role})
+			var recs []wgrelay.ForwardRecord
+			if err != nil || json.Unmarshal(raw, &recs) != nil || recs == nil {
+				reports[i] = nodeReport{sn: sn, err: errors.New("检查失败或 Agent 需升级")}
+				return
+			}
+			for _, rec := range recs {
+				if !validRecoveryRecord(rec, sn.end.Role, 0) {
+					reports[i] = nodeReport{sn: sn, err: errForwardRecovery}
+					return
+				}
+			}
+			reports[i] = nodeReport{sn: sn, records: recs}
+		}(i, sn)
+	}
+	wg.Wait()
+
+	// Track uniquely identifiable endpoints by IP for single-side orphan matching.
+	byIP := [2]map[string][]recoveryEndpoint{{}, {}}
+	type foundPair struct {
+		port    int
+		ends    [2]recoveryEndpoint
+		recs    [2]wgrelay.ForwardRecord
+		invalid bool
+	}
+	found := map[string]*foundPair{}
+	scanned := 0
+	for _, rep := range reports {
+		label := nodeNames[rep.sn.node.UUID]
+		if rep.err != nil {
+			skipped = append(skipped, label+"（"+rep.err.Error()+"）")
+			continue
+		}
+		scanned++
+		if rep.sn.end.IP != "" {
+			byIP[rep.sn.idx][rep.sn.end.IP] = append(byIP[rep.sn.idx][rep.sn.end.IP], rep.sn.end)
+		}
+		for _, rec := range rep.records {
+			if known[rec.PairID] {
+				continue
+			}
+			fp := found[rec.PairID]
+			if fp == nil {
+				fp = &foundPair{port: rec.EntryPort}
+				found[rec.PairID] = fp
+			}
+			if fp.port != rec.EntryPort || fp.recs[rep.sn.idx].PairID != "" {
+				fp.invalid = true
+				continue
+			}
+			fp.ends[rep.sn.idx] = rep.sn.end
+			fp.recs[rep.sn.idx] = rec
+		}
+	}
+
+	out := []ForwardRecoveryScanItem{}
+	for id, fp := range found {
+		if fp.invalid {
+			continue
+		}
+		entryAlive := fp.recs[0].PairID != "" && !fp.recs[0].Removed
+		peerAlive := fp.recs[1].PairID != "" && !fp.recs[1].Removed
+		if !entryAlive && !peerAlive {
+			continue
+		}
+		// Attach a uniquely matched partner endpoint when only one side still holds a record,
+		// so confirmation matches the dual-endpoint RecoverForward contract cleanly.
+		if fp.ends[0].UUID == "" && fp.recs[1].PeerEndpoint != "" {
+			if candidates := byIP[0][fp.recs[1].PeerEndpoint]; len(candidates) == 1 && candidates[0].Install != fp.ends[1].Install {
+				fp.ends[0] = candidates[0]
+			}
+		}
+		if fp.ends[1].UUID == "" && fp.recs[0].PeerEndpoint != "" {
+			if candidates := byIP[1][fp.recs[0].PeerEndpoint]; len(candidates) == 1 && candidates[0].Install != fp.ends[0].Install {
+				fp.ends[1] = candidates[0]
+			}
+		}
+		out = append(out, ForwardRecoveryScanItem{
+			EntryUUID:    fp.ends[0].UUID,
+			EntryName:    nodeNames[fp.ends[0].UUID],
+			PeerUUID:     fp.ends[1].UUID,
+			PeerName:     nodeNames[fp.ends[1].UUID],
+			EntryPort:    fp.port,
+			ID:           id,
+			Entry:        entryAlive,
+			Peer:         peerAlive,
+			Confirmation: recoveryConfirmation(fp.ends, fp.recs),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].EntryPort != out[j].EntryPort {
+			return out[i].EntryPort < out[j].EntryPort
+		}
+		return out[i].ID < out[j].ID
+	})
+	sort.Strings(skipped)
+	return ForwardRecoveryScanResult{
+		Records: out,
+		Scanned: scanned,
+		Skipped: skipped,
+	}, nil
+}
+
 // An inspection is scoped to two explicitly selected bound agents and one TCP
 // port. Only an explicit second request can retire a specific missing ID.
 func RecoverForward(ctx context.Context, req ForwardRecoveryRequest) ([]ForwardRecoveryCandidate, error) {
@@ -86,13 +315,16 @@ func RecoverForward(ctx context.Context, req ForwardRecoveryRequest) ([]ForwardR
 	type pair [2]wgrelay.ForwardRecord
 	found := map[string]pair{}
 	for i, e := range ends {
+		if e.UUID == "" {
+			continue
+		}
 		raw, err := sendBoundCommand(ctx, e.Install, e.Pin, "wg-forward-inspect", wgrelay.ForwardRecord{EntryPort: req.EntryPort, Role: e.Role})
 		var reports []wgrelay.ForwardRecord
 		if err != nil || json.Unmarshal(raw, &reports) != nil || reports == nil {
 			return nil, errors.New("检查失败，请确认两端 Agent 已升级并支持 WG 残留检查")
 		}
 		for _, rec := range reports {
-			if _, err := hex.DecodeString(rec.PairID); err != nil || len(rec.PairID) != 32 || rec.Role != e.Role || rec.EntryPort != req.EntryPort || len(rec.Fingerprint) != 64 {
+			if !validRecoveryRecord(rec, e.Role, req.EntryPort) {
 				return nil, errForwardRecovery
 			}
 			p := found[rec.PairID]
@@ -112,7 +344,7 @@ func RecoverForward(ctx context.Context, req ForwardRecoveryRequest) ([]ForwardR
 		// Multiple entries can share a landing and the same TCP port. Never
 		// offer an unrelated landing record. A matching entry tombstone
 		// proves ownership even after a partial cleanup or IP change.
-		if known[id] || (p[0].PairID == "" && (p[1].PeerEndpoint == "" || p[1].PeerEndpoint != ends[0].IP)) {
+		if known[id] || (ends[0].UUID != "" && p[0].PairID == "" && (p[1].PeerEndpoint == "" || p[1].PeerEndpoint != ends[0].IP)) {
 			continue
 		}
 		entry := p[0].PairID != "" && !p[0].Removed
@@ -120,11 +352,7 @@ func RecoverForward(ctx context.Context, req ForwardRecoveryRequest) ([]ForwardR
 		if !entry && !peer {
 			continue
 		}
-		raw, _ := json.Marshal(struct {
-			Ends    [2]recoveryEndpoint
-			Records pair
-		}{ends, p})
-		item := ForwardRecoveryCandidate{ID: id, Entry: entry, Peer: peer, Confirmation: wgHash(string(raw))}
+		item := ForwardRecoveryCandidate{ID: id, Entry: entry, Peer: peer, Confirmation: recoveryConfirmation(ends, p)}
 		if req.ID == "" {
 			out = append(out, item)
 			continue
@@ -136,7 +364,7 @@ func RecoverForward(ctx context.Context, req ForwardRecoveryRequest) ([]ForwardR
 		// just the remaining record and require a new confirmation.
 		for i, e := range ends {
 			rec := p[i]
-			if rec.PairID == "" || rec.Removed {
+			if e.UUID == "" || rec.PairID == "" || rec.Removed {
 				continue
 			}
 			current, err := recoveryEndpoints(ctx, req)

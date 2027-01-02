@@ -514,6 +514,48 @@ func TestForwardRecoveryPartial(t *testing.T) {
 	}
 }
 
+func TestScanForwardResidualsAndRetire(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	must23(t, err)
+	port := ln.Addr().(*net.TCPAddr).Port
+	must23(t, ln.Close())
+	ctx, _, _, r := auditForwardAgents(t, port)
+	db := database.DB
+	must23(t, db.AutoMigrate(&database.WGPair{}))
+	// Add an offline unbound node to verify scan skips it without failing.
+	offline := database.NodePool{UUID: "offline-1", Name: "离线节点", RoutingType: 1, IPV4: "198.51.100.88"}
+	must23(t, db.Create(&offline).Error)
+
+	runForward(ctx, r)
+	cleanScan, err := ScanForwardResiduals(ctx)
+	must23(t, err)
+	if len(cleanScan.Records) != 0 || cleanScan.Scanned != 2 || len(cleanScan.Skipped) != 1 {
+		t.Fatalf("unexpected live scan result: %+v", cleanScan)
+	}
+	// Simulate backup restore losing the port_forwards row.
+	must23(t, db.Delete(&r).Error)
+	scan, err := ScanForwardResiduals(ctx)
+	must23(t, err)
+	if len(scan.Records) != 1 {
+		t.Fatalf("expected 1 orphan from auto-scan, got %+v", scan)
+	}
+	item := scan.Records[0]
+	if item.ID != r.ID || item.EntryPort != port || item.EntryUUID != r.EntryUUID || item.PeerUUID != r.PeerUUID || !item.Entry || !item.Peer || item.Confirmation == "" {
+		t.Fatalf("unexpected scanned item: %+v", item)
+	}
+	// Retiring with the scanned confirmation works directly through RecoverForward.
+	_, err = RecoverForward(ctx, ForwardRecoveryRequest{
+		EntryUUID: item.EntryUUID, PeerUUID: item.PeerUUID, EntryPort: item.EntryPort,
+		ID: item.ID, Confirmation: item.Confirmation,
+	})
+	must23(t, err)
+	after, err := ScanForwardResiduals(ctx)
+	must23(t, err)
+	if len(after.Records) != 0 {
+		t.Fatalf("expected 0 orphans after retire, got %+v", after)
+	}
+}
+
 // Use the production proxy and authenticated Agent command path. Only the
 // kernel tunnel and remote target are replaced by the audit loopback fixture.
 func TestRelayCanvasTelemetryOverWSS(t *testing.T) {

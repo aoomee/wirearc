@@ -210,9 +210,35 @@
         to { opacity: 1; transform: translateY(0); }
     }
     .pf-drawer[hidden] { display: none !important; }
-    #pfRecovery > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: #393939; }
-    #pfRecoveryResult { font-size: 12px; color: #515151; overflow-wrap: anywhere; }
-    #pfRecoveryResult:not(:empty), #pfRecoveryResult .pf-row + .pf-row { margin-top: 10px; }
+    #pfRecovery > summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--pf-muted); }
+    #pfRecoveryResult, #pfScanResult { font-size: 12px; color: #515151; overflow-wrap: anywhere; }
+    #pfRecoveryResult:not(:empty), #pfRecoveryResult .pf-row + .pf-row,
+    #pfScanResult:not(:empty), #pfScanResult .pf-row + .pf-row { margin-top: 9px; }
+    .pf-scan-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+    .pf-scan-title {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        min-width: 0;
+        flex: 1 1 220px;
+    }
+    .pf-scan-title b { font-size: 13px; color: var(--pf-ink); }
+    .pf-scan-title small { font-size: 11.5px; line-height: 1.45; color: var(--pf-muted); }
+    .pf-scan-note { font-size: 11px; line-height: 1.5; color: var(--pf-muted); margin-top: 6px; }
+    .pf-scan-ok {
+        padding: 8px 11px;
+        border-radius: 11px;
+        background: #ecfdf5;
+        color: #059669;
+        font-size: 12px;
+        font-weight: 600;
+    }
     .pf-drawer-title {
         display: flex;
         align-items: center;
@@ -666,9 +692,20 @@
                     <div id="pfPendingList"></div>
                 </div>
 
+                <div id="pfScanCard" class="pf-drawer">
+                    <div class="pf-scan-head">
+                        <div class="pf-scan-title">
+                            <b>WG 转发残留检测</b>
+                            <small>自动扫描所有在线节点的端口占用，找出面板已丢失但节点仍在运行的残留转发。检测只读，不会影响现有连接。</small>
+                        </div>
+                        <button type="button" id="pfAutoScan" class="pf-submit-btn">一键检测残留</button>
+                    </div>
+                    <div id="pfScanResult" role="status" aria-live="polite"></div>
+                </div>
+
                 <details id="pfRecovery" class="pf-drawer">
-                    <summary>检查 WG 转发残留</summary>
-                    <p class="pf-row-meta">恢复备份后，如端口仍被旧线路占用，请选择原前置和落地节点。两端 Agent 均需升级并在线。检查不会停止转发。</p>
+                    <summary>按指定节点与端口手动检查（旧版 Agent 兼容）</summary>
+                    <p class="pf-row-meta">如部分节点 Agent 尚未升级，可手动指定原前置、落地与端口号检查。</p>
                     <form id="pfRecoveryForm" class="pf-form">
                         <div class="pf-field">
                             <label for="pfRecoveryEntry">原前置节点</label>
@@ -909,13 +946,114 @@
         syncDNSFormLabels(!!editing);
     }
 
+    const scanResult = el('pfScanResult');
     const recoveryResult = el('pfRecoveryResult');
     let recoveryGeneration = 0;
     function clearRecovery() {
         ++recoveryGeneration;
+        if (scanResult) scanResult.replaceChildren();
         recoveryResult.replaceChildren();
+        if (el('pfAutoScan')) el('pfAutoScan').disabled = false;
         el('pfInspect').disabled = false;
     }
+
+    function buildRecoveryRow(item, query, label, onCleared) {
+        const row = document.createElement('div');
+        row.className = 'pf-row';
+        const info = document.createElement('div');
+        info.className = 'pf-row-info';
+        const title = document.createElement('div');
+        title.className = 'pf-row-title';
+        title.textContent = label;
+        const meta = document.createElement('div');
+        meta.className = 'pf-row-meta';
+        meta.textContent = '线路 ' + item.id;
+        info.append(title, meta);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pf-mini-btn pf-mini-btn-danger';
+        btn.textContent = '清理残留';
+        btn.onclick = async () => {
+            const prompt = label + '\n线路 ' + item.id + '\n仅清理上述节点上的记录，仍在使用的连接将断开。请确认这条线路已废弃。';
+            const generation = recoveryGeneration;
+            if (!await confirmAction('确认清理 WG 残留', prompt, '确认清理') || generation !== recoveryGeneration) return;
+            btn.disabled = true;
+            if (el('pfAutoScan')) el('pfAutoScan').disabled = true;
+            el('pfInspect').disabled = true;
+            const targetBox = onCleared === 'scan' ? scanResult : recoveryResult;
+            const pending = ++recoveryGeneration;
+            targetBox.textContent = '正在等待 Agent 确认…';
+            try {
+                const reply = await post('/api/forwards/recover', { ...query, id: item.id, confirmation: item.confirmation });
+                if (!reply.removed) throw new Error('清理未确认，请重新检测');
+                if (pending === recoveryGeneration) targetBox.textContent = '已清理所选残留记录';
+                await refresh(false);
+            } catch (err) {
+                if (pending === recoveryGeneration) targetBox.textContent = err.message;
+            } finally {
+                if (pending === recoveryGeneration) {
+                    if (el('pfAutoScan')) el('pfAutoScan').disabled = false;
+                    el('pfInspect').disabled = false;
+                }
+            }
+        };
+        row.append(info, btn);
+        return row;
+    }
+
+    el('pfAutoScan')?.addEventListener('click', async () => {
+        clearRecovery();
+        const generation = recoveryGeneration;
+        el('pfAutoScan').disabled = true;
+        scanResult.textContent = '正在扫描在线节点…';
+        try {
+            const data = await post('/api/forwards/recover/scan', {});
+            if (generation !== recoveryGeneration) return;
+            if (!Array.isArray(data.records)) throw new Error('检测结果无效，请重试');
+            const skipped = Array.isArray(data.skipped) ? data.skipped : [];
+            const scanned = Number(data.scanned) || 0;
+            const frag = document.createDocumentFragment();
+            if (!data.records.length) {
+                const ok = document.createElement('div');
+                ok.className = 'pf-scan-ok';
+                ok.textContent = scanned > 0
+                    ? `已检测 ${scanned} 个在线节点，未发现 WG 转发残留`
+                    : '暂无可检测的在线已绑定节点';
+                frag.append(ok);
+            } else {
+                const nodeLabel = (id, fallback) => {
+                    const n = nodes.find(x => x.uuid === id);
+                    const base = n?.name || fallback || id;
+                    return n?.ipv4 ? `${base} (${n.ipv4})` : base;
+                };
+                for (const item of data.records) {
+                    const sides = [
+                        item.entry && '前置 ' + nodeLabel(item.entry_uuid, item.entry_name || '未知前置'),
+                        item.peer && '落地 ' + nodeLabel(item.peer_uuid, item.peer_name || '未知落地')
+                    ].filter(Boolean).join(' → ');
+                    const label = `${sides} · 端口 ${item.entry_port}`;
+                    const query = {
+                        entry_uuid: item.entry_uuid || '',
+                        peer_uuid: item.peer_uuid || '',
+                        entry_port: item.entry_port
+                    };
+                    frag.append(buildRecoveryRow(item, query, label, 'scan'));
+                }
+            }
+            if (skipped.length) {
+                const note = document.createElement('div');
+                note.className = 'pf-scan-note';
+                note.textContent = '未参与检测：' + skipped.join('、');
+                frag.append(note);
+            }
+            scanResult.replaceChildren(frag);
+        } catch (err) {
+            if (generation === recoveryGeneration) scanResult.textContent = err.message;
+        } finally {
+            if (generation === recoveryGeneration) el('pfAutoScan').disabled = false;
+        }
+    });
+
     el('pfRecoveryForm').addEventListener('input', clearRecovery);
     el('pfRecoveryForm').addEventListener('submit', async event => {
         event.preventDefault();
@@ -942,35 +1080,7 @@
             for (const item of data.records) {
                 const sides = [item.entry && '前置 ' + entry, item.peer && '落地 ' + peer].filter(Boolean).join(' → ');
                 const label = sides + ' · 端口 ' + query.entry_port;
-                const row = document.createElement('div');
-                row.className = 'pf-row';
-                const info = document.createElement('div');
-                info.className = 'pf-row-info';
-                info.textContent = label + ' · 线路 ' + item.id;
-                const btn = document.createElement('button');
-                btn.type = 'button';
-                btn.className = 'pf-mini-btn pf-mini-btn-danger';
-                btn.textContent = '清理残留';
-                btn.onclick = async () => {
-                    const prompt = label + '\n线路 ' + item.id + '\n仅清理上述节点上的记录，仍在使用的连接将断开。请确认这条线路已废弃。';
-                    if (!await confirmAction('确认清理 WG 残留', prompt, '确认清理') || generation !== recoveryGeneration) return;
-                    clearRecovery();
-                    const pending = recoveryGeneration;
-                    el('pfInspect').disabled = true;
-                    recoveryResult.textContent = '正在等待 Agent 确认…';
-                    try {
-                        const reply = await post('/api/forwards/recover', { ...query, id: item.id, confirmation: item.confirmation });
-                        if (!reply.removed) throw new Error('清理未确认，请重新检查');
-                        if (pending === recoveryGeneration) recoveryResult.textContent = '已清理所选残留记录';
-                        await refresh(false);
-                    } catch (err) {
-                        if (pending === recoveryGeneration) recoveryResult.textContent = err.message;
-                    } finally {
-                        if (pending === recoveryGeneration) el('pfInspect').disabled = false;
-                    }
-                };
-                row.append(info, btn);
-                recoveryResult.append(row);
+                recoveryResult.append(buildRecoveryRow(item, query, label, 'manual'));
             }
         } catch (err) {
             if (generation === recoveryGeneration) recoveryResult.textContent = err.message;
