@@ -217,7 +217,7 @@ func (m *Manager) startProcess(ctx context.Context) error {
 
 	// 启动监控协程
 	m.processDone = make(chan struct{})
-	go m.watchProcess(procCtx, cmd, logWriter, stderrDone, m.processDone)
+	go m.watchProcess(ctx, procCtx, cmd, logWriter, stderrDone, m.processDone)
 
 	return nil
 }
@@ -339,11 +339,12 @@ func (m *Manager) IsRunning() bool {
 // --- 内部方法 ---
 
 // watchProcess 监控 sing-box 子进程，异常退出时自动重启
-func (m *Manager) watchProcess(ctx context.Context, cmd *exec.Cmd, logWriter io.Writer, stderrDone <-chan struct{}, done chan struct{}) {
+func (m *Manager) watchProcess(parent, ctx context.Context, cmd *exec.Cmd, logWriter io.Writer, stderrDone <-chan struct{}, done chan struct{}) {
 	// Wait for stderr reader to finish before closing logWriter to avoid write/close races.
 	<-stderrDone
 	// This is the only Wait call; Stop waits on done without racing Wait.
 	err := cmd.Wait()
+	exitedAt := time.Now()
 	close(done)
 
 	// 关闭日志文件
@@ -373,9 +374,8 @@ func (m *Manager) watchProcess(ctx context.Context, cmd *exec.Cmd, logWriter io.
 		return
 	}
 
-	// 检查连续崩溃次数
-	m.restartCounter++
-	if m.restartCounter > m.maxRestarts {
+	if !m.allowCrashRestart(exitedAt) {
+		m.cancel()
 		log.Printf("[SingBox] 连续崩溃次数已达上限 (%d)，停止自动重启", m.maxRestarts)
 		m.mu.Unlock()
 		return
@@ -396,22 +396,26 @@ func (m *Manager) watchProcess(ctx context.Context, cmd *exec.Cmd, logWriter io.
 		m.mu.Unlock()
 		return
 	}
-	if err := m.startProcess(ctx); err != nil {
+	// Retire this child's context. The replacement belongs to the
+	// manager's original caller, not a chain of exited children.
+	m.cancel()
+	if err := m.startProcess(parent); err != nil {
 		log.Printf("[SingBox] 自动重启失败: %v", err)
 		m.lastError = fmt.Sprintf("自动重启失败: %v", err)
 	} else {
 		m.restartCnt++
-		// 启动成功，10 秒后若仍在运行则清零崩溃计数
-		go func() {
-			time.Sleep(10 * time.Second)
-			m.mu.Lock()
-			if m.running {
-				m.restartCounter = 0
-			}
-			m.mu.Unlock()
-		}()
 	}
 	m.mu.Unlock()
+}
+
+// Called with m.mu held, after verifying that the exiting child is current.
+// A timer from an older child must never clear a replacement's crash count.
+func (m *Manager) allowCrashRestart(exitedAt time.Time) bool {
+	if exitedAt.Sub(m.startedAt) >= 10*time.Second {
+		m.restartCounter = 0
+	}
+	m.restartCounter++
+	return m.restartCounter <= m.maxRestarts
 }
 
 // openLogWriter 打开日志文件
