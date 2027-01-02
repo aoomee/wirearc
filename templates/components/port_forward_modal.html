@@ -27,9 +27,9 @@
     .pf-modal-card {
         background: #ffffff;
         width: 100%;
-        max-width: 880px;
-        height: 82vh;
-        max-height: 740px;
+        max-width: 820px;
+        height: 80vh;
+        max-height: 700px;
         border-radius: 26px;
         border: 1px solid rgba(15, 23, 42, 0.075);
         box-shadow: 0 20px 52px rgba(15, 23, 42, 0.15), 0 2px 8px rgba(15, 23, 42, 0.045);
@@ -94,7 +94,7 @@
     }
     .pf-tab-btn {
         height: 30px;
-        padding: 0 11px;
+        padding: 0 12px;
         border: none;
         border-radius: 999px;
         background: transparent;
@@ -103,13 +103,31 @@
         font-weight: 600;
         cursor: pointer;
         white-space: nowrap;
-        transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        transition: background-color 0.16s ease, color 0.16s ease;
     }
     .pf-tab-btn:hover:not(.active) { color: var(--pf-ink); }
     .pf-tab-btn.active {
         background: var(--pf-selected);
         color: var(--pf-ink);
     }
+    .pf-tab-badge {
+        min-width: 16px;
+        height: 16px;
+        padding: 0 5px;
+        border-radius: 999px;
+        background: #ef4444;
+        color: #fff;
+        font-size: 10px;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-sizing: border-box;
+    }
+    .pf-tab-badge[hidden] { display: none !important; }
     .pf-modal-card button:focus-visible {
         outline: 2px solid var(--pf-ink);
         outline-offset: 1px;
@@ -139,6 +157,7 @@
         box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
         transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
     }
+    .pf-head-btn[hidden] { display: none !important; }
     .pf-head-btn:hover:not(:disabled) {
         background: var(--pf-soft);
         border-color: rgba(15, 23, 42, 0.16);
@@ -203,6 +222,32 @@
         font-weight: 700;
         color: var(--pf-ink);
     }
+    .pf-section-card {
+        border: 1px solid rgba(239, 68, 68, 0.2);
+        border-radius: 18px;
+        background: #fff8f8;
+        padding: 12px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        flex-shrink: 0;
+    }
+    .pf-section-card[hidden] { display: none !important; }
+    .pf-section-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 12.5px;
+        font-weight: 700;
+        color: #b91c1c;
+    }
+    .pf-section-label {
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--pf-muted);
+        padding-left: 2px;
+    }
     .pf-form {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -215,29 +260,12 @@
         gap: 4px;
         min-width: 0;
     }
-    .pf-field-head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-    }
     .pf-field label {
         font-size: 11px;
         font-weight: 600;
         color: var(--pf-muted);
         padding-left: 2px;
     }
-    .pf-inline-link {
-        border: none;
-        background: transparent;
-        color: var(--pf-ink);
-        font-size: 11px;
-        font-weight: 600;
-        cursor: pointer;
-        padding: 0 2px;
-        white-space: nowrap;
-    }
-    .pf-inline-link:hover { text-decoration: underline; }
     .pf-field select,
     .pf-field input[type="text"],
     .pf-field input[type="number"],
@@ -272,67 +300,6 @@
         border-color: var(--pf-ink);
         box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.13);
     }
-    .pf-check-row {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 8px 14px;
-        padding: 7px 12px;
-        border-radius: 12px;
-        background: #ffffff;
-        border: 1px solid rgba(15, 23, 42, 0.06);
-        font-size: 12px;
-        font-weight: 600;
-        color: #414141;
-    }
-    .pf-check-row label {
-        display: inline-flex;
-        align-items: center;
-        gap: 7px;
-        cursor: pointer;
-        user-select: none;
-    }
-    .pf-switch {
-        appearance: none;
-        -webkit-appearance: none;
-        width: 32px;
-        height: 18px;
-        border-radius: 999px;
-        background: #d1d5db;
-        position: relative;
-        cursor: pointer;
-        flex-shrink: 0;
-        transition: background-color 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-        margin: 0;
-    }
-    .pf-switch::after {
-        content: "";
-        position: absolute;
-        top: 2px;
-        left: 2px;
-        width: 14px;
-        height: 14px;
-        border-radius: 50%;
-        background: #ffffff;
-        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.2);
-        transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    .pf-switch:checked { background: var(--pf-ink); }
-    .pf-switch:checked::after { transform: translateX(14px); }
-    .pf-switch:focus-visible {
-        outline: none;
-        box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.2);
-    }
-    .pf-ddns-box {
-        display: grid;
-        grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.3fr) 104px;
-        gap: 8px 10px;
-        padding: 10px 12px;
-        border-radius: 14px;
-        background: #ffffff;
-        border: 1px solid rgba(0, 0, 0, 0.16);
-    }
-    .pf-ddns-box[hidden] { display: none !important; }
     .pf-form-actions {
         display: flex;
         align-items: center;
@@ -345,17 +312,15 @@
         padding: 0 16px;
         border: none;
         border-radius: 10px;
-        background: var(--pf-selected);
-        color: var(--pf-ink);
+        background: var(--pf-ink);
+        color: #ffffff;
         font-size: 12px;
         font-weight: 650;
         cursor: pointer;
         white-space: nowrap;
         transition: background-color 0.18s ease, transform 0.18s ease;
     }
-    .pf-submit-btn:hover:not(:disabled) {
-        background: #dedede;
-    }
+    .pf-submit-btn:hover:not(:disabled) { background: #141414; }
     .pf-submit-btn:active:not(:disabled) { transform: scale(0.97); }
     .pf-submit-btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .pf-msg {
@@ -390,6 +355,7 @@
         flex-direction: column;
         gap: 9px;
     }
+    .pf-list-wrap[hidden] { display: none !important; }
     .pf-state-center {
         flex: 1;
         min-height: 200px;
@@ -419,6 +385,12 @@
         font-weight: 600;
         color: #414141;
     }
+    .pf-empty-sub {
+        max-width: 320px;
+        font-size: 12px;
+        line-height: 1.55;
+        color: var(--pf-muted);
+    }
     .pf-empty-cta {
         margin-top: 3px;
         height: 30px;
@@ -443,70 +415,6 @@
         animation: pfSpin 0.72s linear infinite;
     }
     @keyframes pfSpin { to { transform: rotate(360deg); } }
-    .pf-group-card {
-        flex-shrink: 0;
-        border: 1px solid rgba(15, 23, 42, 0.065);
-        border-radius: 18px;
-        background: #ffffff;
-        overflow: hidden;
-        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.025);
-        transition: border-color 0.2s ease, box-shadow 0.2s ease;
-    }
-    .pf-group-card:hover {
-        border-color: rgba(0, 0, 0, 0.26);
-        box-shadow: 0 0 0 2.5px rgba(0, 0, 0, 0.06), 0 4px 14px rgba(15, 23, 42, 0.04);
-    }
-    .pf-group-head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        flex-wrap: wrap;
-        gap: 8px;
-        padding: 10px 14px;
-        background: var(--pf-soft);
-        border-bottom: 1px solid rgba(15, 23, 42, 0.05);
-    }
-    .pf-group-title-col {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-        min-width: 0;
-        flex: 1 1 240px;
-        overflow-wrap: anywhere;
-    }
-    .pf-group-title-line {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 6px;
-        font-size: 13.5px;
-        font-weight: 700;
-        color: var(--pf-ink);
-    }
-    .pf-group-meta-line {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 5px 10px;
-        font-size: 11px;
-        color: var(--pf-muted);
-        word-break: break-word;
-    }
-    .pf-group-actions {
-        display: inline-flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 2px;
-        padding: 3px;
-        border-radius: 999px;
-        background: #fff;
-        box-shadow: var(--dock-shadow, 0 3px 12px rgba(0,0,0,.07));
-    }
-    .pf-group-actions .pf-mini-btn {
-        padding: 0 9px;
-        border: 0;
-        box-shadow: none;
-    }
     .pf-mini-btn {
         height: 26px;
         padding: 0 10px;
@@ -527,16 +435,6 @@
         color: var(--pf-ink);
     }
     .pf-mini-btn:active:not(:disabled) { transform: scale(0.96); }
-    .pf-mini-btn-accent {
-        background: var(--pf-selected);
-        border-color: rgba(0, 0, 0, 0.18);
-        color: var(--pf-ink);
-    }
-    .pf-mini-btn-accent:hover:not(:disabled) {
-        background: #dedede;
-        border-color: rgba(0, 0, 0, 0.32);
-        color: var(--pf-ink);
-    }
     .pf-mini-btn-danger {
         background: #fef2f2;
         border-color: rgba(239, 68, 68, 0.18);
@@ -547,12 +445,6 @@
         border-color: rgba(239, 68, 68, 0.36);
     }
     .pf-mini-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-    .pf-member-list {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        padding: 9px 11px;
-    }
     .pf-row {
         display: flex;
         align-items: center;
@@ -566,18 +458,6 @@
         transition: border-color 0.16s ease, background-color 0.16s ease;
     }
     .pf-row:hover { border-color: rgba(15, 23, 42, 0.11); }
-    .pf-row.is-active {
-        background: var(--pf-selected);
-        border-color: transparent;
-    }
-    .pf-row-empty {
-        padding: 12px;
-        text-align: center;
-        font-size: 12px;
-        color: var(--pf-muted);
-        background: var(--pf-soft);
-        border-radius: 12px;
-    }
     .pf-row-info {
         min-width: 0;
         flex: 1;
@@ -668,19 +548,6 @@
     .pf-pill[data-tone="warning"] { background: #fffbeb; color: #d97706; }
     .pf-pill[data-tone="danger"] { background: #fef2f2; color: #dc2626; }
     .pf-pill[data-tone="wg"] { background: var(--pf-selected); color: var(--pf-ink); }
-    .pf-pill[data-tone="active"] { background: var(--pf-ink); color: #ffffff; }
-    .pf-inline-add {
-        display: grid;
-        grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 70px 70px auto;
-        gap: 7px;
-        margin: 0 11px 11px;
-        padding: 10px 12px;
-        border-radius: 14px;
-        background: var(--pf-soft);
-        border: 1px dashed rgba(0, 0, 0, 0.3);
-        align-items: end;
-    }
-    .pf-inline-add[hidden] { display: none !important; }
     .pf-footer {
         display: flex;
         align-items: center;
@@ -708,21 +575,13 @@
     .pf-footer-btn:hover { background: var(--pf-selected); }
     .pf-footer-btn:active { transform: scale(0.97); }
     @media (max-width: 680px) {
-        .pf-modal-overlay {
-        --pf-ink: var(--dock-ink, #292929);
-        --pf-muted: var(--dock-muted, #767676);
-        --pf-selected: var(--dock-selected, #eaeaea);
-        --pf-soft: var(--soft, #f5f5f5);
-        accent-color: var(--pf-ink); padding: 8px; }
+        .pf-modal-overlay { padding: 8px; }
         .pf-modal-card { border-radius: 20px; height: 90vh; max-height: 92vh; }
         .pf-header { padding: 10px 12px; flex-wrap: wrap; }
         .pf-body { padding: 11px 12px; }
-        .pf-drawer { padding: 11px 12px; border-radius: 15px; }
-        .pf-form, .pf-ddns-box, .pf-inline-add { grid-template-columns: minmax(0, 1fr); }
-        .pf-group-head, .pf-row, .pf-dns-card { flex-direction: column; align-items: stretch; gap: 7px; }
-        .pf-group-title-col { flex: none; }
-        .pf-group-actions { align-self: flex-end; max-width: 100%; }
-        .pf-group-actions .pf-mini-btn { padding: 0 7px; }
+        .pf-drawer, .pf-section-card { padding: 11px 12px; border-radius: 15px; }
+        .pf-form { grid-template-columns: minmax(0, 1fr); }
+        .pf-row, .pf-dns-card { flex-direction: column; align-items: stretch; gap: 7px; }
         .pf-row-actions { justify-content: flex-end; }
         .pf-footer { padding: 10px 12px; }
     }
@@ -734,23 +593,24 @@
             <div class="pf-header-left">
                 <h2 id="pfTitle" class="pf-title">
                     <span class="pf-title-badge" aria-hidden="true">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                            <polyline points="17 1 21 5 17 9"></polyline>
-                            <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
-                            <polyline points="7 23 3 19 7 15"></polyline>
-                            <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="12" cy="12" r="10"></circle>
+                            <line x1="2" y1="12" x2="22" y2="12"></line>
+                            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
                         </svg>
                     </span>
-                    智能中转
+                    DNS 与运维
                 </h2>
-                <div class="pf-tabs" role="tablist">
-                    <button type="button" id="pfTabGroups" class="pf-tab-btn active" role="tab" aria-selected="true">调度组</button>
-                    <button type="button" id="pfTabRoutes" class="pf-tab-btn" role="tab" aria-selected="false">单条转发</button>
-                    <button type="button" id="pfTabDNS" class="pf-tab-btn" role="tab" aria-selected="false">DNS 提供商</button>
+                <div class="pf-tabs" role="tablist" aria-label="中转设置与运维">
+                    <button type="button" id="pfTabDNS" class="pf-tab-btn active" role="tab" aria-selected="true">DNS 提供商</button>
+                    <button type="button" id="pfTabOps" class="pf-tab-btn" role="tab" aria-selected="false">
+                        清理与运维
+                        <span id="pfOpsBadge" class="pf-tab-badge" hidden></span>
+                    </button>
                 </div>
             </div>
             <div class="pf-header-actions">
-                <button type="button" id="pfNewBtn" class="pf-head-btn pf-head-btn-primary">+ 新建组</button>
+                <button type="button" id="pfNewBtn" class="pf-head-btn pf-head-btn-primary">+ 添加 DNS</button>
                 <button type="button" id="pfRefresh" class="pf-head-btn">刷新</button>
             </div>
         </div>
@@ -758,146 +618,8 @@
         <div class="pf-body">
             <p role="status" aria-live="polite" id="pfMsg" class="pf-msg"></p>
 
-            <!-- Tab 1: 中转调度组 -->
-            <div id="pfPanelGroups" class="pf-panel">
-                <div id="pfGroupDrawer" class="pf-drawer" hidden>
-                    <div class="pf-drawer-title">
-                        <span id="pfGroupFormTitle">新建调度组</span>
-                        <button type="button" id="pfGroupCancel" class="pf-mini-btn">收起</button>
-                    </div>
-                    <form id="pfGroupForm" class="pf-form">
-                        <input type="hidden" id="pfGroupID">
-                        <div class="pf-field">
-                            <label for="pfGroupName">组名称</label>
-                            <input type="text" required id="pfGroupName" maxlength="64" placeholder="香港主力中转">
-                        </div>
-                        <div class="pf-field">
-                            <label for="pfGroupPort">入口端口</label>
-                            <input type="number" required min="1" max="65535" id="pfGroupPort" placeholder="18443">
-                        </div>
-                        <div class="pf-field">
-                            <label for="pfGroupPeer">落地节点</label>
-                            <select required id="pfGroupPeer"></select>
-                        </div>
-                        <div class="pf-field">
-                            <label for="pfGroupProto">落地协议</label>
-                            <select required id="pfGroupProto"></select>
-                        </div>
-                        <div class="pf-field">
-                            <label for="pfGroupStrategy">调度策略</label>
-                            <select id="pfGroupStrategy">
-                                <option value="failover">主备故障转移</option>
-                                <option value="lowest_latency">最低延迟优先</option>
-                                <option value="remaining_traffic">按剩余流量</option>
-                                <option value="reset_cycle">按重置周期</option>
-                                <option value="quota_relay">额度接力</option>
-                                <option value="least_conn">最少连接</option>
-                                <option value="round_robin">轮询切换</option>
-                                <option value="weighted">加权轮换</option>
-                            </select>
-                        </div>
-                        <div class="pf-field">
-                            <label for="pfGroupCooldown">切换冷却 (秒)</label>
-                            <input type="number" min="10" max="86400" id="pfGroupCooldown" value="120">
-                        </div>
-                        <div class="pf-field" id="pfRelayPctWrap" hidden>
-                            <label for="pfGroupRelayPct">接力阈值 (%)</label>
-                            <input type="number" min="1" max="100" id="pfGroupRelayPct" value="80">
-                        </div>
-                        <div class="pf-check-row pf-span-full">
-                            <label><input type="checkbox" class="pf-switch" id="pfGroupSwitchback" checked> 主节点恢复自动回切</label>
-                            <label><input type="checkbox" class="pf-switch" id="pfGroupDDNSEnabled"> 启用 DDNS</label>
-                        </div>
-                        <div id="pfDDNSFields" class="pf-ddns-box pf-span-full" hidden>
-                            <div class="pf-field">
-                                <div class="pf-field-head">
-                                    <label for="pfDDNSProviderSelect">DNS 提供商</label>
-                                    <button type="button" id="pfManageDNSLink" class="pf-inline-link">+ 添加</button>
-                                </div>
-                                <select id="pfDDNSProviderSelect"></select>
-                            </div>
-                            <div class="pf-field">
-                                <label for="pfDDNSDomain">入口域名</label>
-                                <input type="text" id="pfDDNSDomain" placeholder="hk-relay.example.com">
-                            </div>
-                            <div class="pf-field">
-                                <label for="pfDDNSTTL">TTL (秒)</label>
-                                <input type="number" min="60" max="86400" id="pfDDNSTTL" value="60">
-                            </div>
-                        </div>
-                        <div class="pf-form-actions pf-span-full">
-                            <button type="submit" id="pfGroupSubmit" class="pf-submit-btn">保存调度组</button>
-                        </div>
-                    </form>
-                </div>
-
-                <div id="pfGroupsList" class="pf-list-wrap"></div>
-            </div>
-
-            <!-- Tab 2: 单条转发 -->
-            <div id="pfPanelRoutes" class="pf-panel" hidden>
-                <div id="pfRouteDrawer" class="pf-drawer" hidden>
-                    <div class="pf-drawer-title">
-                        <span>添加单条转发</span>
-                        <button type="button" id="pfRouteCancel" class="pf-mini-btn">收起</button>
-                    </div>
-                    <form id="pfForm" class="pf-form">
-                        <div class="pf-field">
-                            <label for="pfEntry">前置节点</label>
-                            <select required id="pfEntry"></select>
-                        </div>
-                        <div class="pf-field">
-                            <label for="pfPeer">落地节点</label>
-                            <select required id="pfPeer"></select>
-                        </div>
-                        <div class="pf-field">
-                            <label for="pfProto">落地协议</label>
-                            <select required id="pfProto"></select>
-                        </div>
-                        <div class="pf-field">
-                            <label for="pfPort">监听端口</label>
-                            <input type="number" required min="1" max="65535" id="pfPort" placeholder="18443">
-                        </div>
-                        <div class="pf-field">
-                            <label for="pfMode">传输方式</label>
-                            <select id="pfMode">
-                                <option value="public">公网 TCP</option>
-                                <option value="wireguard">WireGuard 隧道</option>
-                            </select>
-                        </div>
-                        <div class="pf-form-actions">
-                            <button type="submit" id="pfSubmit" class="pf-submit-btn">添加线路</button>
-                        </div>
-                    </form>
-                </div>
-
-                <details id="pfRecovery" class="pf-drawer">
-                    <summary>检查 WG 转发残留</summary>
-                    <p class="pf-row-meta">恢复备份后，如端口仍被旧线路占用，请选择原前置和落地节点。两端 Agent 均需升级并在线。检查不会停止转发。</p>
-                    <form id="pfRecoveryForm" class="pf-form">
-                        <div class="pf-field">
-                            <label for="pfRecoveryEntry">原前置节点</label>
-                            <select required id="pfRecoveryEntry"></select>
-                        </div>
-                        <div class="pf-field">
-                            <label for="pfRecoveryPeer">原落地节点</label>
-                            <select required id="pfRecoveryPeer"></select>
-                        </div>
-                        <div class="pf-field">
-                            <label for="pfRecoveryPort">原监听端口</label>
-                            <input type="number" required min="1" max="65535" id="pfRecoveryPort" placeholder="18443">
-                        </div>
-                        <div class="pf-form-actions">
-                            <button id="pfInspect" type="submit" class="pf-submit-btn">检查残留</button>
-                        </div>
-                    </form>
-                    <div id="pfRecoveryResult" role="status" aria-live="polite"></div>
-                </details>
-                <div id="pfRows" class="pf-list-wrap"></div>
-            </div>
-
-            <!-- Tab 3: 全局 DNS 提供商 -->
-            <div id="pfPanelDNS" class="pf-panel" hidden>
+            <!-- Tab 1: 全局 DNS 提供商 -->
+            <div id="pfPanelDNS" class="pf-panel">
                 <div id="pfDNSDrawer" class="pf-drawer" hidden>
                     <div class="pf-drawer-title">
                         <span id="pfDNSFormTitle">添加 DNS 提供商</span>
@@ -934,6 +656,42 @@
 
                 <div id="pfDNSList" class="pf-list-wrap"></div>
             </div>
+
+            <!-- Tab 2: 清理与运维（待确认清理、WG 残留检查、历史单条转发） -->
+            <div id="pfPanelOps" class="pf-panel" hidden>
+                <div id="pfPendingCleanup" class="pf-section-card" hidden>
+                    <div class="pf-section-head">
+                        <span>Agent 换绑待确认清理</span>
+                    </div>
+                    <div id="pfPendingList"></div>
+                </div>
+
+                <details id="pfRecovery" class="pf-drawer">
+                    <summary>检查 WG 转发残留</summary>
+                    <p class="pf-row-meta">恢复备份后，如端口仍被旧线路占用，请选择原前置和落地节点。两端 Agent 均需升级并在线。检查不会停止转发。</p>
+                    <form id="pfRecoveryForm" class="pf-form">
+                        <div class="pf-field">
+                            <label for="pfRecoveryEntry">原前置节点</label>
+                            <select required id="pfRecoveryEntry"></select>
+                        </div>
+                        <div class="pf-field">
+                            <label for="pfRecoveryPeer">原落地节点</label>
+                            <select required id="pfRecoveryPeer"></select>
+                        </div>
+                        <div class="pf-field">
+                            <label for="pfRecoveryPort">原监听端口</label>
+                            <input type="number" required min="1" max="65535" id="pfRecoveryPort" placeholder="18443">
+                        </div>
+                        <div class="pf-form-actions">
+                            <button id="pfInspect" type="submit" class="pf-submit-btn">检查残留</button>
+                        </div>
+                    </form>
+                    <div id="pfRecoveryResult" role="status" aria-live="polite"></div>
+                </details>
+
+                <div id="pfLegacyLabel" class="pf-section-label" hidden>历史单条转发</div>
+                <div id="pfRows" class="pf-list-wrap"></div>
+            </div>
         </div>
 
         <div class="pf-footer">
@@ -948,17 +706,6 @@
     const modal = el('portForwardModal');
     if (!modal) return;
 
-    const STRATEGY_LABELS = {
-        failover: '主备故障转移',
-        lowest_latency: '最低延迟优先',
-        remaining_traffic: '按剩余流量',
-        reset_cycle: '按重置周期',
-        quota_relay: '额度接力',
-        least_conn: '最少连接',
-        round_robin: '轮询切换',
-        weighted: '加权轮换'
-    };
-
     const VENDOR_META = {
         cloudflare: { name: 'Cloudflare', short: 'CF' },
         alidns: { name: '阿里云 DNS', short: 'ALI' },
@@ -971,16 +718,12 @@
     let routes = [];
     let dnsProviders = [];
     let globalCFConfigured = false;
-    let editingLegacyProvider = '';
-    let activeTab = 'groups';
+    let activeTab = 'dns';
     let timer = null;
     let loading = false;
     let loadedOnce = false;
-    let lastGroupsSig = '';
-    let lastRoutesSig = '';
     let lastDNSSig = '';
-    // Each expanded group keeps its own unsaved values across card rebuilds.
-    const memberDrafts = new Map();
+    let lastOpsSig = '';
 
     function setMsg(text, tone = '') {
         const msg = el('pfMsg');
@@ -1015,11 +758,6 @@
         return n.name;
     }
 
-    function syncPeerProtos(peerSelectId, protoSelectId) {
-        const peer = nodes.find(n => n.uuid === el(peerSelectId)?.value);
-        setOptions(el(protoSelectId), (peer?.protocols || []).map(p => [p, p.toUpperCase()]), '无可用协议');
-    }
-
     function syncDNSFormLabels(isEdit = false) {
         const vendor = el('pfDNSVendor')?.value || 'cloudflare';
         const idLabel = el('pfDNSKeyIDLabel');
@@ -1049,32 +787,7 @@
         }
     }
 
-    function syncGroupDNSOptions() {
-        const sel = el('pfDDNSProviderSelect');
-        if (!sel) return;
-        const opts = dnsProviders.map(p => {
-            const vName = VENDOR_META[p.provider]?.name || p.provider;
-            return [`id:${p.id}`, `${p.name} · ${vName}`];
-        });
-        if (globalCFConfigured) {
-            opts.push(['global:cloudflare', '全局 CF 配置']);
-        }
-        if (editingLegacyProvider) {
-            const vName = VENDOR_META[editingLegacyProvider]?.name || editingLegacyProvider;
-            opts.push([`legacy:${editingLegacyProvider}`, `当前独立配置 · ${vName}`]);
-        }
-        setOptions(sel, opts, '请先添加 DNS 提供商');
-    }
-
-    function syncGroupFormVisibility() {
-        const st = el('pfGroupStrategy')?.value || 'failover';
-        const relayWrap = el('pfRelayPctWrap');
-        if (relayWrap) relayWrap.hidden = st !== 'quota_relay';
-        const ddnsBox = el('pfDDNSFields');
-        if (ddnsBox) ddnsBox.hidden = !el('pfGroupDDNSEnabled')?.checked;
-    }
-
-    function createIconSvg(kind = 'relay', size = 22) {
+    function createIconSvg(kind = 'dns', size = 22) {
         const ns = 'http://www.w3.org/2000/svg';
         const svg = document.createElementNS(ns, 'svg');
         svg.setAttribute('width', String(size));
@@ -1107,7 +820,7 @@
 
     function renderCentered(container, text, options = {}) {
         if (!container) return;
-        const { showSpinner = false, actionText = '', onAction = null, icon = 'relay' } = options;
+        const { showSpinner = false, subText = '', actionText = '', onAction = null, icon = 'dns' } = options;
         const box = document.createElement('div');
         box.className = 'pf-state-center';
         if (showSpinner) {
@@ -1126,6 +839,12 @@
         span.className = showSpinner ? '' : 'pf-empty-title';
         span.textContent = text;
         box.appendChild(span);
+        if (subText) {
+            const sub = document.createElement('span');
+            sub.className = 'pf-empty-sub';
+            sub.textContent = subText;
+            box.appendChild(sub);
+        }
         if (actionText && typeof onAction === 'function') {
             const cta = document.createElement('button');
             cta.type = 'button';
@@ -1157,61 +876,27 @@
         return confirm(text);
     }
 
-    function switchTab(tab) {
-        activeTab = tab;
-        const tabs = [
-            ['groups', 'pfTabGroups', 'pfPanelGroups', '+ 新建组'],
-            ['routes', 'pfTabRoutes', 'pfPanelRoutes', '+ 添加线路'],
-            ['dns', 'pfTabDNS', 'pfPanelDNS', '+ 添加 DNS']
-        ];
-        for (const [key, btnId, panelId, label] of tabs) {
-            const active = tab === key;
-            el(btnId)?.classList.toggle('active', active);
-            el(btnId)?.setAttribute('aria-selected', String(active));
-            if (el(panelId)) el(panelId).hidden = !active;
-            if (active && el('pfNewBtn')) el('pfNewBtn').textContent = label;
-        }
+    function syncDNSListVisibility() {
+        const list = el('pfDNSList');
+        const drawer = el('pfDNSDrawer');
+        if (list && drawer) list.hidden = !drawer.hidden && !dnsProviders.length;
     }
 
-    function resetGroupForm(editing = null) {
-        el('pfGroupID').value = editing?.id || '';
-        el('pfGroupFormTitle').textContent = editing ? `编辑：${editing.name}` : '新建调度组';
-        el('pfGroupName').value = editing?.name || '';
-        el('pfGroupPort').value = editing?.entry_port || '';
-        el('pfGroupStrategy').value = editing?.strategy || 'failover';
-        el('pfGroupCooldown').value = editing?.cooldown_sec || 120;
-        el('pfGroupRelayPct').value = editing?.quota_relay_percent || 80;
-        el('pfGroupSwitchback').checked = editing ? !!editing.switchback : true;
-        el('pfGroupDDNSEnabled').checked = !!editing?.ddns_enabled;
-        el('pfDDNSDomain').value = editing?.ddns_domain || '';
-        el('pfDDNSTTL').value = editing?.ddns_ttl || 60;
+    function setDNSDrawerOpen(open) {
+        if (el('pfDNSDrawer')) el('pfDNSDrawer').hidden = !open;
+        syncDNSListVisibility();
+    }
 
-        editingLegacyProvider = (editing && editing.ddns_enabled && !editing.ddns_provider_id && !editing.ddns_uses_global_cf)
-            ? (editing.ddns_provider || 'cloudflare')
-            : '';
-        syncGroupDNSOptions();
-        const sel = el('pfDDNSProviderSelect');
-        if (sel) {
-            if (editing?.ddns_provider_id && dnsProviders.some(p => p.id === editing.ddns_provider_id)) {
-                sel.value = `id:${editing.ddns_provider_id}`;
-            } else if (editingLegacyProvider) {
-                sel.value = `legacy:${editingLegacyProvider}`;
-            } else if (editing?.ddns_uses_global_cf && globalCFConfigured) {
-                sel.value = 'global:cloudflare';
-            } else if (sel.options.length > 0) {
-                sel.selectedIndex = 0;
-            }
-        }
-        if (editing?.peer_uuid) {
-            el('pfGroupPeer').value = editing.peer_uuid;
-            syncPeerProtos('pfGroupPeer', 'pfGroupProto');
-            if (editing.protocol) el('pfGroupProto').value = editing.protocol;
-        }
-        const hasMembers = (editing?.total_count || 0) > 0;
-        el('pfGroupPeer').disabled = hasMembers;
-        el('pfGroupProto').disabled = hasMembers;
-        el('pfGroupPort').disabled = hasMembers;
-        syncGroupFormVisibility();
+    function switchTab(tab) {
+        activeTab = tab === 'ops' ? 'ops' : 'dns';
+        const isDNS = activeTab === 'dns';
+        el('pfTabDNS')?.classList.toggle('active', isDNS);
+        el('pfTabDNS')?.setAttribute('aria-selected', String(isDNS));
+        el('pfTabOps')?.classList.toggle('active', !isDNS);
+        el('pfTabOps')?.setAttribute('aria-selected', String(!isDNS));
+        if (el('pfPanelDNS')) el('pfPanelDNS').hidden = !isDNS;
+        if (el('pfPanelOps')) el('pfPanelOps').hidden = isDNS;
+        if (el('pfNewBtn')) el('pfNewBtn').hidden = !isDNS;
     }
 
     function resetDNSForm(editing = null) {
@@ -1222,336 +907,6 @@
         el('pfDNSKeyID').value = '';
         el('pfDNSKeySecret').value = '';
         syncDNSFormLabels(!!editing);
-    }
-
-    function renderGroups(force = false) {
-        const wrap = el('pfGroupsList');
-        if (!wrap) return;
-        const entryNodes = nodes.filter(n => n.role === 1);
-        const ids = new Set(groups.map(g => g.id));
-        for (const id of memberDrafts.keys()) if (!ids.has(id)) memberDrafts.delete(id);
-        const sig = JSON.stringify([groups, entryNodes.map(n => [n.uuid, n.name, n.binding_status]), Array.from(memberDrafts.keys()).sort()]);
-        if (!force && sig === lastGroupsSig) return;
-        lastGroupsSig = sig;
-        if (!groups.length) {
-            renderCentered(wrap, '暂无调度组', {
-                actionText: '+ 新建调度组',
-                onAction: () => { resetGroupForm(null); el('pfGroupDrawer').hidden = false; }
-            });
-            return;
-        }
-        const cards = groups.map(g => {
-            const card = document.createElement('div');
-            card.className = 'pf-group-card';
-
-            const head = document.createElement('div');
-            head.className = 'pf-group-head';
-
-            const titleCol = document.createElement('div');
-            titleCol.className = 'pf-group-title-col';
-
-            const titleLine = document.createElement('div');
-            titleLine.className = 'pf-group-title-line';
-            const nameSpan = document.createElement('span');
-            nameSpan.textContent = g.name;
-            const stratPill = document.createElement('span');
-            stratPill.className = 'pf-pill';
-            stratPill.dataset.tone = 'wg';
-            stratPill.textContent = STRATEGY_LABELS[g.strategy] || g.strategy;
-            const healthPill = document.createElement('span');
-            healthPill.className = 'pf-pill';
-            if (g.all_down) {
-                healthPill.dataset.tone = 'danger';
-                healthPill.textContent = '全部不可用';
-            } else if (g.healthy_count > 0) {
-                healthPill.dataset.tone = 'success';
-                healthPill.textContent = `${g.healthy_count}/${g.total_count} 可用`;
-            } else {
-                healthPill.dataset.tone = 'warning';
-                healthPill.textContent = `${g.healthy_count}/${g.total_count} 待就绪`;
-            }
-            titleLine.append(nameSpan, stratPill, healthPill);
-
-            const metaLine = document.createElement('div');
-            metaLine.className = 'pf-group-meta-line';
-            const targetSpan = document.createElement('span');
-            targetSpan.textContent = `落地 ${g.peer_name || g.peer_uuid} · ${(g.protocol || 'vless').toUpperCase()} :${g.entry_port}`;
-            metaLine.append(targetSpan);
-            if (g.ddns_enabled && g.ddns_domain) {
-                const ddnsSpan = document.createElement('span');
-                const provLabel = g.ddns_provider_name || (g.ddns_uses_global_cf ? '全局 CF' : (VENDOR_META[g.ddns_provider]?.name || g.ddns_provider));
-                ddnsSpan.textContent = `${g.ddns_domain} → ${g.active_ip || '待选路'} (${provLabel})`;
-                metaLine.append(ddnsSpan);
-            }
-            if (g.last_switch_reason) {
-                const reasonSpan = document.createElement('span');
-                reasonSpan.textContent = g.last_switch_reason;
-                metaLine.append(reasonSpan);
-            }
-            if (g.last_ddns_error) {
-                const errPill = document.createElement('span');
-                errPill.className = 'pf-pill';
-                errPill.dataset.tone = 'danger';
-                errPill.textContent = `DDNS 异常: ${g.last_ddns_error}`;
-                metaLine.append(errPill);
-            }
-            titleCol.append(titleLine, metaLine);
-
-            const actions = document.createElement('div');
-            actions.className = 'pf-group-actions';
-
-            const addMemberBtn = document.createElement('button');
-            addMemberBtn.type = 'button';
-            addMemberBtn.className = 'pf-mini-btn pf-mini-btn-accent';
-            addMemberBtn.textContent = '+ 前置';
-            addMemberBtn.onclick = () => {
-                if (memberDrafts.has(g.id)) memberDrafts.delete(g.id);
-                else memberDrafts.set(g.id, {});
-                renderGroups();
-            };
-
-            const editBtn = document.createElement('button');
-            editBtn.type = 'button';
-            editBtn.className = 'pf-mini-btn';
-            editBtn.textContent = '编辑';
-            editBtn.onclick = () => {
-                resetGroupForm(g);
-                el('pfGroupDrawer').hidden = false;
-            };
-
-            actions.append(addMemberBtn, editBtn);
-
-            if (g.ddns_enabled && g.ddns_domain) {
-                const testBtn = document.createElement('button');
-                testBtn.type = 'button';
-                testBtn.className = 'pf-mini-btn';
-                testBtn.textContent = '同步 DDNS';
-                testBtn.onclick = async () => {
-                    testBtn.disabled = true;
-                    try {
-                        const res = await post('/api/forward-groups/test-ddns', { id: g.id });
-                        setMsg(res.message || 'DDNS 同步成功', 'success');
-                        await refresh(false);
-                    } catch (err) {
-                        setMsg(err.message, 'error');
-                    } finally {
-                        testBtn.disabled = false;
-                    }
-                };
-                actions.append(testBtn);
-            }
-
-            const delBtn = document.createElement('button');
-            delBtn.type = 'button';
-            delBtn.className = 'pf-mini-btn pf-mini-btn-danger';
-            delBtn.textContent = '删除';
-            delBtn.onclick = async () => {
-                if (!await confirmAction('删除调度组', `确定删除「${g.name}」并清理组内转发监听？`, '确认删除')) return;
-                delBtn.disabled = true;
-                try {
-                    await post('/api/forward-groups/delete', { id: g.id });
-                    memberDrafts.delete(g.id);
-                    setMsg(`已删除「${g.name}」`, 'info');
-                    await refresh(false);
-                } catch (err) {
-                    setMsg(err.message, 'error');
-                    delBtn.disabled = false;
-                }
-            };
-            actions.append(delBtn);
-
-            head.append(titleCol, actions);
-            card.append(head);
-
-            const memberList = document.createElement('div');
-            memberList.className = 'pf-member-list';
-            const members = g.members || [];
-            if (!members.length) {
-                const empty = document.createElement('div');
-                empty.className = 'pf-row-empty';
-                empty.textContent = '暂无前置节点，点击「+ 前置」添加';
-                memberList.append(empty);
-            } else {
-                for (const m of members) {
-                    const row = document.createElement('div');
-                    row.className = 'pf-row' + (m.is_group_active ? ' is-active' : '');
-
-                    const info = document.createElement('div');
-                    info.className = 'pf-row-info';
-
-                    const rTitle = document.createElement('div');
-                    rTitle.className = 'pf-row-title';
-                    const routeName = document.createElement('span');
-                    routeName.textContent = `#${m.priority} ${m.entry_name || m.entry_uuid} (${m.entry_ip || '-'})`;
-                    rTitle.append(routeName);
-
-                    if (m.is_group_active) {
-                        const ap = document.createElement('span');
-                        ap.className = 'pf-pill';
-                        ap.dataset.tone = 'active';
-                        ap.textContent = '主用中';
-                        rTitle.append(ap);
-                    }
-                    const modePill = document.createElement('span');
-                    modePill.className = 'pf-pill';
-                    modePill.dataset.tone = m.mode === 'wireguard' ? 'wg' : '';
-                    modePill.textContent = m.mode === 'wireguard' ? 'WireGuard' : '公网 TCP';
-                    rTitle.append(modePill);
-
-                    const stPill = document.createElement('span');
-                    stPill.className = 'pf-pill';
-                    stPill.textContent = m.status || '待确认';
-                    if (m.removing || !m.enabled) stPill.dataset.tone = 'warning';
-                    else if (m.healthy) stPill.dataset.tone = 'success';
-                    else if (m.status && m.status !== '等待 Agent 确认') stPill.dataset.tone = 'danger';
-                    else stPill.dataset.tone = 'warning';
-                    rTitle.append(stPill);
-
-                    const rMeta = document.createElement('div');
-                    rMeta.className = 'pf-row-meta';
-                    const metaParts = [];
-                    if (m.latency_ms > 0) metaParts.push(`延迟 ${m.latency_ms}ms`);
-                    if (m.active_conns > 0) metaParts.push(`${m.active_conns} 连接`);
-                    if (m.has_traffic_limit) metaParts.push(`已用 ${Math.round(m.used_percent)}%`);
-                    else metaParts.push('流量 未知');
-                    if (m.days_until_reset >= 0) metaParts.push(`距重置 ${m.days_until_reset} 天`);
-                    if (g.strategy === 'weighted') metaParts.push(`权重 ${m.weight || 1}`);
-                    if (m.mode === 'wireguard' && m.wg_port) metaParts.push(`UDP ${m.wg_port}`);
-                    const metaSpan = document.createElement('span');
-                    metaSpan.textContent = metaParts.join(' · ');
-                    rMeta.append(metaSpan);
-                    info.append(rTitle, rMeta);
-
-                    const rActions = document.createElement('div');
-                    rActions.className = 'pf-row-actions';
-
-                    if (m.healthy && !m.is_group_active && !m.removing && m.enabled) {
-                        const swBtn = document.createElement('button');
-                        swBtn.type = 'button';
-                        swBtn.className = 'pf-mini-btn pf-mini-btn-accent';
-                        swBtn.textContent = '设为主用';
-                        swBtn.onclick = async () => {
-                            swBtn.disabled = true;
-                            try {
-                                await post('/api/forward-groups/switch', { group_id: g.id, route_id: m.id });
-                                setMsg(`已切换主用为 ${m.entry_name || m.entry_uuid}`, 'success');
-                                await refresh(false);
-                            } catch (err) {
-                                setMsg(err.message, 'error');
-                                swBtn.disabled = false;
-                            }
-                        };
-                        rActions.append(swBtn);
-                    }
-
-                    const toggleBtn = document.createElement('button');
-                    toggleBtn.type = 'button';
-                    toggleBtn.className = 'pf-mini-btn';
-                    toggleBtn.textContent = m.enabled ? '暂停' : '启用';
-                    toggleBtn.disabled = !!m.removing;
-                    toggleBtn.onclick = async () => {
-                        toggleBtn.disabled = true;
-                        try {
-                            await post('/api/forwards/update', { id: m.id, enabled: !m.enabled });
-                            await refresh(false);
-                        } catch (err) {
-                            setMsg(err.message, 'error');
-                            toggleBtn.disabled = false;
-                        }
-                    };
-
-                    const rmBtn = removalButton(m, '移除前置', `确定移除 ${m.entry_name || m.entry_uuid}？`);
-                    rActions.append(toggleBtn, rmBtn);
-                    row.append(info, rActions);
-                    memberList.append(row);
-                }
-            }
-            card.append(memberList);
-
-            const inlineForm = document.createElement('form');
-            inlineForm.className = 'pf-inline-add';
-            const draft = memberDrafts.get(g.id);
-            inlineForm.hidden = !draft;
-
-            const fEntry = document.createElement('div');
-            fEntry.className = 'pf-field';
-            const lEntry = document.createElement('label'); lEntry.textContent = '前置节点';
-            const sEntry = document.createElement('select'); sEntry.required = true;
-            setOptions(sEntry, entryNodes.map(n => [n.uuid, formatNodeLabel(n)]), '暂无前置');
-            fEntry.append(lEntry, sEntry);
-
-            const fMode = document.createElement('div');
-            fMode.className = 'pf-field';
-            const lMode = document.createElement('label'); lMode.textContent = '传输方式';
-            const sMode = document.createElement('select');
-            sMode.replaceChildren(new Option('公网 TCP', 'public'), new Option('WireGuard', 'wireguard'));
-            fMode.append(lMode, sMode);
-
-            const fPrio = document.createElement('div');
-            fPrio.className = 'pf-field';
-            const lPrio = document.createElement('label'); lPrio.textContent = '优先级';
-            const iPrio = document.createElement('input');
-            iPrio.type = 'number'; iPrio.min = '1'; iPrio.max = '999'; iPrio.value = String((members.length + 1) * 10);
-            fPrio.append(lPrio, iPrio);
-
-            const fWeight = document.createElement('div');
-            fWeight.className = 'pf-field';
-            const lWeight = document.createElement('label'); lWeight.textContent = '权重';
-            const iWeight = document.createElement('input');
-            iWeight.type = 'number'; iWeight.min = '1'; iWeight.max = '20'; iWeight.value = '1';
-            fWeight.append(lWeight, iWeight);
-
-            const subBtn = document.createElement('button');
-            subBtn.type = 'submit';
-            subBtn.className = 'pf-submit-btn';
-            subBtn.textContent = '加入';
-
-            inlineForm.append(fEntry, fMode, fPrio, fWeight, subBtn);
-            if (draft) {
-                if (draft.entry !== undefined) {
-                    // A vanished entry must never silently select the first remaining node.
-                    sEntry.value = draft.entry;
-                    if (!sEntry.value && entryNodes.length) sEntry.prepend(new Option('请重新选择前置', '', true, true));
-                    sMode.value = draft.mode;
-                    iPrio.value = draft.priority;
-                    iWeight.value = draft.weight;
-                }
-                inlineForm.oninput = () => {
-                    draft.entry = sEntry.value;
-                    draft.mode = sMode.value;
-                    draft.priority = iPrio.value;
-                    draft.weight = iWeight.value;
-                };
-                inlineForm.oninput();
-                subBtn.disabled = !entryNodes.length;
-            }
-            inlineForm.onsubmit = async e => {
-                e.preventDefault();
-                subBtn.disabled = true;
-                try {
-                    await post('/api/forwards', {
-                        group_id: g.id,
-                        entry_uuid: sEntry.value,
-                        peer_uuid: g.peer_uuid,
-                        protocol: g.protocol,
-                        entry_port: g.entry_port,
-                        mode: sMode.value,
-                        priority: Number(iPrio.value) || 10,
-                        weight: Number(iWeight.value) || 1
-                    });
-                    memberDrafts.delete(g.id);
-                    setMsg('已添加前置，等待确认', 'success');
-                    await refresh(false);
-                } catch (err) {
-                    setMsg(err.message, 'error');
-                } finally {
-                    subBtn.disabled = false;
-                }
-            };
-            card.append(inlineForm);
-            return card;
-        });
-        wrap.replaceChildren(...cards);
     }
 
     const recoveryResult = el('pfRecoveryResult');
@@ -1654,21 +1009,67 @@
         return btn;
     }
 
-    function renderStandaloneRoutes(force = false) {
+    function renderOps(force = false) {
         const rowsEl = el('pfRows');
-        if (!rowsEl) return;
+        const pendingCard = el('pfPendingCleanup');
+        const pendingList = el('pfPendingList');
+        const badge = el('pfOpsBadge');
+        if (!rowsEl || !pendingCard || !pendingList) return;
+
         const standalone = routes.filter(r => !r.group_id);
-        const sig = JSON.stringify([standalone, nodes.map(n => [n.uuid, n.name])]);
-        if (!force && sig === lastRoutesSig) return;
-        lastRoutesSig = sig;
+        const groupedPending = groups.flatMap(g =>
+            (g.members || [])
+                .filter(m => m.removing && m.cleanup_confirmation)
+                .map(m => ({ ...m, _groupName: g.name }))
+        );
+        const sig = JSON.stringify([standalone, groupedPending, nodes.map(n => [n.uuid, n.name])]);
+        if (!force && sig === lastOpsSig) return;
+        lastOpsSig = sig;
+
+        const pendingCount = groupedPending.length + standalone.filter(r => r.removing && r.cleanup_confirmation).length;
+        if (badge) {
+            badge.hidden = !pendingCount;
+            badge.textContent = String(pendingCount);
+        }
+
+        const nameOf = id => nodes.find(n => n.uuid === id)?.name || id;
+        pendingCard.hidden = !groupedPending.length;
+        if (groupedPending.length) {
+            pendingList.replaceChildren(...groupedPending.map(m => {
+                const row = document.createElement('div');
+                row.className = 'pf-row';
+                const info = document.createElement('div');
+                info.className = 'pf-row-info';
+                const title = document.createElement('div');
+                title.className = 'pf-row-title';
+                const text = document.createElement('span');
+                text.textContent = `${m.entry_name || nameOf(m.entry_uuid)}:${m.entry_port} → ${nameOf(m.peer_uuid)}`;
+                const gp = document.createElement('span');
+                gp.className = 'pf-pill';
+                gp.dataset.tone = 'wg';
+                gp.textContent = m._groupName || '调度组';
+                const st = document.createElement('span');
+                st.className = 'pf-pill';
+                st.dataset.tone = 'warning';
+                st.textContent = m.status || '待确认清理';
+                title.append(text, gp, st);
+                info.append(title);
+                const btn = removalButton(m, '移除前置', `确定移除 ${m.entry_name || nameOf(m.entry_uuid)}？`);
+                row.append(info, btn);
+                return row;
+            }));
+        } else {
+            pendingList.replaceChildren();
+        }
+
+        if (el('pfLegacyLabel')) el('pfLegacyLabel').hidden = !standalone.length;
         if (!standalone.length) {
-            renderCentered(rowsEl, '暂无单条转发', {
-                actionText: '+ 添加转发',
-                onAction: () => { el('pfRouteDrawer').hidden = false; }
+            renderCentered(rowsEl, '暂无历史单条转发', {
+                icon: 'relay',
+                subText: '新建单条或多条中转，直接在画布里点选连线即可。'
             });
             return;
         }
-        const nameOf = id => nodes.find(n => n.uuid === id)?.name || id;
         rowsEl.replaceChildren(...standalone.map(r => {
             const row = document.createElement('div');
             row.className = 'pf-row';
@@ -1712,13 +1113,15 @@
         const listEl = el('pfDNSList');
         if (!listEl) return;
         const sig = JSON.stringify([dnsProviders, globalCFConfigured]);
+        syncDNSListVisibility();
         if (!force && sig === lastDNSSig) return;
         lastDNSSig = sig;
         if (!dnsProviders.length) {
             renderCentered(listEl, globalCFConfigured ? '已复用全局 CF，也可添加更多 DNS' : '暂无 DNS 提供商', {
                 icon: 'dns',
+                subText: '添加 DNS 账号后，可在画布右侧为任意线路开启 DDNS 自动切换解析。',
                 actionText: '+ 添加 DNS',
-                onAction: () => { resetDNSForm(null); el('pfDNSDrawer').hidden = false; }
+                onAction: () => { resetDNSForm(null); setDNSDrawerOpen(true); }
             });
             return;
         }
@@ -1776,7 +1179,7 @@
             editBtn.textContent = '编辑';
             editBtn.onclick = () => {
                 resetDNSForm(p);
-                el('pfDNSDrawer').hidden = false;
+                setDNSDrawerOpen(true);
             };
 
             const delBtn = document.createElement('button');
@@ -1802,8 +1205,8 @@
     }
 
     function pausePolling() {
-        return !modal.classList.contains('active') || memberDrafts.size > 0 || !el('pfDNSDrawer').hidden ||
-            ['pfGroupsList', 'pfRows', 'pfDNSList'].some(id => el(id).matches(':active, :focus-within'));
+        return !modal.classList.contains('active') || !el('pfDNSDrawer').hidden ||
+            ['pfRows', 'pfDNSList', 'pfPendingList'].some(id => el(id)?.matches(':active, :focus-within'));
     }
 
     async function refresh(showLoading = false, opts = {}) {
@@ -1813,10 +1216,8 @@
         const refreshBtn = el('pfRefresh');
         if (manual && refreshBtn) refreshBtn.disabled = true;
         if (showLoading && !loadedOnce) {
-            lastGroupsSig = '';
-            lastRoutesSig = '';
+            lastOpsSig = '';
             lastDNSSig = '';
-            renderCentered(el('pfGroupsList'), '加载中…', { showSpinner: true });
             renderCentered(el('pfRows'), '加载中…', { showSpinner: true });
             renderCentered(el('pfDNSList'), '加载中…', { showSpinner: true });
         }
@@ -1824,7 +1225,6 @@
             const response = await fetch('/api/forwards', { cache: 'no-store' });
             if (!response.ok) throw new Error('读取中转配置失败');
             const data = await response.json();
-            // A press or new draft may have started while the request was in flight.
             if (isPoll && pausePolling()) return;
             loadedOnce = true;
             nodes = data.nodes || [];
@@ -1833,30 +1233,19 @@
             dnsProviders = data.dns_providers || [];
             globalCFConfigured = !!data.global_cf_configured;
 
-            const entryOpts = nodes.filter(n => n.role === 1).map(n => [n.uuid, formatNodeLabel(n)]);
-            const peerOpts = nodes.filter(n => n.role === 2 && n.protocols?.length).map(n => [n.uuid, formatNodeLabel(n)]);
             const recoveryOptions = role => [['', '请选择节点'], ...nodes.filter(n => n.role === role).map(n => [n.uuid, [formatNodeLabel(n), n.ipv4].filter(Boolean).join(' · ')])];
             setOptions(el('pfRecoveryEntry'), recoveryOptions(1));
             setOptions(el('pfRecoveryPeer'), recoveryOptions(2));
-            setOptions(el('pfEntry'), entryOpts, '暂无可用前置');
-            setOptions(el('pfPeer'), peerOpts, '暂无可用落地');
-            syncPeerProtos('pfPeer', 'pfProto');
-            setOptions(el('pfGroupPeer'), peerOpts, '暂无可用落地');
-            syncPeerProtos('pfGroupPeer', 'pfGroupProto');
-            syncGroupDNSOptions();
 
-            renderGroups();
-            renderStandaloneRoutes();
             renderDNSProviders();
+            renderOps();
             return true;
         } catch (err) {
             setMsg(err.message || '读取中转配置失败', 'error');
             if (!loadedOnce) {
-                lastGroupsSig = '';
-                lastRoutesSig = '';
+                lastOpsSig = '';
                 lastDNSSig = '';
-                renderCentered(el('pfGroupsList'), '加载失败，请刷新重试');
-                renderCentered(el('pfRows'), '加载失败，请刷新重试');
+                renderCentered(el('pfRows'), '加载失败，请刷新重试', { icon: 'relay' });
                 renderCentered(el('pfDNSList'), '加载失败，请刷新重试', { icon: 'dns' });
             }
         } finally {
@@ -1865,15 +1254,12 @@
         }
     }
 
-    function openModal() {
+    function openModal(initialTab = 'dns') {
         clearRecovery();
         el('pfRecovery').open = false;
         setMsg('');
-        el('pfGroupDrawer').hidden = true;
-        el('pfRouteDrawer').hidden = true;
-        el('pfDNSDrawer').hidden = true;
-        memberDrafts.clear();
-        switchTab('groups');
+        setDNSDrawerOpen(false);
+        switchTab(initialTab);
         modal.classList.add('active');
         modal.setAttribute('aria-hidden', 'false');
         const ready = refresh(true);
@@ -1882,12 +1268,8 @@
         return ready;
     }
 
-    modal.addEventListener('manage-group', async event => {
-        if (!await openModal() || !modal.classList.contains('active')) return;
-        const group = groups.find(g => g.id === event.detail);
-        if (!group) return;
-        resetGroupForm(group);
-        el('pfGroupDrawer').hidden = false;
+    modal.addEventListener('open-tab', event => {
+        openModal(event.detail || 'dns');
     });
 
     function closeModal() {
@@ -1898,119 +1280,26 @@
         timer = null;
     }
 
-    el('pfOpen')?.addEventListener('click', openModal);
+    el('pfOpen')?.addEventListener('click', () => openModal('dns'));
     el('pfClose')?.addEventListener('click', closeModal);
     el('pfRefresh')?.addEventListener('click', () => refresh(false, { manual: true }));
-    el('pfTabGroups')?.addEventListener('click', () => switchTab('groups'));
-    el('pfTabRoutes')?.addEventListener('click', () => switchTab('routes'));
     el('pfTabDNS')?.addEventListener('click', () => switchTab('dns'));
-    el('pfManageDNSLink')?.addEventListener('click', () => {
-        switchTab('dns');
-        resetDNSForm(null);
-        el('pfDNSDrawer').hidden = false;
-    });
+    el('pfTabOps')?.addEventListener('click', () => switchTab('ops'));
     el('pfNewBtn')?.addEventListener('click', () => {
-        if (activeTab === 'groups') {
-            const drawer = el('pfGroupDrawer');
-            if (drawer.hidden) resetGroupForm(null);
-            drawer.hidden = !drawer.hidden;
-        } else if (activeTab === 'routes') {
-            const drawer = el('pfRouteDrawer');
-            drawer.hidden = !drawer.hidden;
+        const drawer = el('pfDNSDrawer');
+        if (drawer.hidden) {
+            resetDNSForm(null);
+            setDNSDrawerOpen(true);
         } else {
-            const drawer = el('pfDNSDrawer');
-            if (drawer.hidden) resetDNSForm(null);
-            drawer.hidden = !drawer.hidden;
+            setDNSDrawerOpen(false);
         }
     });
-    el('pfGroupCancel')?.addEventListener('click', () => { el('pfGroupDrawer').hidden = true; });
-    el('pfRouteCancel')?.addEventListener('click', () => { el('pfRouteDrawer').hidden = true; });
-    el('pfDNSCancel')?.addEventListener('click', () => { el('pfDNSDrawer').hidden = true; });
-    el('pfPeer')?.addEventListener('change', () => syncPeerProtos('pfPeer', 'pfProto'));
-    el('pfGroupPeer')?.addEventListener('change', () => syncPeerProtos('pfGroupPeer', 'pfGroupProto'));
-    el('pfGroupStrategy')?.addEventListener('change', syncGroupFormVisibility);
-    el('pfGroupDDNSEnabled')?.addEventListener('change', syncGroupFormVisibility);
+    el('pfDNSCancel')?.addEventListener('click', () => setDNSDrawerOpen(false));
     el('pfDNSVendor')?.addEventListener('change', () => syncDNSFormLabels(!!el('pfDNSID').value));
 
     modal.addEventListener('click', e => { if (e.target === modal) closeModal(); });
     document.addEventListener('keydown', e => {
         if (e.key === 'Escape' && modal.classList.contains('active') && !document.querySelector('dialog[open]')) closeModal();
-    });
-
-    el('pfGroupForm')?.addEventListener('submit', async e => {
-        e.preventDefault();
-        const btn = el('pfGroupSubmit');
-        btn.disabled = true;
-        const id = el('pfGroupID').value;
-        const ddnsEnabled = el('pfGroupDDNSEnabled').checked;
-        let ddnsProviderID = '';
-        let ddnsProvider = 'cloudflare';
-        if (ddnsEnabled) {
-            const rawSel = el('pfDDNSProviderSelect')?.value || '';
-            if (!rawSel) {
-                setMsg('请先在「DNS 提供商」中添加 DNS 账号', 'error');
-                btn.disabled = false;
-                return;
-            }
-            if (rawSel.startsWith('id:')) {
-                ddnsProviderID = rawSel.slice(3);
-                const found = dnsProviders.find(p => p.id === ddnsProviderID);
-                if (found) ddnsProvider = found.provider;
-            } else if (rawSel.startsWith('legacy:')) {
-                ddnsProvider = rawSel.slice(7);
-            } else if (rawSel.startsWith('global:')) {
-                ddnsProvider = rawSel.slice(7);
-            }
-        }
-        try {
-            const payload = {
-                id,
-                name: el('pfGroupName').value.trim(),
-                peer_uuid: el('pfGroupPeer').value,
-                protocol: el('pfGroupProto').value,
-                entry_port: Number(el('pfGroupPort').value),
-                strategy: el('pfGroupStrategy').value,
-                switchback: el('pfGroupSwitchback').checked,
-                quota_relay_percent: Number(el('pfGroupRelayPct').value) || 80,
-                cooldown_sec: Number(el('pfGroupCooldown').value) || 120,
-                ddns_enabled: ddnsEnabled,
-                ddns_provider_id: ddnsProviderID,
-                ddns_provider: ddnsProvider,
-                ddns_domain: el('pfDDNSDomain').value.trim(),
-                ddns_ttl: Number(el('pfDDNSTTL').value) || 60
-            };
-            await post(id ? '/api/forward-groups/update' : '/api/forward-groups', payload);
-            el('pfGroupDrawer').hidden = true;
-            setMsg(id ? '调度组已更新' : '调度组已创建', 'success');
-            await refresh(false);
-        } catch (err) {
-            setMsg(err.message, 'error');
-        } finally {
-            btn.disabled = false;
-        }
-    });
-
-    el('pfForm')?.addEventListener('submit', async e => {
-        e.preventDefault();
-        const btn = el('pfSubmit');
-        btn.disabled = true;
-        try {
-            await post('/api/forwards', {
-                entry_uuid: el('pfEntry').value,
-                peer_uuid: el('pfPeer').value,
-                protocol: el('pfProto').value,
-                entry_port: Number(el('pfPort').value),
-                mode: el('pfMode').value
-            });
-            el('pfRouteDrawer').hidden = true;
-            el('pfPort').value = '';
-            setMsg('转发已保存，等待确认', 'success');
-            await refresh(false);
-        } catch (err) {
-            setMsg(err.message, 'error');
-        } finally {
-            btn.disabled = false;
-        }
     });
 
     el('pfDNSForm')?.addEventListener('submit', async e => {
@@ -2026,7 +1315,7 @@
                 key_id: el('pfDNSKeyID').value.trim(),
                 key_secret: el('pfDNSKeySecret').value.trim()
             });
-            el('pfDNSDrawer').hidden = true;
+            setDNSDrawerOpen(false);
             setMsg(id ? 'DNS 提供商已更新' : 'DNS 提供商已保存', 'success');
             await refresh(false);
         } catch (err) {

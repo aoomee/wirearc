@@ -1001,6 +1001,7 @@ main .dot {
   grid-template-columns: 204px minmax(0, 1fr) 288px;
   gap: 12px;
   min-width: 0;
+  align-items: start;
 }
 
 .workspace > * {
@@ -1817,6 +1818,320 @@ aside h3 {
   background: var(--danger-tint);
 }
 
+.stageGuide {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(360px, calc(100% - 32px));
+  padding: 20px 18px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px dashed rgba(0, 0, 0, 0.16);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.06);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.stageGuide.isRight {
+  left: 72%;
+  width: min(260px, calc(48% - 16px));
+}
+
+.stageGuideFlow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dock-ink);
+}
+
+.stageGuideFlow span {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--soft);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  display: inline-flex;
+  align-items: center;
+}
+
+.stageGuideFlow .isLand {
+  background: var(--dock-ink);
+  border-color: var(--dock-ink);
+  color: #fff;
+}
+
+.stageGuide b {
+  font-size: 13.5px;
+  color: var(--ink);
+}
+
+.stageGuide p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--mut);
+}
+
+.stageGuidePicks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: 2px;
+}
+
+.stageGuidePicks button {
+  display: block;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: #fff;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.stageGuidePicks button:hover {
+  background: var(--dock-selected);
+  border-color: rgba(15, 23, 42, 0.22);
+}
+
+#props .choiceTools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-left: 14px;
+}
+
+#props .choiceTool {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  background: #fff;
+  color: var(--ink-sec);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#props .choiceTool:hover:not(:disabled) {
+  background: var(--dock-selected);
+  color: var(--ink);
+}
+
+#props .choiceTool:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+#props .choiceTool.isIcon {
+  width: 24px;
+  padding: 0;
+}
+
+#props .choiceTool.isDanger {
+  color: var(--danger);
+  border-color: rgba(239, 68, 68, 0.22);
+  background: var(--danger-tint);
+}
+
+#props .inlineMetaEdit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+#props .inlineMetaEdit select,
+#props .inlineMetaEdit input,
+#props .propField input,
+#props .propField select,
+#props .draftNameInput {
+  height: 30px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  padding: 0 9px;
+  min-width: 0;
+}
+
+#props .draftNameInput {
+  width: 100%;
+  font-weight: 600;
+}
+
+#props .inlineMetaEdit input {
+  width: 84px;
+}
+
+#props .propPolicy {
+  border-radius: 16px;
+  background: var(--soft);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  overflow: hidden;
+}
+
+#props .propPolicy > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+#props .propPolicy > summary::-webkit-details-marker {
+  display: none;
+}
+
+#props .propPolicy > summary small {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--mut);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#props .propPolicyBody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 12px 12px;
+}
+
+#props .propField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+#props .propFieldHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+#props .propField label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mut);
+}
+
+#props .propField select,
+#props .propField input {
+  width: 100%;
+}
+
+#props .propGrid2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+#props .propHint {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--mut);
+}
+
+#props .propToggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-sec);
+  cursor: pointer;
+}
+
+#props .propPolicyActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+#props .propSaveBtn {
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--dock-ink);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#props .propSaveBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+#props .propSubBtn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: #fff;
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#props .propSubBtn.isDanger {
+  color: var(--danger);
+  border-color: rgba(239, 68, 68, 0.22);
+  background: var(--danger-tint);
+  margin-left: auto;
+}
+
+#props .guideSteps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--mut);
+}
+
+#props .guideSteps b {
+  color: var(--ink);
+}
+
 main > footer {
   max-width: 100%;
   margin: 12px auto 0;
@@ -2321,7 +2636,7 @@ main:has(#library:not([hidden])) > footer {
       </span>
       <h2>智能中转</h2>
       <div class="toolbar dock" role="group" aria-label="线路操作">
-        <button id="pfOpen" aria-label="高级管理" title="高级管理">
+        <button id="pfOpen" aria-label="DNS 与运维" title="DNS 与运维">
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <path d="M3 7h3m5 0h10M3 17h10m5 0h3" />
             <circle cx="8.5" cy="7" r="2.5" /><circle cx="15.5" cy="17" r="2.5" />
@@ -2460,12 +2775,6 @@ main:has(#library:not([hidden])) > footer {
           <path d="M14 5l5 5M4 20l4.5-1L20 7.5a2.1 2.1 0 0 0 0-3l-.5-.5a2.1 2.1 0 0 0-3 0L5 15.5Z"/>
         </svg>
       </button>
-      <button data-manage aria-label="高级管理" title="高级管理">
-        <svg aria-hidden="true" viewBox="0 0 24 24">
-          <path d="M3 7h3m5 0h10M3 17h10m5 0h3" />
-          <circle cx="8.5" cy="7" r="2.5" /><circle cx="15.5" cy="17" r="2.5" />
-        </svg>
-      </button>
       <button class="remove" id="remove" aria-label="移除分支" title="移除分支">
         <svg aria-hidden="true" viewBox="0 0 24 24">
           <path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>
@@ -2523,11 +2832,15 @@ main:has(#library:not([hidden])) > footer {
   let nodes = new Map(),
     groups = new Map(),
     routes = [],
+    dnsProviders = [],
+    globalCFConfigured = false,
     catalog = new Map(),
     drafts = new Map();
-  const B = () => line.branches[focus];
+  const B = () => line?.branches?.[focus] || null;
   const name = (id) => nodes.get(id)?.name || id;
-  const members = (l) => [...new Set(l.branches.flatMap((b) => b.entries.map((e) => e.uuid)))];
+  const members = (l) => [
+    ...new Set([...(l.staged || []), ...l.branches.flatMap((b) => b.entries.map((e) => e.uuid))]),
+  ];
   const mode = (m) => (m === "wireguard" ? "WireGuard" : "公网 TCP");
   const strategies = {
     failover: "主备故障转移",
@@ -2538,6 +2851,22 @@ main:has(#library:not([hidden])) > footer {
     least_conn: "最少连接",
     round_robin: "轮询切换",
     weighted: "加权轮换",
+  };
+  const strategyHints = {
+    failover: "平时走排在最前的入口，故障时自动切到下一台",
+    lowest_latency: "自动挑选实时延迟最低的入口",
+    remaining_traffic: "优先走剩余流量最多的入口",
+    reset_cycle: "优先走距流量重置最近的入口",
+    quota_relay: "主用入口流量用到阈值后自动接力到下一台",
+    least_conn: "自动挑选当前连接数最少的入口",
+    round_robin: "按冷却周期轮流使用各入口",
+    weighted: "按各入口权重比例分配切换",
+  };
+  const vendorNames = {
+    cloudflare: "Cloudflare",
+    alidns: "阿里云 DNS",
+    dnspod: "DNSPod",
+    huaweicloud: "华为云 DNS",
   };
   function notify(text = "", error = false) {
     $("note").hidden = !text;
@@ -2649,7 +2978,7 @@ main:has(#library:not([hidden])) > footer {
   }
   function edit(fn) {
     const h = checkpoint();
-    h.undo.push(clone(line.branches));
+    h.undo.push({ branches: clone(line.branches), staged: clone(line.staged || []) });
     if (h.undo.length > 40) h.undo.shift();
     h.redo = [];
     fn();
@@ -2659,12 +2988,14 @@ main:has(#library:not([hidden])) > footer {
     const h = checkpoint(),
       from = back ? h.undo : h.redo;
     if (!from.length) return;
-    (back ? h.redo : h.undo).push(line.branches);
-    line.branches = from.pop();
+    (back ? h.redo : h.undo).push({ branches: clone(line.branches), staged: clone(line.staged || []) });
+    const snap = from.pop();
+    line.branches = snap.branches;
+    line.staged = snap.staged || [];
     afterEdit();
   }
   function afterEdit() {
-    focus = Math.min(focus, line.branches.length - 1);
+    focus = Math.max(0, Math.min(focus, line.branches.length - 1));
     selected = null;
     persist();
     notify();
@@ -2687,6 +3018,8 @@ main:has(#library:not([hidden])) > footer {
     nodes = new Map((data.nodes || []).map((n) => [n.uuid, n]));
     groups = new Map((data.groups || []).map((g) => [g.id, g]));
     routes = data.routes || [];
+    dnsProviders = data.dns_providers || [];
+    globalCFConfigured = !!data.global_cf_configured;
     catalog = new Map();
     function add(id, title, b) {
       if (!catalog.has(id))
@@ -2745,7 +3078,9 @@ main:has(#library:not([hidden])) > footer {
     for (const id of series.keys()) if (!known.has(id)) series.delete(id);
   }
   function collect() {
-    lines = [...new Map([...catalog, ...drafts]).values()];
+    const map = new Map([...catalog, ...drafts]);
+    if (line?.fresh && !map.has(line.id)) map.set(line.id, line);
+    lines = [...map.values()];
     const key = JSON.stringify(lines.map((l) => [l.id, l.name]));
     if (key !== optionsKey) {
       optionsKey = key;
@@ -2759,9 +3094,15 @@ main:has(#library:not([hidden])) > footer {
   }
   // Replacing these subtrees between pointerdown and click discards the click.
   function interacting() {
-    return drag || $("dialog").open || document.querySelector("#cards:active, #items:active, #props:active");
+    return (
+      drag ||
+      $("dialog").open ||
+      $("branchPolicy")?.open ||
+      document.querySelector("#cards:active, #items:active, #props:active, #props:focus-within")
+    );
   }
   function branchIndex(l, previous) {
+    if (!previous) return 0;
     // New branches receive a server ID on apply. Match their destination and socket once.
     const index = l.branches.findIndex((b) => previous.id
       ? b.id === previous.id
@@ -2776,7 +3117,7 @@ main:has(#library:not([hidden])) > footer {
       if (gen !== generation) return;
       if (!("groups" in data && "routes" in data && "nodes" in data)) throw Error("转发数据格式异常");
       if (!target && !busy && interacting()) return;
-      const signature = JSON.stringify([data.nodes, data.groups, data.routes]);
+      const signature = JSON.stringify([data.nodes, data.groups, data.routes, data.dns_providers, data.global_cf_configured]);
       if (!target && !stale && signature === snapshot) return;
       snapshot = signature;
       indexData(data);
@@ -2789,7 +3130,7 @@ main:has(#library:not([hidden])) > footer {
       }
       hideTip();
       if (line) {
-        if (!dirty(line) && !drag && !$("dialog").open) {
+        if (!line.fresh && !dirty(line) && !drag && !$("dialog").open) {
           const next = catalog.get(line.id);
           if (!next) {
             home();
@@ -2824,7 +3165,7 @@ main:has(#library:not([hidden])) > footer {
     if (!source) return;
     // Keep the server snapshot immutable while editing and switching between canvases.
     line = clone(source);
-    focus = Math.max(0, Math.min(branchIdx, line.branches.length - 1));
+    focus = Math.max(0, Math.min(branchIdx, Math.max(0, line.branches.length - 1)));
     selected = null;
     x = y = 0;
     scale = 1;
@@ -2996,7 +3337,10 @@ main:has(#library:not([hidden])) > footer {
         "</div>";
     $("scope").textContent = { all: "全部线路", dirty: "待应用", ready: "已配置" }[filter];
     $("number").textContent = count + " 条";
-    const cleaning = routes.filter((r) => !r.group_id && r.removing);
+    const cleaning = [
+      ...routes.filter((r) => !r.group_id && r.removing),
+      ...[...groups.values()].flatMap((g) => (g.members || []).filter((m) => m.removing && m.cleanup_confirmation)),
+    ];
     $("cleanup").hidden = !cleaning.length;
     $("cleanup").textContent = cleaning.length + " 条转发待清理 ›";
     document
@@ -3026,7 +3370,7 @@ main:has(#library:not([hidden])) > footer {
   function pool() {
     const q = $("search").value.trim().toLowerCase();
     const list = [...nodes.values()];
-    const current = selected ?? B().peer_uuid;
+    const current = selected ?? B()?.peer_uuid;
     const scrollTop = $("items").scrollTop;
     $("items").innerHTML = [1, 2]
       .map((role) => {
@@ -3041,9 +3385,12 @@ main:has(#library:not([hidden])) > footer {
           "</span></div>" +
           matched
             .map(({ n, i }) => {
+              const bCur = B();
               const found =
                 role === 1
-                  ? members(line).includes(n.uuid)
+                  ? bCur && selected === null && (!bCur.id || !bCur.entries.length)
+                    ? bCur.entries.some((e) => e.uuid === n.uuid)
+                    : members(line).includes(n.uuid)
                   : line.branches.some((b) => b.peer_uuid === n.uuid);
               const rs =
                 role === 1
@@ -3097,13 +3444,15 @@ main:has(#library:not([hidden])) > footer {
         ? "配置已变更"
         : n
           ? "待应用"
-          : "已配置";
+          : line.fresh
+            ? "新建草稿"
+            : "已配置";
     $("state").textContent = stateText;
     $("state").dataset.tone = line.standalone
       ? "solo"
       : staleDraft(line)
         ? "conflict"
-        : n
+        : n || line.fresh
           ? "dirty"
           : "ready";
     $("undo").disabled = !h.undo.length;
@@ -3189,6 +3538,7 @@ main:has(#library:not([hidden])) > footer {
       );
     }
     function role(v, id) {
+      if (!v) return "待连线";
       if (!v.entries.some((e) => e.uuid === id)) return "";
       const r = route(v, id);
       if (!r) return "新增";
@@ -3210,11 +3560,13 @@ main:has(#library:not([hidden])) > footer {
         "",
         "",
         "",
-        '<span class="subLeft">' + use.length + ' 分支</span><span class="rate">' + esc(total(rs)) + "</span>",
+        use.length
+          ? '<span class="subLeft">' + use.length + ' 分支</span><span class="rate">' + esc(total(rs)) + "</span>"
+          : '<span class="subLeft">待连线</span><span class="rate">—</span>',
         j,
         es.length,
         selected === id,
-        selected === null ? !use.includes(b) : selected !== id,
+        b ? (selected === null ? !use.includes(b) : selected !== id) : false,
         health(rs.find((r) => r?.healthy) || rs[0]),
         selected === null && rLabel === "主用",
       );
@@ -3228,7 +3580,7 @@ main:has(#library:not([hidden])) > footer {
             ? v.entries.length + " 入口"
             : v.entries.length
               ? "单线"
-              : "空组"
+              : "待连入口"
           : role(v, selected) || "";
       const selEntry = selected !== null ? v.entries.find((e) => e.uuid === selected) : null;
       const metaLeft =
@@ -3237,7 +3589,7 @@ main:has(#library:not([hidden])) > footer {
             ? "主 " + name(act.entry_uuid)
             : v.id
               ? stale ? "状态未知" : "无主用"
-              : "待应用"
+              : v.entries.length ? "待应用" : "点左侧入口连线"
           : selEntry
             ? mode(selEntry.mode)
             : "未关联";
@@ -3266,19 +3618,40 @@ main:has(#library:not([hidden])) > footer {
         false,
       );
     });
-    $("nodes").innerHTML = left.concat(right).join("");
+    let guideHtml = "";
+    if (!bs.length) {
+      const peers = [...nodes.values()].filter((p) => p.role === 2 && p.protocols?.length);
+      guideHtml =
+        '<div class="stageGuide' +
+        (es.length ? " isRight" : "") +
+        '"><div class="stageGuideFlow"><span>入口</span>→<span class="isLand">落地</span></div><b>' +
+        (es.length ? "再选一个落地，立即连线" : "点选落地或入口，开始搭线路") +
+        "</b><p>" +
+        (es.length
+          ? "已选 " + es.length + " 个入口，点下方落地即可自动连成 WireGuard 线路。"
+          : "1 个入口就是单条转发；多点几个入口自动变成主备切换。") +
+        '</p><div class="stageGuidePicks">' +
+        peers
+          .slice(0, 6)
+          .map((p) => '<button type="button" data-quick-peer="' + esc(p.uuid) + '">＋ ' + esc(p.name) + "</button>")
+          .join("") +
+        "</div></div>";
+    }
+    $("nodes").innerHTML = left.concat(right).join("") + guideHtml;
     const tall = isNarrow ? 340 : !isMid ? 496 : 412,
       rowH = isNarrow ? 114 : 130;
     plane.parentNode.style.minHeight = Math.max(tall, Math.max(es.length, bs.length) * rowH) + 102 + "px";
     // Refresh and resize rebuild the inspector. Only reset scroll when the selection changes.
     const inspector = $("props");
-    const key = JSON.stringify([line.id, selected, b.key]);
+    const key = JSON.stringify([line.id, selected, b?.key || "empty"]);
     const previousTop = inspector.dataset.selection === key
       ? inspector.querySelector(".branchDetail")?.scrollTop
       : 0;
-    props();
+    const policyOpen = inspector.dataset.selection === key && !!$("branchPolicy")?.open;
+    props(policyOpen);
     inspector.dataset.selection = key;
-    if (previousTop) inspector.querySelector(".branchDetail").scrollTop = previousTop;
+    if (previousTop && inspector.querySelector(".branchDetail"))
+      inspector.querySelector(".branchDetail").scrollTop = previousTop;
     transform();
     wire();
   }
@@ -3385,9 +3758,111 @@ main:has(#library:not([hidden])) > footer {
     graph.children[1].setAttribute("d", d + "L118 40H" + ((pts[0].time - first) / 30000) * 118 + "Z");
     graph.children[2].setAttribute("d", d);
   }
-  function props() {
-    const b = B(),
-      g = groups.get(b.id),
+  function buildPolicyHtml(g, isDirty, policyOpen) {
+    if (!g) return "";
+    const curStrategy = g.strategy || "failover";
+    const summaryBits = [strategies[curStrategy] || curStrategy];
+    if (g.ddns_enabled && g.ddns_domain) summaryBits.push("DDNS");
+    const opts = dnsProviders.map((p) => [
+      "id:" + p.id,
+      p.name + " · " + (vendorNames[p.provider] || p.provider),
+    ]);
+    if (globalCFConfigured) opts.push(["global:cloudflare", "全局 CF 配置"]);
+    const legacyProv =
+      g.ddns_enabled && !g.ddns_provider_id && !g.ddns_uses_global_cf ? g.ddns_provider || "cloudflare" : "";
+    if (legacyProv) opts.push(["legacy:" + legacyProv, "当前独立配置 · " + (vendorNames[legacyProv] || legacyProv)]);
+    const selectedProv =
+      g.ddns_provider_id && dnsProviders.some((p) => p.id === g.ddns_provider_id)
+        ? "id:" + g.ddns_provider_id
+        : legacyProv
+          ? "legacy:" + legacyProv
+          : g.ddns_uses_global_cf && globalCFConfigured
+            ? "global:cloudflare"
+            : opts[0]?.[0] || "";
+    const dis = isDirty || stale ? " disabled" : "";
+    return (
+      '<details id="branchPolicy" class="propPolicy"' +
+      (policyOpen ? " open" : "") +
+      '><summary><span>策略与 DDNS</span><small>' +
+      esc(summaryBits.join(" · ")) +
+      '</small></summary><div class="propPolicyBody">' +
+      (isDirty ? '<span class="propHint">请先点右上角应用连线变更，再调整策略与 DDNS。</span>' : "") +
+      '<div class="propField"><label for="propStrategy">调度策略</label><select id="propStrategy"' +
+      dis +
+      ">" +
+      Object.entries(strategies)
+        .map(
+          ([k, label]) =>
+            '<option value="' + k + '"' + (k === curStrategy ? " selected" : "") + ">" + esc(label) + "</option>",
+        )
+        .join("") +
+      '</select><span id="propStrategyHint" class="propHint">' +
+      esc(strategyHints[curStrategy] || "") +
+      '</span></div><div class="propGrid2"><div class="propField"><label for="propCooldown">切换冷却 (秒)</label><input id="propCooldown" type="number" min="10" max="86400" value="' +
+      esc(g.cooldown_sec || 120) +
+      '"' +
+      dis +
+      '></div><div class="propField" id="propRelayPctWrap"' +
+      (curStrategy === "quota_relay" ? "" : " hidden") +
+      '><label for="propRelayPct">接力阈值 (%)</label><input id="propRelayPct" type="number" min="1" max="100" value="' +
+      esc(g.quota_relay_percent || 80) +
+      '"' +
+      dis +
+      '></div></div><label class="propToggle"><input type="checkbox" id="propSwitchback"' +
+      (g.switchback ? " checked" : "") +
+      dis +
+      '> 主节点恢复自动回切</label><label class="propToggle"><input type="checkbox" id="propDDNSEnabled"' +
+      (g.ddns_enabled ? " checked" : "") +
+      dis +
+      '> 启用 DDNS</label><div id="propDDNSFields"' +
+      (g.ddns_enabled ? "" : " hidden") +
+      '><div class="propField"><div class="propFieldHead"><label for="propDDNSProvider">DNS 提供商</label><button type="button" class="link" id="propManageDNS">+ 管理 DNS</button></div><select id="propDDNSProvider"' +
+      (dis || (!opts.length ? " disabled" : "")) +
+      ">" +
+      (opts.length
+        ? opts
+            .map(
+              ([v, label]) =>
+                '<option value="' + esc(v) + '"' + (v === selectedProv ? " selected" : "") + ">" + esc(label) + "</option>",
+            )
+            .join("")
+        : '<option value="">请先添加 DNS 提供商</option>') +
+      '</select></div><div class="propGrid2"><div class="propField"><label for="propDDNSDomain">入口域名</label><input id="propDDNSDomain" type="text" placeholder="hk.example.com" value="' +
+      esc(g.ddns_domain || "") +
+      '"' +
+      dis +
+      '></div><div class="propField"><label for="propDDNSTTL">TTL (秒)</label><input id="propDDNSTTL" type="number" min="60" max="86400" value="' +
+      esc(g.ddns_ttl || 60) +
+      '"' +
+      dis +
+      '></div></div></div><div class="propPolicyActions"><button type="button" class="propSaveBtn" id="propPolicySave"' +
+      dis +
+      ">保存策略</button>" +
+      (g.ddns_enabled && g.ddns_domain
+        ? '<button type="button" class="propSubBtn" id="propTestDDNS"' + dis + ">同步 DDNS</button>"
+        : "") +
+      (line.branches.length === 1
+        ? '<button type="button" class="propSubBtn isDanger" id="propDeleteGroup"' + dis + ">删除此组</button>"
+        : "") +
+      "</div></div></details>"
+    );
+  }
+  function props(policyOpen = false) {
+    const b = B();
+    if (!b) {
+      $("props").innerHTML =
+        '<div class="section"><div class="line"><b class="props-title">新建线路</b></div>' +
+        '<div class="propField"><label for="draftName">线路名称</label><input id="draftName" class="draftNameInput" maxlength="48" value="' +
+        esc(line.name) +
+        '" placeholder="华南专线"></div></div>' +
+        '<div class="section"><div class="guideSteps">' +
+        "<div><b>1. 选节点：</b>点左侧或画布里的落地与入口，直接放上画布自动连线。</div>" +
+        "<div><b>2. 单线或多线：</b>连 1 个入口就是单条转发；多连几个入口自动主备切换。</div>" +
+        "<div><b>3. 确认应用：</b>搭好后点右上角「检查变更」一次生效。</div>" +
+        "</div></div>";
+      return;
+    }
+    const g = groups.get(b.id),
       r = active(b);
     if (selected !== null) {
       const linked = line.branches
@@ -3442,6 +3917,7 @@ main:has(#library:not([hidden])) > footer {
         '">‹ 返回</button>';
       return;
     }
+    const isDirty = dirty(line);
     const editable = !line.standalone && !rows(b).some((m) => m.removing);
     const modes = [...new Set(b.entries.map((e) => mode(e.mode)))].join(" / ");
     const chip = (text) => '<span class="specChip">' + esc(text) + "</span>";
@@ -3449,10 +3925,57 @@ main:has(#library:not([hidden])) > footer {
       .map((e, k) => {
         const t = route(b, e.uuid),
           main = !!r && r.id === t?.id;
-        const action =
-          t?.healthy && t.enabled && !t.removing && !main && !line.standalone && !stale && !dirty(line);
+        const canLive = !line.standalone && !stale && !isDirty && !!t;
+        const action = canLive && t.healthy && t.enabled && !t.removing && !main;
         const ms = lag(t),
           sp = speed(t);
+        const tools = [];
+        if (canLive && b.entries.length > 1 && !t.removing) {
+          tools.push(
+            '<button type="button" class="choiceTool isIcon" data-move="-1" data-idx="' +
+              k +
+              '" aria-label="上移优先级" title="优先使用"' +
+              (k === 0 ? " disabled" : "") +
+              ">↑</button>",
+            '<button type="button" class="choiceTool isIcon" data-move="1" data-idx="' +
+              k +
+              '" aria-label="下移优先级" title="降低优先级"' +
+              (k === b.entries.length - 1 ? " disabled" : "") +
+              ">↓</button>",
+          );
+        }
+        if (canLive && !t.removing) {
+          tools.push(
+            '<button type="button" class="choiceTool" data-toggle-entry="' +
+              k +
+              '">' +
+              (t.enabled ? "暂停" : "启用") +
+              "</button>",
+          );
+        }
+        if (t?.removing && t.cleanup_confirmation) {
+          tools.push(
+            '<button type="button" class="choiceTool isDanger" data-confirm-cleanup="' +
+              esc(t.id) +
+              '">确认清理</button>',
+          );
+        }
+        if (!t && !line.standalone) {
+          tools.push(
+            '<button type="button" class="choiceTool" data-toggle-mode="' +
+              k +
+              '" title="点击切换传输方式">' +
+              mode(e.mode) +
+              " ⇄</button>",
+          );
+        }
+        if (editable) {
+          tools.push(
+            '<button type="button" class="choiceTool" data-disconnect="' +
+              k +
+              '" title="从本分支移除">断开</button>',
+          );
+        }
         return (
           '<div class="choice' +
           (main ? " isActive" : "") +
@@ -3472,14 +3995,16 @@ main:has(#library:not([hidden])) > footer {
               : "") +
           '</div><div class="choiceSub"><span class="status">' +
           mode(e.mode) +
-          (!t ? " · 待添加" : stale ? "" : !t.healthy ? " · " + esc(t.status) : "") +
+          (!t ? " · 待添加" : stale ? "" : !t.enabled ? " · 已暂停" : !t.healthy ? " · " + esc(t.status) : "") +
           '</span><span class="choiceMeta"><span class="choiceRate">' +
           esc(fmt(sp)) +
           ' Mbps</span><span class="lag' +
           (ms >= 150 ? " highLag" : "") +
           '">' +
           (ms ?? "—") +
-          " ms</span></span></div></div>"
+          " ms</span></span></div>" +
+          (tools.length ? '<div class="choiceTools">' + tools.join("") + "</div>" : "") +
+          "</div>"
         );
       })
       .join("");
@@ -3488,41 +4013,67 @@ main:has(#library:not([hidden])) > footer {
       b.protocol,
       modes || "—",
       (r?.sampled_at ? r.active_conns || 0 : "—") + " 连接",
-      line.standalone ? "单条" : strategies[g?.strategy] || "主备",
+      line.standalone ? "历史单条" : strategies[g?.strategy] || "主备",
     ];
     if (g?.ddns_enabled && g.ddns_domain) chips.push(g.ddns_domain);
+    const peerNode = nodes.get(b.peer_uuid);
+    const unsavedMeta = !b.id && !line.standalone
+      ? '<div class="inlineMetaEdit"><select id="propProto" aria-label="协议">' +
+        (peerNode?.protocols || [b.protocol])
+          .map((p) => '<option value="' + esc(p) + '"' + (p === b.protocol ? " selected" : "") + ">" + esc(p) + "</option>")
+          .join("") +
+        '</select><input id="propPort" type="number" min="1" max="65535" aria-label="入口端口" value="' +
+        esc(b.port) +
+        '"></div>'
+      : "";
+    const draftNameHtml = line.fresh
+      ? '<div class="propField"><label for="draftName">线路名称</label><input id="draftName" class="draftNameInput" maxlength="48" value="' +
+        esc(line.name) +
+        '" placeholder="华南专线"></div>'
+      : "";
+    const standaloneAction = line.standalone && r
+      ? '<div class="propPolicyActions"><button type="button" class="propSubBtn isDanger" data-remove-solo="' +
+        esc(r.id) +
+        '">移除此单条转发</button></div>'
+      : "";
     $("props").innerHTML =
-      '<div class="section"><div class="line"><b class="props-title" data-tip="' +
+      '<div class="section">' +
+      draftNameHtml +
+      '<div class="line"><b class="props-title" data-tip="' +
       esc(name(b.peer_uuid)) +
       '" title="' +
       esc(name(b.peer_uuid)) +
       '">' +
       esc(name(b.peer_uuid)) +
       "</b></div>" +
-      metricPanel() +
-      '<div class="specChips">' +
-      chips.map(chip).join("") +
-      "</div>" +
+      (b.id ? metricPanel() : '<div class="subwarning" id="warning" hidden></div>') +
+      (unsavedMeta || '<div class="specChips">' + chips.map(chip).join("") + "</div>") +
       (g?.last_ddns_error ? '<span class="danger">' + esc(g.last_ddns_error) + "</span>" : "") +
       '</div><div class="section"><div class="line"><b>入口</b><small>' +
       b.entries.length +
       '</small></div><div class="branchDetail">' +
-      (entries || "<small>暂无入口</small>") +
-      "</div></div>";
+      (entries || '<small class="propHint">点左侧入口即可连线，或拖动入口圆点到这里</small>') +
+      "</div></div>" +
+      (b.id && !line.standalone ? buildPolicyHtml(g, isDirty, policyOpen) : "") +
+      standaloneAction;
     const actions = $("branchActions").content.cloneNode(true);
     if (!editable) actions.querySelector("[data-edit]").remove();
     if (line.standalone || line.branches.length < 2) actions.querySelector("#remove").remove();
     $("props").querySelector(".props-title").after(actions);
-    plot("speed", r, "rate");
-    plot("latency", r, "latency");
-    $("clockText").textContent = r?.sampled_at ? new Date(r.sampled_at).toLocaleTimeString() : "—";
-    if ((series.get(r?.id)?.length || 0) < 2) {
-      $("metrics").classList.add("warming");
+    if (b.id) {
+      plot("speed", r, "rate");
+      plot("latency", r, "latency");
+      $("clockText").textContent = r?.sampled_at ? new Date(r.sampled_at).toLocaleTimeString() : "—";
+      if ((series.get(r?.id)?.length || 0) < 2) {
+        $("metrics").classList.add("warming");
+      }
     }
     const warn = stale
       ? "状态已过期"
       : !b.id
-        ? "待应用"
+        ? !b.entries.length
+          ? "点左侧入口连线后即可应用"
+          : "待应用"
         : lag(r) >= 150
           ? "主用延迟偏高"
           : !r
@@ -3570,7 +4121,7 @@ main:has(#library:not([hidden])) > footer {
     return document.elementFromPoint(e.clientX, e.clientY)?.closest(".node.to");
   }
   plane.onpointerdown = (e) => {
-    if (e.button !== 0 || drag || busy) return;
+    if (e.button !== 0 || drag || busy || e.target.closest(".stageGuide")) return;
     const n = e.target.closest(".node"),
       p = e.target.closest(".hit"),
       link = e.target.closest(".jack");
@@ -3837,10 +4388,293 @@ main:has(#library:not([hidden])) > footer {
       }
     }
   }
+  function nextFreePort(ids = [], ignoreKey = "") {
+    let port = 18443;
+    const isBusy = (p) =>
+      ids.length
+        ? conflict({ key: ignoreKey, id: "", port: p }, ids)
+        : routes.some((r) => r.entry_port === p) ||
+          lines.some((l) => l.branches.some((v) => v.key !== ignoreKey && v.port === p));
+    while (isBusy(port) && port < 65535) port++;
+    return port;
+  }
+  function nextLineName(base = "新建线路") {
+    const taken = new Set(lines.filter((l) => l.id !== line?.id).map((l) => l.name));
+    if (!taken.has(base)) return base;
+    let i = 2;
+    while (taken.has(base + " " + i)) i++;
+    return base + " " + i;
+  }
+  function createCanvas() {
+    const peers = [...nodes.values()].filter((n) => n.role === 2 && n.protocols?.length);
+    const entries = [...nodes.values()].filter((n) => n.role === 1);
+    if (!entries.length || !peers.length) {
+      notify("请先添加入口节点和启用协议的落地节点", true);
+      return;
+    }
+    const id = "draft:" + crypto.randomUUID();
+    line = {
+      id,
+      name: nextLineName("新建线路"),
+      autoNamed: true,
+      branches: [],
+      staged: [],
+      base: [],
+      pos: {},
+      fresh: true,
+    };
+    focus = 0;
+    selected = null;
+    x = y = 0;
+    scale = 1;
+    $("library").hidden = true;
+    $("studio").hidden = false;
+    $("search").value = "";
+    $("items").scrollTop = 0;
+    collect();
+    $("routes").value = id;
+    notify();
+    draw();
+  }
+  function addDestinationDirect(peerUuid) {
+    if (!line || line.standalone) return;
+    const peer = nodes.get(peerUuid);
+    if (!peer || !peer.protocols?.length) {
+      notify("该落地节点暂无可用协议", true);
+      return;
+    }
+    const initialIds = line.staged?.length
+      ? line.staged.slice()
+      : selected !== null
+        ? [selected]
+        : [];
+    const port = nextFreePort(initialIds);
+    const v = {
+      key: crypto.randomUUID(),
+      id: "",
+      version: "",
+      peer_uuid: peer.uuid,
+      protocol: peer.protocols[0],
+      port,
+      entries: initialIds.map((uuid) => ({ uuid, mode: "wireguard" })),
+    };
+    edit(() => {
+      line.staged = [];
+      focus = line.branches.push(v) - 1;
+      if (line.fresh && line.autoNamed && line.branches.length === 1) {
+        line.name = nextLineName(name(peer.uuid) + " 专线");
+      }
+    });
+  }
+  function connectEntryDirect(entryUuid, branchIdx = focus) {
+    if (!line || line.standalone) return;
+    if (!line.branches.length) {
+      edit(() => {
+        const list = line.staged || (line.staged = []);
+        const idx = list.indexOf(entryUuid);
+        if (idx >= 0) list.splice(idx, 1);
+        else list.push(entryUuid);
+      });
+      return;
+    }
+    const b = line.branches[branchIdx];
+    if (!b) return;
+    if (b.entries.some((e) => e.uuid === entryUuid)) {
+      notify("该入口已连接");
+      return;
+    }
+    if (rows(b).some((m) => m.removing)) {
+      notify("该分支有入口正在清理，请稍后重试", true);
+      return;
+    }
+    let nextPort = b.port;
+    if (conflict(b, [entryUuid])) {
+      if (!b.id) {
+        nextPort = nextFreePort([...b.entries.map((e) => e.uuid), entryUuid], b.key);
+      } else {
+        notify("入口端口已被占用", true);
+        return;
+      }
+    }
+    edit(() => {
+      b.port = nextPort;
+      b.entries.push({ uuid: entryUuid, mode: "wireguard" });
+      focus = branchIdx;
+    });
+  }
+  async function moveBranchEntry(idx, delta) {
+    const b = B();
+    if (!b || dirty(line) || stale || line.standalone) return;
+    const ms = b.entries.map((e) => route(b, e.uuid)).filter(Boolean);
+    const targetIdx = idx + delta;
+    if (targetIdx < 0 || targetIdx >= ms.length) return;
+    const a = ms[idx],
+      c = ms[targetIdx];
+    if (!a || !c || a.removing || c.removing) return;
+    const updates = [];
+    if (Number(a.priority) !== Number(c.priority)) {
+      updates.push({ id: a.id, priority: Number(c.priority) });
+      updates.push({ id: c.id, priority: Number(a.priority) });
+    } else {
+      const reordered = ms.slice();
+      [reordered[idx], reordered[targetIdx]] = [reordered[targetIdx], reordered[idx]];
+      reordered.forEach((m, i) => {
+        if (!m.removing && Number(m.priority) !== (i + 1) * 10)
+          updates.push({ id: m.id, priority: (i + 1) * 10 });
+      });
+    }
+    busy = true;
+    try {
+      for (const u of updates) await post("/api/forwards/update", u);
+      await refresh();
+      if (!stale) notify("已调整入口优先级顺序");
+    } catch (err) {
+      notify(err.message, true);
+    } finally {
+      busy = false;
+    }
+  }
+  async function toggleBranchEntry(idx) {
+    const b = B();
+    const r = b && route(b, b.entries[idx]?.uuid);
+    if (!r || r.removing || dirty(line) || stale || line.standalone) return;
+    busy = true;
+    try {
+      await post("/api/forwards/update", { id: r.id, enabled: !r.enabled });
+      await refresh();
+      if (!stale) notify(r.enabled ? "已暂停该入口" : "已启用该入口");
+    } catch (err) {
+      notify(err.message, true);
+    } finally {
+      busy = false;
+    }
+  }
+  async function confirmRouteCleanup(routeId) {
+    const target = routes.find((r) => r.id === routeId) ||
+      [...groups.values()].flatMap((g) => g.members || []).find((m) => m.id === routeId);
+    if (!target || !target.cleanup_confirmation) return;
+    const entryName = target.entry_name || name(target.entry_uuid);
+    const ok = await window.waConfirm(
+      `「${entryName}:${target.entry_port}」的 Agent 已换绑。请确认仍是原服务器。仅允许新凭据清理旧线路，不会恢复转发。`,
+      { title: "确认换绑后清理", confirmText: "确认清理" },
+    );
+    if (!ok) return;
+    busy = true;
+    try {
+      await post("/api/forwards/confirm-cleanup", { id: target.id, confirmation: target.cleanup_confirmation });
+      await refresh();
+      if (!stale) notify("已提交清理请求");
+    } catch (err) {
+      notify(err.message, true);
+    } finally {
+      busy = false;
+    }
+  }
+  async function saveBranchPolicy() {
+    const b = B(),
+      g = b && groups.get(b.id);
+    if (!g || dirty(line) || stale) return;
+    const ddnsEnabled = !!$("propDDNSEnabled")?.checked;
+    let ddnsProviderID = "",
+      ddnsProvider = "cloudflare";
+    if (ddnsEnabled) {
+      const rawSel = $("propDDNSProvider")?.value || "";
+      if (!rawSel) {
+        notify("请先点「+ 管理 DNS」添加 DNS 账号", true);
+        return;
+      }
+      if (!$("propDDNSDomain")?.value.trim()) {
+        notify("启用 DDNS 时请填写入口域名", true);
+        return;
+      }
+      if (rawSel.startsWith("id:")) {
+        ddnsProviderID = rawSel.slice(3);
+        const found = dnsProviders.find((p) => p.id === ddnsProviderID);
+        if (found) ddnsProvider = found.provider;
+      } else if (rawSel.startsWith("legacy:")) ddnsProvider = rawSel.slice(7);
+      else if (rawSel.startsWith("global:")) ddnsProvider = rawSel.slice(7);
+    }
+    busy = true;
+    const saveBtn = $("propPolicySave");
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+      await post("/api/forward-groups/update", {
+        id: g.id,
+        name: g.name,
+        peer_uuid: g.peer_uuid,
+        protocol: g.protocol,
+        entry_port: g.entry_port,
+        strategy: $("propStrategy").value,
+        switchback: !!$("propSwitchback").checked,
+        quota_relay_percent: Number($("propRelayPct")?.value) || 80,
+        cooldown_sec: Number($("propCooldown")?.value) || 120,
+        ddns_enabled: ddnsEnabled,
+        ddns_provider_id: ddnsProviderID,
+        ddns_provider: ddnsProvider,
+        ddns_domain: $("propDDNSDomain")?.value.trim() || "",
+        ddns_ttl: Number($("propDDNSTTL")?.value) || 60,
+      });
+      await refresh();
+      if (!stale) notify("策略与 DDNS 已保存");
+    } catch (err) {
+      notify(err.message, true);
+    } finally {
+      busy = false;
+      if (saveBtn) saveBtn.disabled = false;
+    }
+  }
+  async function testBranchDDNS() {
+    const b = B();
+    if (!b?.id || dirty(line) || stale) return;
+    busy = true;
+    try {
+      const res = await post("/api/forward-groups/test-ddns", { id: b.id });
+      await refresh();
+      if (!stale) notify(res.message || "DDNS 同步成功");
+    } catch (err) {
+      notify(err.message, true);
+    } finally {
+      busy = false;
+    }
+  }
+  async function deleteSingleBranchGroup() {
+    const b = B(),
+      g = b && groups.get(b.id);
+    if (!g) return;
+    const ok = await window.waConfirm(`确定删除「${g.name}」并清理组内转发监听？`, {
+      title: "删除调度组",
+      confirmText: "确认删除",
+    });
+    if (!ok) return;
+    busy = true;
+    try {
+      await post("/api/forward-groups/delete", { id: g.id });
+      home();
+      await refresh();
+      if (!stale) notify(`已删除「${g.name}」`);
+    } catch (err) {
+      notify(err.message, true);
+    } finally {
+      busy = false;
+    }
+  }
   function review() {
     if (staleDraft(line)) {
       notify("服务器配置已变更，请丢弃旧草稿后重新编辑。", true);
       return;
+    }
+    const emptyBranch = line.branches.find((b) => !b.entries.length);
+    if (emptyBranch) {
+      notify("请先为「" + name(emptyBranch.peer_uuid) + "」连上至少 1 个入口", true);
+      return;
+    }
+    if (line.fresh) {
+      const title = (line.name || "").trim();
+      if (!title || lines.some((l) => l.id !== line.id && l.name === title)) {
+        notify("请输入不重复的线路名称", true);
+        return;
+      }
+      line.name = title;
     }
     const list = changes(line);
     if (!list.length) return;
@@ -3910,17 +4744,8 @@ main:has(#library:not([hidden])) > footer {
   function join(entry, key) {
     if (line.standalone) return;
     const uuid = members(line)[entry];
-    pick(key);
-    const b = B();
-    if (b.entries.some((e) => e.uuid === uuid)) {
-      notify("该入口已连接");
-      return;
-    }
-    if (conflict(b, [uuid])) {
-      notify("入口端口已被占用", true);
-      return;
-    }
-    editBranch("edit", uuid);
+    const targetIdx = +key.slice(1);
+    connectEntryDirect(uuid, targetIdx);
   }
   function setSearch(open) {
     const input = $("query");
@@ -3953,10 +4778,9 @@ main:has(#library:not([hidden])) > footer {
   $("redo").onclick = () => restore(false);
   $("reload").onclick = () => refresh();
   $("save").onclick = review;
-  $("create").onclick = () => editBranch("new");
+  $("create").onclick = createCanvas;
   $("cleanup").onclick = () => {
-    $("pfOpen").click();
-    $("pfTabRoutes").click();
+    advanced.dispatchEvent(new CustomEvent("open-tab", { detail: "ops" }));
   };
   $("add").onclick = () => editBranch("add");
   $("discard").onclick = () =>
@@ -4049,23 +4873,88 @@ main:has(#library:not([hidden])) > footer {
       else library();
       if (fromSearch && d.filter) btn.focus({ preventScroll: true });
     }
-    if (d.new !== undefined) editBranch("new");
+    if (d.new !== undefined) createCanvas();
     if (!line) return;
+    if (d.quickPeer !== undefined) {
+      addDestinationDirect(d.quickPeer);
+      return;
+    }
     if (d.key && ev.detail === 0) pick(d.key);
     if (d.focus !== undefined) pick("d" + d.focus);
     if (d.edit !== undefined) editBranch("edit");
-    if (d.manage !== undefined) {
-      if (!line.standalone && B().id)
-        advanced.dispatchEvent(new CustomEvent("manage-group", { detail: B().id }));
-      else {
-        $("pfOpen").click();
-        if (line.standalone) $("pfTabRoutes").click();
-      }
-    }
     if (d.switch !== undefined) switchNow(+d.switch);
+    if (d.move !== undefined) {
+      moveBranchEntry(+d.idx, +d.move);
+      return;
+    }
+    if (d.toggleEntry !== undefined) {
+      toggleBranchEntry(+d.toggleEntry);
+      return;
+    }
+    if (d.confirmCleanup !== undefined) {
+      confirmRouteCleanup(d.confirmCleanup);
+      return;
+    }
+    if (d.toggleMode !== undefined) {
+      const idx = +d.toggleMode;
+      edit(() => {
+        const entry = B().entries[idx];
+        if (entry) entry.mode = entry.mode === "wireguard" ? "public" : "wireguard";
+      });
+      return;
+    }
+    if (d.disconnect !== undefined) {
+      const idx = +d.disconnect;
+      edit(() => {
+        B().entries.splice(idx, 1);
+      });
+      return;
+    }
+    if (d.removeSolo !== undefined) {
+      const soloId = d.removeSolo;
+      window.waConfirm("确定停用并清理这条历史单条转发？", {
+        title: "移除单条转发",
+        confirmText: "确认移除",
+      }).then(async (ok) => {
+        if (!ok) return;
+        busy = true;
+        try {
+          await post("/api/forwards/remove", { id: soloId });
+          home();
+          await refresh();
+          if (!stale) notify("已提交清理请求");
+        } catch (err) {
+          notify(err.message, true);
+        } finally {
+          busy = false;
+        }
+      });
+      return;
+    }
+    if (btn.id === "propManageDNS") {
+      advanced.dispatchEvent(new CustomEvent("open-tab", { detail: "dns" }));
+      return;
+    }
+    if (btn.id === "propPolicySave") {
+      saveBranchPolicy();
+      return;
+    }
+    if (btn.id === "propTestDDNS") {
+      testBranchDDNS();
+      return;
+    }
+    if (btn.id === "propDeleteGroup") {
+      deleteSingleBranchGroup();
+      return;
+    }
     if (d.pool !== undefined) {
       const n = [...nodes.values()][+d.pool],
-        entry = n.role === 1;
+        entry = n.role === 1,
+        bCur = B();
+      if (entry && bCur && selected === null && (!bCur.id || !bCur.entries.length) && !bCur.entries.some((e) => e.uuid === n.uuid)) {
+        connectEntryDirect(n.uuid);
+        return;
+      }
       const idx = entry
         ? members(line).indexOf(n.uuid)
         : line.branches.findIndex((b) => b.peer_uuid === n.uuid);
@@ -4073,7 +4962,8 @@ main:has(#library:not([hidden])) > footer {
         x = y = 0;
         scale = 1;
         pick((entry ? "e" : "d") + idx);
-      } else editBranch(entry ? "edit" : "add", n.uuid);
+      } else if (entry) connectEntryDirect(n.uuid);
+      else addDestinationDirect(n.uuid);
     }
     if (btn.id === "remove")
       popup(
@@ -4086,6 +4976,47 @@ main:has(#library:not([hidden])) > footer {
             focus = 0;
           }),
       );
+  });
+  $("props").addEventListener("input", (ev) => {
+    const t = ev.target;
+    if (t.id === "draftName" && line?.fresh) {
+      line.name = t.value;
+      line.autoNamed = false;
+      const opt = [...$("routes").options].find((o) => o.value === line.id);
+      if (opt) opt.textContent = line.name || "未命名线路";
+      persist();
+    }
+  });
+  $("props").addEventListener("change", (ev) => {
+    const t = ev.target;
+    if (t.id === "propStrategy") {
+      const wrap = $("propRelayPctWrap");
+      if (wrap) wrap.hidden = t.value !== "quota_relay";
+      const hint = $("propStrategyHint");
+      if (hint) hint.textContent = strategyHints[t.value] || "";
+    } else if (t.id === "propDDNSEnabled") {
+      const box = $("propDDNSFields");
+      if (box) box.hidden = !t.checked;
+    } else if (t.id === "propProto" && line && B() && !B().id) {
+      edit(() => {
+        B().protocol = t.value;
+      });
+    } else if (t.id === "propPort" && line && B() && !B().id) {
+      const port = Number(t.value);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        notify("端口需在 1 - 65535 之间", true);
+        t.value = String(B().port);
+        return;
+      }
+      if (conflict({ ...B(), port }, B().entries.map((e) => e.uuid))) {
+        notify("入口端口已被占用", true);
+        t.value = String(B().port);
+        return;
+      }
+      edit(() => {
+        B().port = port;
+      });
+    }
   });
   const advanced = $("portForwardModal");
   if (advanced)
@@ -4112,6 +5043,11 @@ main:has(#library:not([hidden])) > footer {
       draw();
     }
   });
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(() => {
+      if (line && !drag) wire();
+    }).observe(plane);
+  }
   function poll() {
     if (
       !busy &&

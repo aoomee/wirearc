@@ -78,7 +78,15 @@ function group(i, inputs) {
       if (url.pathname === "/api/forwards")
         return offline
           ? route.abort()
-          : route.fulfill({ json: { nodes, groups, routes: groups.flatMap((g) => g.members) } });
+          : route.fulfill({
+              json: {
+                nodes,
+                groups,
+                routes: groups.flatMap((g) => g.members),
+                dns_providers: [{ id: "dns-1", name: "主力 CF", provider: "cloudflare", secret_configured: true, in_use_count: 1 }],
+                global_cf_configured: false,
+              },
+            });
       if (r.method() === "POST") {
         assert.equal(r.headers()["x-wirearc-wg"], "1");
         const body = r.postDataJSON();
@@ -87,6 +95,22 @@ function group(i, inputs) {
           const g = groups.find((g) => g.id === body.group_id);
           g.members.forEach((m) => (m.is_group_active = m.id === body.route_id));
           return route.fulfill({ json: { switched: true } });
+        }
+        if (url.pathname === "/api/forward-groups/update") {
+          const g = groups.find((g) => g.id === body.id);
+          Object.assign(g, body);
+          return route.fulfill({ json: { updated: true, group: g } });
+        }
+        if (url.pathname === "/api/forwards/update") {
+          for (const g of groups) {
+            const m = g.members.find((item) => item.id === body.id);
+            if (m) {
+              if (body.priority !== undefined) m.priority = body.priority;
+              if (body.enabled !== undefined) m.enabled = body.enabled;
+              g.members.sort((a, b) => a.priority - b.priority);
+            }
+          }
+          return route.fulfill({ json: { updated: true } });
         }
         if (url.pathname === "/api/relay-canvas") {
           if (reject) return route.fulfill({ status: 409, json: { message: "端口冲突 <img src=x>" } });
@@ -183,7 +207,7 @@ function group(i, inputs) {
     await page.waitForSelector(".nodeMap");
     await responsive("library");
     assert.equal(await page.getByRole("button", { name: "新建线路" }).isEnabled(), true);
-    await checkToolbar("线路操作", ["高级管理", "新建线路"]);
+    await checkToolbar("线路操作", ["DNS 与运维", "新建线路"]);
     await page.focus("#pfOpen");
     await page.keyboard.press("Tab");
     assert.equal(await page.evaluate(() => document.activeElement.id), "create");
@@ -237,7 +261,7 @@ function group(i, inputs) {
     assert.equal(await page.isDisabled("#save"), true);
     assert.equal(await page.isVisible("#changeCount"), false);
     await checkToolbar("画布操作", ["撤销", "重做", "检查变更"]);
-    await checkToolbar("落地操作", ["编辑入口", "高级管理", "移除分支"]);
+    await checkToolbar("落地操作", ["编辑入口", "移除分支"]);
     const currentNode = '.poolNode[aria-current="true"] span';
     assert.equal(await text(currentNode), "香港 01");
     await clickDuringRefresh('[data-pool="0"]');
@@ -282,10 +306,23 @@ function group(i, inputs) {
     assert.equal(await text("#latency"), "171");
     assert.equal(await page.isVisible("#speedGraph"), true);
     assert.match(await page.locator("#latencyGraph path").last().getAttribute("d"), /^M[0-9.]+ [0-9.]+L118/);
-    await click("[data-manage]");
-    await page.waitForSelector("#pfGroupDrawer");
-    assert.equal(await page.inputValue("#pfGroupID"), "g0");
-    await click("#pfClose");
+    // Strategy & DDNS live inline inside the canvas inspector (collapsed by default).
+    assert.equal(await page.locator("#branchPolicy").evaluate((el) => el.open), false);
+    await click("#branchPolicy summary");
+    await page.selectOption("#propStrategy", "lowest_latency");
+    await refresh();
+    assert.equal(await page.inputValue("#propStrategy"), "lowest_latency", "open policy panel must survive polling");
+    await click("#propPolicySave");
+    await page.waitForFunction(() => document.querySelector("#props .specChips")?.textContent.includes("最低延迟优先"));
+    assert.equal(writes.pop().url, "/api/forward-groups/update");
+    // Priority reorder ↑/↓ directly inside canvas inspector.
+    await page.locator('#props .choice').nth(1).locator('button[data-move="-1"]').click();
+    await page.waitForFunction(() => document.querySelector("#props .choice .name")?.textContent.includes("广州联通"));
+    assert.equal(writes.pop().url, "/api/forwards/update");
+    assert.equal(writes.pop().url, "/api/forwards/update");
+    await page.locator('#props .choice').nth(1).locator('button[data-move="-1"]').click();
+    await page.waitForFunction(() => document.querySelector("#props .choice .name")?.textContent.includes("深圳电信"));
+    writes.splice(0);
     await click("#pause");
     assert.equal(await page.getAttribute("#pause", "aria-pressed"), "true");
     assert.equal(await page.getAttribute("#pause", "title"), "恢复动画");
@@ -313,15 +350,15 @@ function group(i, inputs) {
     await page.mouse.down();
     await page.mouse.move(to.x + 30, to.y + 30, { steps: 8 });
     await page.mouse.up();
-    await page.waitForSelector("#dialog[open]");
-    await responsive("branch");
-    await click("#ok");
+    // Dropping a wire onto a landing connects immediately without popping a blocking form.
+    assert.equal(await page.isVisible("#dialog[open]"), false);
     assert.equal(await page.locator("path.hit").count(), 4);
     await click("#undo");
     assert.equal(await page.locator("path.hit").count(), 3);
     await click("#redo");
     await click("#save");
     await page.waitForSelector("#dialog[open] .change");
+    await responsive("branch");
     assert.equal(await page.locator(".change").count(), 1);
     await click("#cancel");
     await page.reload();
@@ -377,17 +414,22 @@ function group(i, inputs) {
     await click("#discard");
     await click("#ok");
     await click("#back");
+    // Clicking + opens a blank visual canvas immediately without a blocking form popup.
     await page.press("#create", "Enter");
-    await page.fill("#title", "香港专线");
-    await page.check('.opt input[value="1"]');
-    await page.fill("#port", "18443");
-    await click("#ok");
-    assert.match(await text("#error"), /占用/);
-    await page.fill("#port", "24443");
-    await click("#ok");
-    await click("#add");
-    await page.selectOption("#dest", "2");
-    await click("#ok");
+    await page.waitForSelector(".stageGuide");
+    assert.equal(await page.isVisible("#dialog[open]"), false);
+    await click('[data-quick-peer="u2"]');
+    await click('[data-pool="1"]');
+    assert.equal(await page.locator("path.hit").count(), 1);
+    await page.fill("#draftName", "香港专线");
+    await page.fill("#propPort", "18443");
+    await page.locator("#propPort").dispatchEvent("change");
+    assert.match(await text("#note"), /占用/);
+    await page.fill("#propPort", "24443");
+    await page.locator("#propPort").dispatchEvent("change");
+    // Clicking an unadded landing in the left pool adds it directly onto the canvas.
+    await click('[data-pool="4"]');
+    await click('[data-pool="1"]');
     await responsive("draft");
     assert.equal(await page.isVisible("#warning.pending"), true);
     assert.equal(await page.isEnabled("#save"), true);
@@ -455,25 +497,19 @@ function group(i, inputs) {
     assert.equal(await page.locator("#props .branchDetail").evaluate((el) => el.scrollTop), scroll);
     await click("#back");
     await click("#pfOpen");
-    await page.waitForSelector(".pf-group-card:nth-child(8)");
+    await page.waitForSelector(".pf-dns-card");
     for (const width of [1280, 375, 320]) {
       await resize(width, 760);
-      const titlesFit = await page.locator(".pf-group-title-col").evaluateAll((titles) =>
-        titles.every((title) => title.clientWidth >= 180 && title.scrollWidth <= title.clientWidth + 1),
-      );
-      assert.ok(titlesFit, "group actions crowded out the title at " + width);
       if (process.env.CANVAS_SHOTS)
         await page.screenshot({
           path: path.join(process.env.CANVAS_SHOTS, "advanced" + width + ".png"),
           animations: "disabled",
         });
-      assert.equal(
-        await page
-          .locator(".pf-group-card")
-          .evaluateAll((cards) => cards.filter((card) => card.scrollHeight > card.clientHeight + 1).length),
-        0,
-        "group content clipped at " + width,
-      );
+      const overflow = await page.evaluate(() => {
+        const card = document.querySelector(".pf-modal-card");
+        return card.scrollWidth - card.clientWidth;
+      });
+      assert.ok(overflow <= 1, "DNS & ops modal overflowed at " + width);
     }
     await click("#pfClose");
     assert.deepEqual(errors, []);
