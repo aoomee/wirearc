@@ -3,6 +3,13 @@ data/
 bin/
 dist/
 *.exe
+*.db
+*.sqlite
+*.sqlite3
+dbconfig.json
+initial-admin-password
+.env
+.env.*
 
 # Local tooling & OS metadata
 .DS_Store
