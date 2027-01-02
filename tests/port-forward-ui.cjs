@@ -194,6 +194,16 @@ window.waConfirm = async (msg, opts) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.click('#pfOpen');
     await page.waitForURL('**/relays');
+    // Drive the next modal poll explicitly, so the response can arrive during an edit.
+    await page.evaluate(() => {
+      const interval = window.setInterval;
+      window.setInterval = (fn, delay, ...args) => {
+        if (delay !== 5000) return interval(fn, delay, ...args);
+        window.pollModal = fn;
+        window.setInterval = interval;
+        return 0;
+      };
+    });
     await page.click('#pfOpen');
     await page.waitForSelector('#portForwardModal.active');
     await page.waitForSelector('#pfGroupsList .pf-state-center');
@@ -293,17 +303,70 @@ window.waConfirm = async (msg, opts) => {
     assert.match(cardText, /延迟 24ms/);
     assert.match(cardText, /距重置 3 天/);
 
+    async function pendingPoll() {
+      const { promise, resolve } = Promise.withResolvers();
+      await page.route('**/api/forwards', async route => {
+        await promise;
+        await route.fallback();
+      }, { times: 1 });
+      const started = page.waitForRequest('**/api/forwards', { timeout: 4000 });
+      await page.evaluate(() => { window.pollDone = window.pollModal(); });
+      await started;
+      groups[0].members[0].latency_ms++;
+      return async () => {
+        resolve();
+        await page.evaluate(() => window.pollDone);
+      };
+    }
+    const finishPressPoll = await pendingPoll();
+    await page.hover('.pf-group-head .pf-mini-btn-accent');
+    await page.mouse.down();
+    await finishPressPoll();
+    await page.mouse.up();
+    assert.ok(await page.isVisible('.pf-inline-add'), 'late poll swallowed the add-member click');
+    await page.click('.pf-group-head .pf-mini-btn-accent');
+    await page.focus('#pfRefresh');
+    const finishEditPoll = await pendingPoll();
     // Verify inline add-member form stays open without flicker and unchanged refreshes reuse DOM nodes.
     await page.click('.pf-group-head .pf-mini-btn-accent');
     await page.waitForSelector('.pf-inline-add:not([hidden])');
     await page.evaluate(() => { window.__pfCardRef = document.querySelector('.pf-group-card'); });
     const prioInput = page.locator('.pf-inline-add input[type="number"]').first();
+    const form = page.locator('.pf-inline-add').first();
+    await form.locator('select').first().selectOption('entry-2');
+    await form.locator('select').last().selectOption('wireguard');
     await prioInput.fill('33');
+    await form.locator('input').last().fill('4');
+    await finishEditPoll();
+    assert.ok(await form.locator('input').last().evaluate(el => el === document.activeElement));
+    groups[0].members[0].latency_ms = 24;
     await page.click('#pfRefresh');
     await page.waitForFunction(() => !document.getElementById('pfRefresh').disabled);
     assert.equal(await page.evaluate(() => document.querySelector('.pf-group-card') === window.__pfCardRef), true, 'unchanged refresh must reuse group card DOM node without flicker');
     assert.equal(await prioInput.inputValue(), '33', 'unchanged refresh must preserve in-progress inline form input');
-    await page.click('.pf-group-head .pf-mini-btn-accent');
+    groups.push({ ...groups[0], id: 'grp-2', name: '备用组', members: [] });
+    await page.click('#pfRefresh');
+    await page.waitForSelector('.pf-group-card:nth-child(2)');
+    await page.locator('.pf-group-head .pf-mini-btn-accent').nth(1).click();
+    assert.equal(await page.locator('.pf-inline-add:visible').count(), 2);
+    // If the chosen node disappears, require an explicit replacement instead of switching to entry-1.
+    const [missing] = nodes.splice(1, 1);
+    await page.click('#pfRefresh');
+    await page.waitForFunction(() => !document.getElementById('pfRefresh').disabled);
+    assert.equal(await form.locator('select').first().inputValue(), '');
+    assert.equal(await form.evaluate(el => el.checkValidity()), false);
+    nodes.splice(1, 0, missing);
+    await page.click('#pfRefresh');
+    await page.waitForFunction(() => !document.getElementById('pfRefresh').disabled);
+    await form.locator('select').first().selectOption('entry-2');
+    groups.pop();
+    const joined = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/api/forwards'));
+    await page.route('**/api/forwards', r => r.fulfill({json:{saved:true}}), {times:1});
+    await form.locator('button').click();
+    assert.deepEqual((await joined).postDataJSON(), {
+      group_id:'grp-1', entry_uuid:'entry-2', peer_uuid:'land-1', protocol:groups[0].protocol,
+      entry_port:18443, mode:'wireguard', priority:33, weight:4
+    });
     await page.waitForSelector('.pf-inline-add[hidden]', { state: 'attached' });
 
     // Rotation never silently authorizes a new binding. Both list layouts

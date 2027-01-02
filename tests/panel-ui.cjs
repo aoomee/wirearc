@@ -81,6 +81,9 @@ const login = renderComponents("login.html").replace(/{{if .Error}}[\s\S]*?{{end
             {...landing[0], traffic_up:1e9, traffic_down:0, total_bytes:1e9},
           ]}}});
         }
+        if (pathname === "/api/custom-rules/get") return route.fulfill({json:{status:"success",data:{
+          proxy:[{id:"a", name:"策略 A", content:""}, {id:"b", name:"策略 B", content:""}],
+        }}});
         if (pathname === "/api/get-nodes") return route.fulfill({json:{status:"success",data:boot.nodes}});
         return route.fulfill({json:{status:"success",data:{},nodes:[],groups:[],routes:[],items:[],points:[]}});
       });
@@ -236,6 +239,13 @@ const login = renderComponents("login.html").replace(/{{if .Error}}[\s\S]*?{{end
         }
         if (view === "links") await page.waitForSelector("#currentSubLinkText", {state:"attached"});
         await capture(view,width);
+        if (view === "rules") {
+          await modal.locator("#rule_item_a .cr-rule-edit").click();
+          await modal.locator("#name_input_a").fill("新名称");
+          await modal.locator("#rule_item_b .cr-group-name-text").click();
+          assert.equal(await modal.locator(".cr-rule-item.active").getAttribute("id"), "rule_item_b");
+          assert.equal(await modal.locator("#name_disp_a .cr-group-name-text").innerText(), "新名称");
+        }
         if (view === "settings") {
           const warning = modal.locator("#sysHttpWarning");
           for (const checked of [false,true,false]) {

@@ -1167,7 +1167,8 @@
         const node = subNodesState.nodes.find(n => n.uuid === uuid);
         if (!row || !node) return;
         const wrap = row.querySelector('.sub-node-name-wrap');
-        if (!wrap || wrap.querySelector('input')) return;
+        const label = wrap?.querySelector('.sub-node-name');
+        if (!label) return;
 
         const input = document.createElement('input');
         input.type = 'text';
@@ -1180,10 +1181,12 @@
             if (committed) return;
             committed = true;
             const nextName = input.value.trim();
+            // Restore only the label so a pending click on a checkbox survives blur.
             if (!save || !nextName || nextName === node.name) {
-                renderRightPanel('nodes');
+                input.replaceWith(label);
                 return;
             }
+            input.readOnly = true;
             try {
                 const res = await fetch('/api/node/rename', {
                     method: 'POST',
@@ -1198,13 +1201,17 @@
                 if (window.allNodesData && window.allNodesData[uuid]) {
                     window.allNodesData[uuid].name = nextName;
                 }
-                renderRightPanel('nodes');
+                // Visibility changes may have rebuilt the row while the save was in flight.
+                const current = input.isConnected ? label :
+                    document.querySelector(`.sub-node-row[data-uuid="${CSS.escape(uuid)}"] .sub-node-name`);
+                if (current) current.textContent = current.title = nextName;
                 showSubSaveNotice('节点名已更新');
                 if (typeof loadNodesList === 'function') loadNodesList();
                 if (typeof window.trafficStatsRefresh === 'function') window.trafficStatsRefresh();
             } catch (e) {
-                renderRightPanel('nodes');
                 showSubSaveNotice(e.message || '改名失败', true);
+            } finally {
+                input.replaceWith(label);
             }
         };
 

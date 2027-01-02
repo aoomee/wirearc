@@ -1085,7 +1085,13 @@
             rule.name = newName;
             triggerAutoSave();
         }
-        renderProxyGroupsList();
+        // Blur runs before the next group's click. Keep its header attached.
+        input.value = newName;
+        input.style.display = 'none';
+        const label = document.getElementById(`name_disp_${id}`);
+        label.querySelector('.cr-group-name-text').textContent = newName;
+        label.style.display = '';
+        document.getElementById(`actions_${id}`).style.display = '';
     }
 
     // 策略组双重确认删除

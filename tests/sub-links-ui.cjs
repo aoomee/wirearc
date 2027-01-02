@@ -32,6 +32,9 @@ const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><met
           }
         });
       }
+      if (url.pathname === '/api/sub/visibility' || url.pathname === '/api/node/rename') {
+        return route.fulfill({ json: { status: 'success' } });
+      }
       if (url.pathname === '/api/sub/nodes') {
         return route.fulfill({
           json: {
@@ -50,6 +53,19 @@ const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><met
     await page.goto('https://sub-modal.test/');
     await page.evaluate(() => openSubLinksModal());
     await page.waitForSelector('#currentSubLinkText');
+
+    await page.click('#wrap_nodes .sub-format-card');
+    const visible = page.locator('.sub-node-check');
+    await page.click('.sub-node-edit-btn');
+    await visible.click();
+    assert.equal(await visible.isChecked(), false, 'unchanged rename swallowed the checkbox click');
+    await page.click('.sub-node-edit-btn');
+    await page.fill('.sub-node-rename-input', 'HK-2');
+    await visible.hover();
+    await page.mouse.down();
+    await page.waitForFunction(() => document.querySelector('.sub-node-name')?.textContent === 'HK-2');
+    await page.mouse.up();
+    assert.equal(await visible.isChecked(), true, 'rename response swallowed the checkbox click');
 
     const expectedClients = [
       { key: 'clash', linkPart: '/sub/clash?token=tok-demo', importPrefix: 'clash://install-config?' },

@@ -222,7 +222,17 @@ function group(i, inputs) {
     assert.equal(await page.getAttribute("#toggleQuery", "aria-expanded"), "false");
     assert.equal(await page.inputValue("#query"), "");
     assert.equal(await page.evaluate(() => document.activeElement.id), "toggleQuery");
-    await click(".nodeMap");
+    // Finish a telemetry refresh with the mouse held on a control that would be rebuilt.
+    const refresh = () => page.evaluate(() => document.getElementById("reload").onclick());
+    async function clickDuringRefresh(selector) {
+      await page.hover(selector);
+      await page.mouse.down();
+      groups[1].members[0].latency_ms++;
+      await refresh();
+      await page.mouse.up();
+    }
+    await clickDuringRefresh(".nodeMap");
+    assert.ok(await page.isVisible("#studio"), "refresh swallowed the open-canvas click");
     await responsive("editor");
     assert.equal(await page.isDisabled("#save"), true);
     assert.equal(await page.isVisible("#changeCount"), false);
@@ -230,11 +240,22 @@ function group(i, inputs) {
     await checkToolbar("落地操作", ["编辑入口", "高级管理", "移除分支"]);
     const currentNode = '.poolNode[aria-current="true"] span';
     assert.equal(await text(currentNode), "香港 01");
-    await click('[data-pool="0"]');
+    await clickDuringRefresh('[data-pool="0"]');
     assert.equal(await text(currentNode), "深圳电信");
+    groups[0].canvas_version = "v1a";
+    await refresh();
     assert.equal(await text("#props .props-title"), "深圳电信");
-    await click('[data-focus="1"]');
+    await clickDuringRefresh('[data-focus="1"]');
     assert.equal(await text(currentNode), "东京 01");
+    // Keep the selected branch both across a config update and across port reordering.
+    groups[0].canvas_version = "v1";
+    await refresh();
+    assert.equal(await text(currentNode), "东京 01");
+    for (const port of [18445, 18443]) {
+      groups[0].entry_port = port;
+      await refresh();
+      assert.equal(await text(currentNode), "东京 01");
+    }
     await click('[data-pool="2"]');
     assert.equal(await text(currentNode), "香港 01");
     for (let i = 0; i < 4; i++) await click("#minus");
@@ -305,6 +326,7 @@ function group(i, inputs) {
     await click("#cancel");
     await page.reload();
     await click(".nodeMap");
+    await click('[data-pool="3"]');
     await click("#save");
     await click("#ok");
     await page.waitForSelector("#error:not(:empty)");
@@ -326,11 +348,17 @@ function group(i, inputs) {
     reject = false;
     await click("#ok");
     await page.waitForSelector("#save:disabled");
+    assert.equal(await text(currentNode), "东京 01", "applying changes reset the selected branch");
+    await click('[data-pool="2"]');
     delete groups[0].members[1].throughput_bps;
     await click("#reload");
     await page.waitForFunction(() => document.getElementById("speed").textContent === "—");
     assert.equal(await text("#latency"), "28");
     offline = true;
+    await clickDuringRefresh('[data-pool="0"]');
+    assert.ok(await page.isVisible("#note.error"), "a held press must not hide refresh failures");
+    assert.equal(await text(currentNode), "深圳电信");
+    await click('[data-pool="2"]');
     await click("#reload");
     await page.waitForSelector("#note.error");
     assert.equal(await page.locator(".packet").count(), 0);

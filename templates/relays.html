@@ -2757,14 +2757,25 @@ main:has(#library:not([hidden])) > footer {
       $("routes").dataset.tip = line.name;
     }
   }
-  async function refresh(target) {
+  // Replacing these subtrees between pointerdown and click discards the click.
+  function interacting() {
+    return drag || $("dialog").open || document.querySelector("#cards:active, #items:active, #props:active");
+  }
+  function branchIndex(l, previous) {
+    // New branches receive a server ID on apply. Match their destination and socket once.
+    const index = l.branches.findIndex((b) => previous.id
+      ? b.id === previous.id
+      : b.peer_uuid === previous.peer_uuid && b.protocol === previous.protocol && b.port === previous.port);
+    return Math.max(0, index);
+  }
+  async function refresh(target, previous) {
     const gen = ++generation;
     loading = true;
     try {
       const data = await request("/api/forwards");
       if (gen !== generation) return;
       if (!("groups" in data && "routes" in data && "nodes" in data)) throw Error("转发数据格式异常");
-      if (!target && !busy && (drag || $("dialog").open)) return;
+      if (!target && !busy && interacting()) return;
       const signature = JSON.stringify([data.nodes, data.groups, data.routes]);
       if (!target && !stale && signature === snapshot) return;
       snapshot = signature;
@@ -2773,7 +2784,7 @@ main:has(#library:not([hidden])) > footer {
       collect();
       $("create").disabled = false;
       if (target && catalog.has(target)) {
-        openLine(target);
+        openLine(target, branchIndex(catalog.get(target), previous));
         return;
       }
       hideTip();
@@ -2787,9 +2798,9 @@ main:has(#library:not([hidden])) > footer {
           }
           if (!same(next.base, line.base)) {
             history.delete(line.id);
+            focus = branchIndex(next, B());
             line = clone(next);
-            focus = 0;
-            selected = null;
+            if (selected !== null && !members(line).includes(selected)) selected = null;
           }
         }
         if (!drag) draw();
@@ -2798,11 +2809,12 @@ main:has(#library:not([hidden])) > footer {
     } catch (e) {
       if (gen !== generation) return;
       stale = true;
-      $("create").disabled = true;
+      $("create").disabled = $("save").disabled = true;
+      notify("状态不可用：" + e.message, true);
+      if (!target && !busy && interacting()) return;
       if (line) draw();
       else if (!catalog.size) $("cards").innerHTML = '<div class="empty">读取失败，请刷新重试</div>';
       else library();
-      notify("状态不可用：" + e.message, true);
     } finally {
       if (gen === generation) loading = false;
     }
@@ -3870,9 +3882,9 @@ main:has(#library:not([hidden])) > footer {
           localStorage.removeItem(storage + id);
           localStorage.setItem(storage + data.canvas_id, JSON.stringify({ pos: line.pos }));
         } catch {}
-        line = null;
+        const previous = B();
         home();
-        await refresh(data.canvas_id);
+        await refresh(data.canvas_id, previous);
         if (!stale) notify("配置已保存，等待 Agent 确认。");
       },
     );
@@ -3956,8 +3968,9 @@ main:has(#library:not([hidden])) > footer {
         localStorage.setItem(storage + id, JSON.stringify({ pos: line.pos }));
         if (line.fresh) localStorage.removeItem(storage + id);
       } catch {}
+      const previous = B();
       home();
-      if (catalog.has(id)) openLine(id);
+      if (catalog.has(id)) openLine(id, branchIndex(catalog.get(id), previous));
     });
   $("size").onclick = () => {
     scale = 1;
@@ -4103,9 +4116,8 @@ main:has(#library:not([hidden])) > footer {
     if (
       !busy &&
       !loading &&
-      !drag &&
       !document.hidden &&
-      !$("dialog").open &&
+      !interacting() &&
       !advanced?.classList.contains("active")
     )
       refresh();
