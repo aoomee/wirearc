@@ -1103,8 +1103,9 @@
         }
 
         if (el('pfLegacyLabel')) el('pfLegacyLabel').hidden = !standalone.length;
+        rowsEl.hidden = !standalone.length;
         if (!standalone.length) {
-            renderCentered(rowsEl, '暂无旧版单条转发', { icon: 'relay' });
+            rowsEl.replaceChildren();
             return;
         }
         rowsEl.replaceChildren(...standalone.map(r => {
